@@ -35,8 +35,65 @@ impl Point {
     }
 }
 
+fn extract_points(iterable: &Bound<'_, PyAny>) -> PyResult<Vec<skarn::Point>> {
+    iterable
+        .try_iter()?
+        .map(|item| Ok(item?.cast::<Point>()?.get().0))
+        .collect()
+}
+
+fn vertex_at<'py>(
+    points: &[skarn::Point],
+    index: &Bound<'py, PyAny>,
+) -> PyResult<Bound<'py, PyAny>> {
+    let len = points.len() as isize;
+    if let Ok(slice) = index.cast::<PySlice>() {
+        let range = slice.indices(len)?;
+        let points = (0..range.slicelength).map(|i| {
+            let offset = range.start + i as isize * range.step;
+            Point(points[offset as usize])
+        });
+        return Ok(PyTuple::new(index.py(), points)?.into_any());
+    }
+    let i = index.extract::<isize>()?;
+    let i = if i < 0 { len + i } else { i };
+    let point = points
+        .get(i as usize)
+        .ok_or_else(|| PyIndexError::new_err("vertex index out of range"))?;
+    Ok(Bound::new(index.py(), Point(*point))?.into_any())
+}
+
+enum Vertices {
+    Line(Py<LineString>),
+    Ring(Py<Ring>),
+}
+
+/// Holds a reference to the immutable geometry, so iteration copies one point at a time.
+#[pyclass(module = "skarn")]
+struct PointIterator {
+    vertices: Vertices,
+    index: usize,
+}
+
+#[pymethods]
+impl PointIterator {
+    fn __iter__(slf: PyRef<'_, Self>) -> PyRef<'_, Self> {
+        slf
+    }
+
+    fn __next__(&mut self) -> Option<Point> {
+        let vertices: &[skarn::Point] = match &self.vertices {
+            Vertices::Line(line) => &line.get().0,
+            Vertices::Ring(ring) => &ring.get().0,
+        };
+        let point = *vertices.get(self.index)?;
+        self.index += 1;
+        Some(Point(point))
+    }
+}
+
 /// An immutable sequence of at least two points with distinct neighbours.
-#[pyclass(frozen, eq, module = "skarn")]
+#[pyclass(sequence, frozen, eq, module = "skarn")]
 #[derive(PartialEq)]
 struct LineString(skarn::LineString);
 
@@ -44,11 +101,7 @@ struct LineString(skarn::LineString);
 impl LineString {
     #[new]
     fn new(points: &Bound<'_, PyAny>) -> PyResult<Self> {
-        let vertices = points
-            .try_iter()?
-            .map(|item| Ok(item?.cast::<Point>()?.get().0))
-            .collect::<PyResult<Vec<_>>>()?;
-        skarn::LineString::new(vertices)
+        skarn::LineString::new(extract_points(points)?)
             .map(Self)
             .map_err(value_error)
     }
@@ -57,50 +110,89 @@ impl LineString {
         self.0.len()
     }
 
-    fn __iter__(slf: Py<Self>) -> LineStringIterator {
-        LineStringIterator {
-            line: slf,
+    fn __iter__(slf: Py<Self>) -> PointIterator {
+        PointIterator {
+            vertices: Vertices::Line(slf),
             index: 0,
         }
     }
 
     fn __getitem__<'py>(&self, index: &Bound<'py, PyAny>) -> PyResult<Bound<'py, PyAny>> {
-        let len = self.0.len() as isize;
-        if let Ok(slice) = index.cast::<PySlice>() {
-            let range = slice.indices(len)?;
-            let points = (0..range.slicelength).map(|i| {
-                let offset = range.start + i as isize * range.step;
-                Point(self.0[offset as usize])
-            });
-            return Ok(PyTuple::new(index.py(), points)?.into_any());
-        }
-        let i = index.extract::<isize>()?;
-        let i = if i < 0 { len + i } else { i };
-        let point = self
-            .0
-            .get(i as usize)
-            .ok_or_else(|| PyIndexError::new_err("LineString index out of range"))?;
-        Ok(Bound::new(index.py(), Point(*point))?.into_any())
+        vertex_at(&self.0, index)
     }
 }
 
-/// Keep the Rust allocation alive and create Python points only as requested.
-#[pyclass(module = "skarn")]
-struct LineStringIterator {
-    line: Py<LineString>,
-    index: usize,
-}
+/// An implicitly closed, directed boundary with the interior on its left.
+/// Spheroid operations check for crossings and ambiguous edges.
+#[pyclass(sequence, frozen, eq, module = "skarn")]
+#[derive(PartialEq)]
+struct Ring(skarn::Ring);
 
 #[pymethods]
-impl LineStringIterator {
-    fn __iter__(slf: PyRef<'_, Self>) -> PyRef<'_, Self> {
-        slf
+impl Ring {
+    #[new]
+    fn new(points: &Bound<'_, PyAny>) -> PyResult<Self> {
+        skarn::Ring::new(extract_points(points)?)
+            .map(Self)
+            .map_err(value_error)
     }
 
-    fn __next__(&mut self) -> Option<Point> {
-        let point = *self.line.get().0.get(self.index)?;
-        self.index += 1;
-        Some(Point(point))
+    fn __len__(&self) -> usize {
+        self.0.len()
+    }
+
+    fn __iter__(slf: Py<Self>) -> PointIterator {
+        PointIterator {
+            vertices: Vertices::Ring(slf),
+            index: 0,
+        }
+    }
+
+    fn __getitem__<'py>(&self, index: &Bound<'py, PyAny>) -> PyResult<Bound<'py, PyAny>> {
+        vertex_at(&self.0, index)
+    }
+
+    /// Select the complementary interior.
+    fn reversed(&self) -> Self {
+        Self(self.0.reversed())
+    }
+}
+
+/// A set of directed boundaries, including any holes and disconnected parts.
+#[pyclass(frozen, module = "skarn")]
+struct Region(skarn::Region);
+
+#[pymethods]
+impl Region {
+    #[getter]
+    fn rings<'py>(&self, py: Python<'py>) -> PyResult<Bound<'py, PyTuple>> {
+        PyTuple::new(py, self.0.rings().iter().cloned().map(Ring))
+    }
+
+    #[getter]
+    fn is_empty(&self) -> bool {
+        self.0.is_empty()
+    }
+
+    #[getter]
+    fn is_full(&self) -> bool {
+        self.0.is_full()
+    }
+
+    fn __bool__(&self) -> bool {
+        !self.0.is_empty()
+    }
+}
+
+fn surface<'a>(obj: &'a Bound<'_, PyAny>) -> PyResult<skarn::Surface<'a>> {
+    if let Ok(ring) = obj.cast::<Ring>() {
+        Ok((&ring.get().0).into())
+    } else if let Ok(region) = obj.cast::<Region>() {
+        Ok((&region.get().0).into())
+    } else {
+        Err(pyo3::exceptions::PyTypeError::new_err(
+            "expected a Ring or Region",
+        ))
     }
 }
 
@@ -143,6 +235,166 @@ impl Spheroid {
     /// Sum the lengths of the shortest geodesic edges in metres.
     fn length(&self, py: Python<'_>, line: &LineString) -> PyResult<f64> {
         py.detach(|| self.0.length(&line.0)).map_err(value_error)
+    }
+
+    /// Raise ValueError if the ring is invalid on this spheroid.
+    fn validate(&self, py: Python<'_>, ring: &Ring) -> PyResult<()> {
+        py.detach(|| self.0.validate(&ring.0)).map_err(value_error)
+    }
+
+    /// Total spheroid area in square metres.
+    #[getter]
+    fn surface_area(&self) -> PyResult<f64> {
+        self.0.surface_area().map_err(value_error)
+    }
+
+    /// Winding relative to the smaller side, or 'hemisphere' for equal halves.
+    fn orientation(&self, py: Python<'_>, ring: &Ring) -> PyResult<&'static str> {
+        use skarn::Orientation::*;
+        Ok(
+            match py
+                .detach(|| self.0.orientation(&ring.0))
+                .map_err(value_error)?
+            {
+                CounterClockwise => "counterclockwise",
+                Clockwise => "clockwise",
+                Hemisphere => "hemisphere",
+            },
+        )
+    }
+
+    /// Signed area of the smaller side in square metres.
+    fn signed_area(&self, py: Python<'_>, ring: &Ring) -> PyResult<f64> {
+        py.detach(|| self.0.signed_area(&ring.0))
+            .map_err(value_error)
+    }
+
+    /// Area of the selected interior in square metres.
+    fn area(&self, py: Python<'_>, geometry: &Bound<'_, PyAny>) -> PyResult<f64> {
+        let geometry = surface(geometry)?;
+        py.detach(|| self.0.area(geometry)).map_err(value_error)
+    }
+
+    /// Total length of the closed boundaries in metres.
+    fn perimeter(&self, py: Python<'_>, geometry: &Bound<'_, PyAny>) -> PyResult<f64> {
+        let geometry = surface(geometry)?;
+        py.detach(|| self.0.perimeter(geometry))
+            .map_err(value_error)
+    }
+
+    /// Test strict interior membership, excluding the boundary.
+    fn contains(
+        &self,
+        py: Python<'_>,
+        geometry: &Bound<'_, PyAny>,
+        point: &Point,
+    ) -> PyResult<bool> {
+        let geometry = surface(geometry)?;
+        py.detach(|| self.0.contains(geometry, point.0))
+            .map_err(value_error)
+    }
+
+    /// Test membership including the boundary.
+    fn covers(&self, py: Python<'_>, geometry: &Bound<'_, PyAny>, point: &Point) -> PyResult<bool> {
+        let geometry = surface(geometry)?;
+        py.detach(|| self.0.covers(geometry, point.0))
+            .map_err(value_error)
+    }
+
+    /// Return whether two line strings share a positive-length stretch.
+    fn overlaps(&self, py: Python<'_>, a: &LineString, b: &LineString) -> PyResult<bool> {
+        py.detach(|| self.0.overlaps(&a.0, &b.0))
+            .map_err(value_error)
+    }
+
+    /// Return the common stretches in traversal order along the first line.
+    fn overlap(&self, py: Python<'_>, a: &LineString, b: &LineString) -> PyResult<Vec<LineString>> {
+        let parts = py
+            .detach(|| self.0.overlap(&a.0, &b.0))
+            .map_err(value_error)?;
+        Ok(parts.into_iter().map(LineString).collect())
+    }
+
+    /// Approximate a disc or round-ended corridor with geodesic edges.
+    /// Radius is in metres and segments is the number of samples per circle.
+    #[pyo3(signature = (geometry, radius, segments=64))]
+    fn buffer<'py>(
+        &self,
+        py: Python<'py>,
+        geometry: &Bound<'py, PyAny>,
+        radius: f64,
+        segments: isize,
+    ) -> PyResult<Bound<'py, PyAny>> {
+        let segments =
+            usize::try_from(segments).map_err(|_| value_error(skarn::Error::InvalidResolution))?;
+        if let Ok(p) = geometry.cast::<Point>() {
+            let point = p.get().0;
+            let ring = py
+                .detach(|| self.0.buffer_point(point, radius, segments))
+                .map_err(value_error)?;
+            return Ok(Bound::new(py, Ring(ring))?.into_any());
+        }
+        let line = &geometry.cast::<LineString>()?.get().0;
+        let region = py
+            .detach(|| self.0.buffer_line(line, radius, segments))
+            .map_err(value_error)?;
+        if let [ring] = region.rings() {
+            Ok(Bound::new(py, Ring(ring.clone()))?.into_any())
+        } else {
+            Ok(Bound::new(py, Region(region))?.into_any())
+        }
+    }
+
+    /// Area belonging to either input.
+    fn union(
+        &self,
+        py: Python<'_>,
+        a: &Bound<'_, PyAny>,
+        b: &Bound<'_, PyAny>,
+    ) -> PyResult<Region> {
+        let (a, b) = (surface(a)?, surface(b)?);
+        py.detach(|| self.0.union(a, b))
+            .map(Region)
+            .map_err(value_error)
+    }
+
+    /// Common area. Isolated point and edge contacts have empty intersection.
+    fn intersection(
+        &self,
+        py: Python<'_>,
+        a: &Bound<'_, PyAny>,
+        b: &Bound<'_, PyAny>,
+    ) -> PyResult<Region> {
+        let (a, b) = (surface(a)?, surface(b)?);
+        py.detach(|| self.0.intersection(a, b))
+            .map(Region)
+            .map_err(value_error)
+    }
+
+    /// Part of the first input outside the second.
+    fn difference(
+        &self,
+        py: Python<'_>,
+        a: &Bound<'_, PyAny>,
+        b: &Bound<'_, PyAny>,
+    ) -> PyResult<Region> {
+        let (a, b) = (surface(a)?, surface(b)?);
+        py.detach(|| self.0.difference(a, b))
+            .map(Region)
+            .map_err(value_error)
+    }
+
+    /// Area belonging to exactly one input.
+    fn symmetric_difference(
+        &self,
+        py: Python<'_>,
+        a: &Bound<'_, PyAny>,
+        b: &Bound<'_, PyAny>,
+    ) -> PyResult<Region> {
+        let (a, b) = (surface(a)?, surface(b)?);
+        py.detach(|| self.0.symmetric_difference(a, b))
+            .map(Region)
+            .map_err(value_error)
     }
 
     /// Return whether point lies on the shortest segment, including its endpoints.
@@ -193,6 +445,8 @@ impl Spheroid {
 fn _skarn(module: &Bound<'_, PyModule>) -> PyResult<()> {
     module.add_class::<Point>()?;
     module.add_class::<LineString>()?;
+    module.add_class::<Ring>()?;
+    module.add_class::<Region>()?;
     module.add_class::<Spheroid>()?;
     module.add("WGS84", Spheroid(skarn::Spheroid::wgs84()))
 }

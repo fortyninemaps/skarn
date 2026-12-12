@@ -3,20 +3,21 @@ use geographiclib_rs::DirectGeodesic;
 
 /// A unique shortest geodesic on the spheroid used to solve it.
 #[derive(Clone, Copy)]
-struct Segment {
-    start: Point,
-    end: Point,
-    azimuth: f64,
-    length: f64,
+pub(crate) struct Segment {
+    pub start: Point,
+    pub end: Point,
+    pub azimuth: f64,
+    pub final_azimuth: f64,
+    pub length: f64,
 }
 
 impl Spheroid {
     // The numerical floor scales with the body (about 90 nm on WGS84).
-    fn tolerance(&self) -> f64 {
+    pub(crate) fn tolerance(&self) -> f64 {
         64.0 * f64::EPSILON * self.equatorial_radius()
     }
 
-    fn segment(&self, start: Point, end: Point) -> Result<Segment, Error> {
+    pub(crate) fn segment(&self, start: Point, end: Point) -> Result<Segment, Error> {
         let (length, azimuth, final_azimuth, _): (f64, f64, f64, f64) = self.solve(start, end);
         if length == 0.0 {
             return Err(Error::CoincidentEndpoints);
@@ -41,6 +42,7 @@ impl Spheroid {
             start,
             end,
             azimuth,
+            final_azimuth,
             length,
         })
     }
@@ -58,6 +60,11 @@ impl Spheroid {
     /// including its endpoints? The segment must be unique and nonzero.
     pub fn point_on_segment(&self, point: Point, start: Point, end: Point) -> Result<bool, Error> {
         let edge = self.segment(start, end)?;
+        self.on_edge(point, edge)
+    }
+
+    pub(crate) fn on_edge(&self, point: Point, edge: Segment) -> Result<bool, Error> {
+        let Segment { start, end, .. } = edge;
         if point.same_position(start) || point.same_position(end) {
             return Ok(true);
         }
@@ -88,7 +95,7 @@ impl Spheroid {
         self.intersects(ab, cd)
     }
 
-    fn intersects(&self, ab: Segment, cd: Segment) -> Result<bool, Error> {
+    pub(crate) fn intersects(&self, ab: Segment, cd: Segment) -> Result<bool, Error> {
         let tolerance = self.tolerance();
         let span = ab.length + cd.length;
         let (ac, azi_ac, azi_ac_end, _): (f64, f64, f64, f64) = self.solve(ab.start, cd.start);
@@ -107,25 +114,7 @@ impl Spheroid {
             } else {
                 (cd, ab)
             };
-            let length = long.length / 2.0;
-            let (lat, lon, azimuth): (f64, f64, f64) = self.0.direct(
-                long.start.latitude,
-                long.start.longitude,
-                long.azimuth,
-                length,
-            );
-            let mid = Point::new(lon, lat)?;
-            let first = Segment {
-                end: mid,
-                length,
-                ..long
-            };
-            let second = Segment {
-                start: mid,
-                azimuth,
-                length,
-                ..long
-            };
+            let (first, second) = self.bisect(long)?;
             return Ok(self.intersects(first, short)? || self.intersects(second, short)?);
         }
 
@@ -144,6 +133,35 @@ impl Spheroid {
         let (cb, azi_cb, _, _): (f64, f64, f64, f64) = self.solve(cd.start, ab.end);
         let b = cd.side(cb, azi_cb, tolerance);
         Ok(d == Side::OnSegment || b == Side::OnSegment || (c.opposes(d) && a.opposes(b)))
+    }
+
+    pub(crate) fn position(&self, edge: Segment, distance: f64) -> Result<(Point, f64), Error> {
+        let (lat, lon, azimuth): (f64, f64, f64) = self.0.direct(
+            edge.start.latitude,
+            edge.start.longitude,
+            edge.azimuth,
+            distance,
+        );
+        Ok((Point::new(lon, lat)?, azimuth))
+    }
+
+    pub(crate) fn bisect(&self, edge: Segment) -> Result<(Segment, Segment), Error> {
+        let length = edge.length / 2.0;
+        let (mid, azimuth) = self.position(edge, length)?;
+        Ok((
+            Segment {
+                end: mid,
+                final_azimuth: azimuth,
+                length,
+                ..edge
+            },
+            Segment {
+                start: mid,
+                azimuth,
+                length,
+                ..edge
+            },
+        ))
     }
 }
 

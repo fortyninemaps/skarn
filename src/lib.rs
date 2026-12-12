@@ -15,10 +15,14 @@ use geographiclib_rs::{DirectGeodesic, Geodesic, InverseGeodesic};
 use std::f64::consts::TAU;
 use std::fmt;
 
+mod buffer;
 mod line_string;
+mod overlay;
+mod ring;
 mod segment;
 
 pub use line_string::LineString;
+pub use ring::{Orientation, Region, Ring, Surface};
 
 /// A parameter outside the domain supported by Skarn.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -34,6 +38,13 @@ pub enum Error {
     CoincidentEndpoints,
     AmbiguousSegment,
     LengthOverflow,
+    TooFewRingPoints,
+    RepeatedVertex,
+    SelfIntersection,
+    IndeterminateTopology,
+    AreaOverflow,
+    InvalidBufferRadius,
+    InvalidResolution,
 }
 
 impl fmt::Display for Error {
@@ -49,6 +60,17 @@ impl fmt::Display for Error {
             Self::CoincidentEndpoints => "segment endpoints must be distinct positions",
             Self::AmbiguousSegment => "segment has multiple shortest geodesics on this spheroid",
             Self::LengthOverflow => "total length exceeds the range of a finite float",
+            Self::TooFewRingPoints => "a Ring requires at least three distinct points",
+            Self::RepeatedVertex => "a ring cannot revisit a vertex",
+            Self::SelfIntersection => "ring edges cross, touch or double back",
+            Self::IndeterminateTopology => "cannot resolve the boundary at this precision",
+            Self::AreaOverflow => "surface area is outside the range of a finite positive float",
+            Self::InvalidBufferRadius => {
+                "buffer radius must be positive, finite and within the shortest geodesic range"
+            }
+            Self::InvalidResolution => {
+                "buffer resolution must be at least four segments per circle"
+            }
         })
     }
 }
