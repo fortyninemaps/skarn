@@ -1,0 +1,15 @@
+[build-system]
+requires = ["maturin>=1.9.4,<2"]
+build-backend = "maturin"
+
+[project]
+name = "skarn"
+dynamic = ["version"]
+description = "Geodesic operations on spheroids"
+readme = "README.md"
+requires-python = ">=3.10"
+
+[tool.maturin]
+manifest-path = "python/Cargo.toml"
+python-source = "python"
+module-name = "skarn._skarn"

@@ -1,0 +1,18 @@
+[workspace]
+members = ["python"]
+
+[workspace.package]
+version = "0.1.0"
+edition = "2024"
+rust-version = "1.85"
+
+[package]
+name = "skarn"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+description = "Geodesic operations on spheroids"
+include = ["src/**", "tests/**", "README.md"]
+
+[dependencies]
+geographiclib-rs = { version = "0.2.7", default-features = false }

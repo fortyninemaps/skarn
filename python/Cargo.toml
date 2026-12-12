@@ -1,0 +1,15 @@
+[package]
+name = "skarn-python"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+publish = false
+description = "Python bindings for Skarn"
+
+[lib]
+name = "_skarn"
+crate-type = ["cdylib"]
+
+[dependencies]
+pyo3 = { version = "0.30", features = ["abi3-py310"] }
+skarn = { path = ".." }
