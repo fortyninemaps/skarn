@@ -27,6 +27,56 @@ fn wgs84_nearly_antipodal() {
 }
 
 #[test]
+fn walk_follows_the_full_distance_from_perth() {
+    // GeographicLib's direct example goes beyond a half turn.
+    // https://geographiclib.sourceforge.io/html/python/examples.html
+    let destination = Spheroid::wgs84()
+        .walk(point(115.74, -32.06), 225.0, 20_000_000.0)
+        .unwrap();
+    assert_close(destination.longitude(), -63.959_252_783_637, 1e-10);
+    assert_close(destination.latitude(), 32.111_955_291_432, 1e-10);
+}
+
+#[test]
+fn walk_recovers_the_endpoint_on_each_spheroid() {
+    let start = point(158.0, -37.5);
+    let end = point(-141.2, 63.4);
+    for spheroid in [
+        Spheroid::wgs84(),
+        Spheroid::sphere(1_737_400.0).unwrap(),
+        Spheroid::new(6_400_000.0, -0.02).unwrap(),
+        Spheroid::new(6_400_000.0, 0.02).unwrap(),
+    ] {
+        let (distance, bearing) = spheroid.inverse(start, end);
+        let result = spheroid.walk(start, bearing.unwrap(), distance).unwrap();
+        assert_close(result.longitude(), end.longitude(), 1e-10);
+        assert_close(result.latitude(), end.latitude(), 1e-10);
+    }
+}
+
+#[test]
+fn walk_crosses_the_pole_and_preserves_zero_distance() {
+    let sphere = Spheroid::sphere(1.0).unwrap();
+    let across = sphere.walk(point(15.0, 80.0), 0.0, PI / 9.0).unwrap();
+    assert_close(across.longitude(), -165.0, 1e-12);
+    assert_close(across.latitude(), 80.0, 1e-12);
+
+    let pole = point(35.0, 90.0);
+    assert_eq!(sphere.walk(pole, 60.0, 0.0), Ok(pole));
+}
+
+#[test]
+fn walk_rejects_invalid_bearings_and_distances() {
+    let earth = Spheroid::wgs84();
+    let start = point(0.0, 0.0);
+    for value in [f64::NAN, f64::INFINITY, f64::NEG_INFINITY] {
+        assert_eq!(earth.walk(start, value, 0.0), Err(Error::InvalidBearing));
+        assert_eq!(earth.walk(start, 0.0, value), Err(Error::InvalidDistance));
+    }
+    assert_eq!(earth.walk(start, 0.0, -1.0), Err(Error::InvalidDistance));
+}
+
+#[test]
 fn crosses_the_antimeridian_in_both_directions() {
     let earth = Spheroid::wgs84();
     let west = point(179.0, 0.0);

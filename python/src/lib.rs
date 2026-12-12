@@ -75,6 +75,16 @@ impl Spheroid {
         self.0.bearing(start.0, end.0)
     }
 
+    /// Follow a geodesic from start and return the resulting Point.
+    /// The initial bearing is in degrees clockwise from north. Distance
+    /// is in metres and must be non-negative. Both inputs must be finite.
+    fn walk(&self, start: &Point, bearing: f64, distance: f64) -> PyResult<Point> {
+        self.0
+            .walk(start.0, bearing, distance)
+            .map(Point)
+            .map_err(value_error)
+    }
+
     /// Return (distance, initial bearing) in a single calculation.
     fn inverse(&self, start: &Point, end: &Point) -> (f64, Option<f64>) {
         self.0.inverse(start.0, end.0)

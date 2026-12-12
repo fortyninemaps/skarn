@@ -20,6 +20,22 @@ class GeodesicTests(unittest.TestCase):
         self.assertEqual(bearing, 90)
         self.assertEqual(WGS84.bearing(end, start), 270)
 
+    def test_walk_wraps_bearings_and_longitudes(self):
+        start = Point(179, 0)
+        for bearing in (90, -270, 450):
+            end = WGS84.walk(start, bearing=bearing, distance=250_000)
+            self.assertIsInstance(end, Point)
+            self.assertAlmostEqual(end.longitude, -178.7542117897012)
+            self.assertAlmostEqual(end.latitude, 0)
+            self.assertAlmostEqual(WGS84.distance(start, end), 250_000)
+
+    def test_walk_respects_the_polar_reference_meridian(self):
+        north = Point(30, 90)
+        self.assertEqual(WGS84.walk(north, 90, 0), north)
+        end = WGS84.walk(north, 90, 100_000)
+        self.assertAlmostEqual(end.longitude, 120)
+        self.assertAlmostEqual(end.latitude, 89.10469586032752)
+
     def test_coincident_points_have_no_bearing(self):
         a, b = Point(10, 90), Point(75, 90)
         self.assertIsNone(WGS84.bearing(a, b))
@@ -46,3 +62,7 @@ class GeodesicTests(unittest.TestCase):
             Spheroid.sphere(0)
         with self.assertRaisesRegex(ValueError, "flattening"):
             Spheroid(1, math.nan)
+        with self.assertRaisesRegex(ValueError, "bearing"):
+            WGS84.walk(Point(0, 0), math.inf, 1)
+        with self.assertRaisesRegex(ValueError, "distance"):
+            WGS84.walk(Point(0, 0), 0, -1)

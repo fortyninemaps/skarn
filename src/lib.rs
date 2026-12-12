@@ -11,7 +11,7 @@
 //! # Ok::<(), skarn::Error>(())
 //! ```
 
-use geographiclib_rs::{Geodesic, InverseGeodesic};
+use geographiclib_rs::{DirectGeodesic, Geodesic, InverseGeodesic};
 use std::f64::consts::TAU;
 use std::fmt;
 
@@ -21,6 +21,8 @@ use std::fmt;
 pub enum Error {
     InvalidLongitude,
     InvalidLatitude,
+    InvalidBearing,
+    InvalidDistance,
     InvalidRadius,
     UnsupportedFlattening,
 }
@@ -30,6 +32,8 @@ impl fmt::Display for Error {
         f.write_str(match self {
             Self::InvalidLongitude => "longitude must be finite",
             Self::InvalidLatitude => "latitude must be between -90 and 90 degrees",
+            Self::InvalidBearing => "bearing must be finite",
+            Self::InvalidDistance => "distance must be finite and non-negative",
             Self::InvalidRadius => "radius must be positive with a finite circumference",
             Self::UnsupportedFlattening => "flattening must be between -0.02 and 0.02",
         })
@@ -127,6 +131,27 @@ impl Spheroid {
     /// shortest paths, returns the bearing of one chosen by GeographicLib.
     pub fn bearing(&self, start: Point, end: Point) -> Option<f64> {
         self.inverse(start, end).1
+    }
+
+    /// Follows a geodesic from `start` for `distance` metres, starting at
+    /// `bearing` degrees clockwise from north. Any finite bearing is valid.
+    /// The distance must be finite and non-negative and may extend beyond
+    /// the shortest path to the destination.
+    pub fn walk(&self, start: Point, bearing: f64, distance: f64) -> Result<Point, Error> {
+        if !bearing.is_finite() {
+            return Err(Error::InvalidBearing);
+        }
+        if !distance.is_finite() || distance < 0.0 {
+            return Err(Error::InvalidDistance);
+        }
+        if distance == 0.0 {
+            return Ok(start);
+        }
+
+        let (latitude, longitude): (f64, f64) =
+            self.0
+                .direct(start.latitude, start.longitude, bearing, distance);
+        Point::new(longitude, latitude)
     }
 
     /// Returns (distance, initial bearing) from a single inverse geodesic solve.
