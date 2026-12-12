@@ -15,6 +15,11 @@ use geographiclib_rs::{DirectGeodesic, Geodesic, InverseGeodesic};
 use std::f64::consts::TAU;
 use std::fmt;
 
+mod line_string;
+mod segment;
+
+pub use line_string::LineString;
+
 /// A parameter outside the domain supported by Skarn.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 #[non_exhaustive]
@@ -25,6 +30,10 @@ pub enum Error {
     InvalidDistance,
     InvalidRadius,
     UnsupportedFlattening,
+    TooFewPoints,
+    CoincidentEndpoints,
+    AmbiguousSegment,
+    LengthOverflow,
 }
 
 impl fmt::Display for Error {
@@ -36,6 +45,10 @@ impl fmt::Display for Error {
             Self::InvalidDistance => "distance must be finite and non-negative",
             Self::InvalidRadius => "radius must be positive with a finite circumference",
             Self::UnsupportedFlattening => "flattening must be between -0.02 and 0.02",
+            Self::TooFewPoints => "a LineString requires at least two points",
+            Self::CoincidentEndpoints => "segment endpoints must be distinct positions",
+            Self::AmbiguousSegment => "segment has multiple shortest geodesics on this spheroid",
+            Self::LengthOverflow => "total length exceeds the range of a finite float",
         })
     }
 }
@@ -81,6 +94,12 @@ impl Point {
 
     pub fn latitude(self) -> f64 {
         self.latitude
+    }
+
+    // At a pole different reference meridians still name the same position.
+    fn same_position(self, other: Self) -> bool {
+        self.latitude == other.latitude
+            && (self.longitude == other.longitude || self.latitude.abs() == 90.0)
     }
 }
 
