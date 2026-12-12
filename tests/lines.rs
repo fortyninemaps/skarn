@@ -59,6 +59,24 @@ fn length_counts_only_explicit_edges_and_scales_with_radius() {
 }
 
 #[test]
+fn numerically_coincident_edges_are_rejected_in_both_directions() {
+    let earth = Spheroid::wgs84();
+    let origin = p(0., 0.);
+    // The inverse solver rounds either of these displacements to zero.
+    // Only the eastward edge uses the symmetric-latitude path.
+    for point in [p(0., 1e-19), p(1e-19, 0.)] {
+        for [a, b] in [[origin, point], [point, origin]] {
+            let line = LineString::new([a, b]).unwrap();
+            assert_eq!(earth.length(&line), Err(Error::CoincidentEndpoints));
+            assert_eq!(
+                earth.point_on_segment(a, a, b),
+                Err(Error::CoincidentEndpoints)
+            );
+        }
+    }
+}
+
+#[test]
 fn a_finite_edge_can_belong_to_a_path_too_long_to_represent() {
     let sphere = Spheroid::sphere(2e307).unwrap();
     let a = p(0.0, 0.0);
@@ -112,6 +130,28 @@ fn ambiguity_depends_on_the_spheroid() {
 }
 
 #[test]
+fn membership_near_endpoints_is_independent_of_segment_direction() {
+    let earth = Spheroid::wgs84();
+    let a = p(0., 0.);
+    let b = p(1., 0.);
+    // On WGS84 the tolerance is about 91 nm. Exercise points just beyond
+    // each end and points just off the segment near an endpoint.
+    for (point, expected) in [
+        (p(-7e-13, 0.), true),
+        (p(1. + 7e-13, 0.), true),
+        (p(8e-13, 8e-13), true),
+        (p(1. - 8e-13, 8e-13), true),
+        (p(-1e-12, 0.), false),
+        (p(1. + 1e-12, 0.), false),
+        (p(8e-13, 1e-12), false),
+        (p(1. - 8e-13, 1e-12), false),
+    ] {
+        assert_eq!(earth.point_on_segment(point, a, b), Ok(expected));
+        assert_eq!(earth.point_on_segment(point, b, a), Ok(expected));
+    }
+}
+
+#[test]
 fn point_membership_distinguishes_the_segment_from_its_extension() {
     let earth = Spheroid::wgs84();
     let a = p(100.0, 0.0);
@@ -153,6 +193,21 @@ fn intersections_include_touches_and_overlaps_but_exclude_near_misses() {
         (p(-2.0, 1e-8), p(2.0, 1e-8), false),
     ] {
         assert_intersection(&s, a, b, c, d, expected);
+    }
+}
+
+#[test]
+fn diagonal_endpoint_gaps_use_the_distance_between_endpoints() {
+    let earth = Spheroid::wgs84();
+    let (a, b) = (p(0., 0.), p(1., 0.));
+    // Both offsets individually fit inside the tolerance. Only the first
+    // diagonal separation is within it.
+    for (offset, expected) in [(5e-13, true), (7e-13, false)] {
+        let c = p(1. + offset, offset);
+        let d = p(1. + offset, 1.);
+        assert_eq!(earth.point_on_segment(c, a, b), Ok(expected));
+        assert_eq!(earth.point_on_segment(b, c, d), Ok(expected));
+        assert_intersection(&earth, a, b, c, d, expected);
     }
 }
 

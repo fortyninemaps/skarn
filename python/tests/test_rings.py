@@ -18,6 +18,9 @@ class RingTests(unittest.TestCase):
         self.assertEqual(ring, Ring(vertices + vertices[:1]))
         self.assertEqual(len(ring), 3)
         self.assertEqual(ring[-1], vertices[-1])
+        for index in (3, -4, 10**50, -(10**50)):
+            with self.assertRaises(IndexError):
+                ring[index]
         self.assertEqual(ring[::-1], tuple(reversed(vertices)))
         self.assertEqual(ring.reversed(), Ring(reversed(ring)))
         iterator = iter(ring)

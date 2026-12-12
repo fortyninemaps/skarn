@@ -277,6 +277,19 @@ fn tiny_polar_area_does_not_cancel() {
 }
 
 #[test]
+fn a_nearly_straight_buffer_has_a_valid_boundary_at_the_join() {
+    let earth = Spheroid::wgs84();
+    let origin = p(0., 0.);
+    let north = earth.walk(origin, 0., 100.).unwrap();
+    let south = earth.walk(origin, 179.99999, 100.).unwrap();
+    let path = skarn::LineString::new([north, origin, south]).unwrap();
+    let corridor = earth.buffer_line(&path, 1., 4).unwrap();
+    assert_eq!(corridor.rings().len(), 1);
+    // A 200 m by 2 m strip with two triangular end caps.
+    assert!((earth.area(&corridor).unwrap() - 402.).abs() < 1e-6);
+}
+
+#[test]
 fn shallow_joins_in_a_buffer_do_not_leave_gaps() {
     let s = Spheroid::wgs84();
     let points: Vec<_> = (0..16).map(|i| p(i as f64 / 10., i as f64 / 20.)).collect();

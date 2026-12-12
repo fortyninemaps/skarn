@@ -1,6 +1,6 @@
-use pyo3::exceptions::{PyIndexError, PyValueError};
+use pyo3::exceptions::{PyIndexError, PyOverflowError, PyValueError};
 use pyo3::prelude::*;
-use pyo3::types::{PySlice, PyTuple};
+use pyo3::types::{PyInt, PySlice, PyTuple};
 
 fn value_error(error: skarn::Error) -> PyErr {
     PyValueError::new_err(error.to_string())
@@ -55,11 +55,19 @@ fn vertex_at<'py>(
         });
         return Ok(PyTuple::new(index.py(), points)?.into_any());
     }
-    let i = index.extract::<isize>()?;
+    let out_of_range = || PyIndexError::new_err("vertex index out of range");
+    let i = match index.extract::<isize>() {
+        // Preserve exceptions raised by a custom __index__ implementation.
+        Err(err)
+            if index.is_instance_of::<PyInt>()
+                && err.is_instance_of::<PyOverflowError>(index.py()) =>
+        {
+            return Err(out_of_range());
+        }
+        result => result?,
+    };
     let i = if i < 0 { len + i } else { i };
-    let point = points
-        .get(i as usize)
-        .ok_or_else(|| PyIndexError::new_err("vertex index out of range"))?;
+    let point = points.get(i as usize).ok_or_else(out_of_range)?;
     Ok(Bound::new(index.py(), Point(*point))?.into_any())
 }
 

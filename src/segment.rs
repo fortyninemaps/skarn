@@ -53,7 +53,10 @@ impl Spheroid {
         if start.latitude == -end.latitude || (start.longitude - end.longitude).abs() == 180.0 {
             return Ok(self.segment(start, end)?.length);
         }
-        Ok(self.distance(start, end))
+        match self.distance(start, end) {
+            0.0 => Err(Error::CoincidentEndpoints),
+            length => Ok(length),
+        }
     }
 
     /// Does `point` lie on the shortest geodesic from `start` to `end`,
@@ -72,9 +75,15 @@ impl Spheroid {
         if distance > edge.length + self.tolerance() {
             return Ok(false);
         }
-        // Distance sums lose cross-track information quadratically near
-        // the line. Compare directly with the position on the geodesic.
-        let candidate = self.walk(start, edge.azimuth, distance.min(edge.length))?;
+        // Reconstruct from the farther endpoint. Near the start, walking
+        // forward by the unsigned distance to a point just behind it would
+        // double the apparent separation. Clamp to the finite segment.
+        let (origin, azimuth, along) = if distance < edge.length / 2.0 {
+            (end, edge.final_azimuth + 180.0, self.distance(end, point))
+        } else {
+            (start, edge.azimuth, distance)
+        };
+        let candidate = self.walk(origin, azimuth, along.min(edge.length))?;
         Ok(self.distance(point, candidate) <= self.tolerance())
     }
 
@@ -120,8 +129,8 @@ impl Spheroid {
 
         // A crossing requires each segment to straddle the other. Reuse
         // the azimuths at both ends of AC for two of the four side tests.
-        let c = ab.side(ac, azi_ac, tolerance);
-        let a = cd.side(ac, azi_ac_end + 180.0, tolerance);
+        let c = ab.side(self, cd.start, ac, azi_ac);
+        let a = cd.side(self, ab.start, ac, azi_ac_end + 180.0);
         if c == Side::OnSegment || a == Side::OnSegment {
             return Ok(true);
         }
@@ -129,9 +138,9 @@ impl Spheroid {
         if ad > span + tolerance {
             return Ok(false);
         }
-        let d = ab.side(ad, azi_ad, tolerance);
+        let d = ab.side(self, cd.end, ad, azi_ad);
         let (cb, azi_cb, _, _): (f64, f64, f64, f64) = self.solve(cd.start, ab.end);
-        let b = cd.side(cb, azi_cb, tolerance);
+        let b = cd.side(self, ab.end, cb, azi_cb);
         Ok(d == Side::OnSegment || b == Side::OnSegment || (c.opposes(d) && a.opposes(b)))
     }
 
@@ -184,14 +193,19 @@ impl Side {
 
 impl Segment {
     // Measure the turn at the common origin of two shortest geodesics.
-    fn side(self, distance: f64, azimuth: f64, tolerance: f64) -> Side {
+    fn side(self, s: &Spheroid, point: Point, distance: f64, azimuth: f64) -> Side {
+        let tolerance = s.tolerance();
         let (sin, cos) = (azimuth - self.azimuth).to_radians().sin_cos();
         let offset = distance * sin;
         if offset > tolerance {
             Side::Right
         } else if offset < -tolerance {
             Side::Left
-        } else if distance <= tolerance || (cos >= 0.0 && distance <= self.length + tolerance) {
+        } else if distance <= tolerance || (cos >= 0.0 && distance <= self.length) {
+            Side::OnSegment
+        } else if distance <= self.length + tolerance && s.distance(self.end, point) <= tolerance {
+            // Beyond the far endpoint, combining two separate tolerances
+            // would accept diagonal gaps up to sqrt(2) times the limit.
             Side::OnSegment
         } else {
             Side::OnExtension

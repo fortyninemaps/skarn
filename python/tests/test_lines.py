@@ -16,7 +16,7 @@ class LineStringTests(unittest.TestCase):
         self.assertEqual(list(line), vertices)
         self.assertEqual(line, LineString(vertices))
         self.assertNotEqual(line, LineString(reversed(vertices)))
-        for index in (4, -5):
+        for index in (4, -5, 10**50, -(10**50)):
             with self.assertRaises(IndexError):
                 line[index]
 
@@ -31,6 +31,15 @@ class LineStringTests(unittest.TestCase):
         self.assertEqual(next(iterator), a)
         del line
         self.assertEqual(list(iterator), [b, a])
+
+    def test_index_conversion_errors_are_preserved(self):
+        class BadIndex:
+            def __index__(self):
+                raise OverflowError("custom conversion failed")
+
+        line = LineString([Point(0, 0), Point(1, 0)])
+        with self.assertRaisesRegex(OverflowError, "custom conversion failed"):
+            line[BadIndex()]
 
     def test_invalid_vertices(self):
         a = Point(0, 0)

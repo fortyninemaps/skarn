@@ -1,5 +1,5 @@
 from collections.abc import Iterable, Iterator
-from typing import Final, Literal, final, overload
+from typing import Final, Literal, NoReturn, final, overload
 
 @final
 class Point:
@@ -32,6 +32,8 @@ class Ring:
 
 @final
 class Region:
+    # Only spheroid operations can construct a region.
+    def __new__(cls, _unavailable: NoReturn, /) -> Region: ...
     @property
     def rings(self) -> tuple[Ring, ...]: ...
     @property
