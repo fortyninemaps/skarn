@@ -201,9 +201,10 @@ impl Spheroid {
 
     fn overlay(&self, a: Surface<'_>, b: Surface<'_>, op: Op) -> Result<Region, Error> {
         let (a, b) = (self.prepare(a)?, self.prepare(b)?);
-        let mut cuts = vec![Vec::new(); a.edges.len() + b.edges.len()];
-        for (i, &x) in a.edges.iter().enumerate() {
-            for (j, &y) in b.edges.iter().enumerate() {
+        let (edges_a, edges_b) = (a.as_slice(), b.as_slice());
+        let mut cuts = vec![Vec::new(); edges_a.len() + edges_b.len()];
+        for (i, &x) in edges_a.iter().enumerate() {
+            for (j, &y) in edges_b.iter().enumerate() {
                 if !x.may_meet(y) || !self.intersects(x.segment, y.segment)? {
                     continue;
                 }
@@ -213,17 +214,17 @@ impl Spheroid {
                 }
                 for p in hits {
                     cuts[i].push(p);
-                    cuts[a.edges.len() + j].push(p);
+                    cuts[edges_a.len() + j].push(p);
                 }
             }
         }
         let mut graph = Graph::default();
-        for (i, edge) in a.edges.iter().chain(&b.edges).enumerate() {
+        for (i, edge) in edges_a.iter().chain(edges_b).enumerate() {
             graph.split(
                 self,
                 edge.segment,
                 &mut cuts[i],
-                usize::from(i >= a.edges.len()),
+                usize::from(i >= edges_a.len()),
             )?;
         }
         graph.finish(self, &a, &b, op)
@@ -282,7 +283,8 @@ impl Graph {
 
     fn finish(self, s: &Spheroid, a: &Boundary, b: &Boundary, op: Op) -> Result<Region, Error> {
         let mut outgoing = vec![Vec::new(); self.vertices.len()];
-        let mut inside = op.eval(a.full, b.full);
+        // If neither input has edges, there are no pieces to classify below.
+        let mut inside = op.eval(a.is_full(), b.is_full());
         let mut incident = vec![[Vec::new(), Vec::new()]; self.vertices.len()];
         for (&(u, v), directions) in &self.pieces {
             for (i, &direction) in directions.iter().enumerate() {

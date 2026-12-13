@@ -80,32 +80,87 @@ pub enum Orientation {
     Hemisphere,
 }
 
-/// A set of directed boundaries, possibly including holes or disjoint parts.
-/// With no boundaries the region can be empty or cover the whole spheroid.
-#[derive(Clone, Debug, PartialEq)]
-pub struct Region {
-    rings: Box<[Ring]>,
-    full: bool,
+/// A boundaryless surface selects either no points or the entire spheroid.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub(crate) enum Coverage<T> {
+    Empty,
+    Full,
+    Bounded(T),
 }
 
-impl Region {
-    pub(crate) fn from_boundaries(rings: Vec<Ring>, inside: bool) -> Self {
-        Self {
-            full: rings.is_empty() && inside,
-            rings: rings.into_boxed_slice(),
+impl<T> Coverage<T> {
+    pub(crate) fn is_full(&self) -> bool {
+        matches!(self, Self::Full)
+    }
+}
+
+// Keep the length check in one place for boxed rings, borrowed rings and
+// prepared edges. Only immutable slices can be obtained after construction.
+mod non_empty {
+    use std::ops::Deref;
+
+    #[derive(Clone, Copy, Debug, PartialEq)]
+    pub(crate) struct NonEmpty<C>(C);
+
+    impl<T, C: Deref<Target = [T]>> NonEmpty<C> {
+        pub(super) fn new(items: C) -> Option<Self> {
+            (!items.is_empty()).then_some(Self(items))
+        }
+
+        pub(super) fn as_slice(&self) -> &[T] {
+            &self.0
+        }
+
+        pub(super) fn as_borrowed(&self) -> NonEmpty<&[T]> {
+            NonEmpty(self.as_slice())
         }
     }
 
+    impl<'a, T> NonEmpty<&'a [T]> {
+        pub(super) fn singleton(item: &'a T) -> Self {
+            Self(std::slice::from_ref(item))
+        }
+    }
+}
+
+use non_empty::NonEmpty;
+
+impl<T, C: Deref<Target = [T]>> Coverage<NonEmpty<C>> {
+    pub(crate) fn as_slice(&self) -> &[T] {
+        match self {
+            Self::Empty | Self::Full => &[],
+            Self::Bounded(items) => items.as_slice(),
+        }
+    }
+}
+
+type NonEmptyRings = NonEmpty<Box<[Ring]>>;
+type NonEmptyRingSlice<'a> = NonEmpty<&'a [Ring]>;
+
+/// A set of directed boundaries, possibly including holes or disjoint parts.
+/// With no boundaries the region can be empty or cover the whole spheroid.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Region(Coverage<NonEmptyRings>);
+
+impl Region {
+    pub(crate) fn from_boundaries(rings: Vec<Ring>, inside: bool) -> Self {
+        Self(match NonEmptyRings::new(rings.into_boxed_slice()) {
+            Some(rings) => Coverage::Bounded(rings),
+            None if inside => Coverage::Full,
+            None => Coverage::Empty,
+        })
+    }
+
     pub fn rings(&self) -> &[Ring] {
-        &self.rings
+        self.0.as_slice()
     }
 
     pub fn is_empty(&self) -> bool {
-        self.rings.is_empty() && !self.full
+        matches!(self.0, Coverage::Empty)
     }
 
     pub fn is_full(&self) -> bool {
-        self.full
+        self.0.is_full()
     }
 }
 
@@ -117,26 +172,21 @@ impl From<Ring> for Region {
 
 /// A borrowed ring or Boolean result, accepted by area and set operations.
 #[derive(Clone, Copy)]
-pub struct Surface<'a> {
-    pub(crate) rings: &'a [Ring],
-    pub(crate) full: bool,
-}
+pub struct Surface<'a>(Coverage<NonEmptyRingSlice<'a>>);
 
 impl<'a> From<&'a Ring> for Surface<'a> {
     fn from(ring: &'a Ring) -> Self {
-        Self {
-            rings: std::slice::from_ref(ring),
-            full: false,
-        }
+        Self(Coverage::Bounded(NonEmptyRingSlice::singleton(ring)))
     }
 }
 
 impl<'a> From<&'a Region> for Surface<'a> {
     fn from(region: &'a Region) -> Self {
-        Self {
-            rings: region.rings(),
-            full: region.full,
-        }
+        Self(match &region.0 {
+            Coverage::Empty => Coverage::Empty,
+            Coverage::Full => Coverage::Full,
+            Coverage::Bounded(rings) => Coverage::Bounded(rings.as_borrowed()),
+        })
     }
 }
 
@@ -184,10 +234,8 @@ pub(crate) enum Location {
     Boundary,
 }
 
-pub(crate) struct Boundary {
-    pub edges: Vec<Edge>,
-    pub full: bool,
-}
+type NonEmptyEdges = NonEmpty<Vec<Edge>>;
+pub(crate) type Boundary = Coverage<NonEmptyEdges>;
 
 impl Spheroid {
     /// Reject ambiguous edges, backtracking, crossings and non-adjacent touches.
@@ -196,8 +244,13 @@ impl Spheroid {
     }
 
     pub(crate) fn prepare(&self, surface: Surface<'_>) -> Result<Boundary, Error> {
+        let rings = match surface.0 {
+            Coverage::Empty => return Ok(Boundary::Empty),
+            Coverage::Full => return Ok(Boundary::Full),
+            Coverage::Bounded(rings) => rings,
+        };
         let mut edges = Vec::new();
-        for ring in surface.rings {
+        for ring in rings.as_slice() {
             let base = edges.len();
             for (a, b) in ring.pairs() {
                 edges.push(Edge::new(self, self.segment(a, b)?));
@@ -227,10 +280,8 @@ impl Spheroid {
                 }
             }
         }
-        Ok(Boundary {
-            edges,
-            full: surface.full,
-        })
+        let edges = NonEmptyEdges::new(edges).expect("each ring has at least three edges");
+        Ok(Boundary::Bounded(edges))
     }
 
     /// Total surface area in square metres.
@@ -246,11 +297,12 @@ impl Spheroid {
     /// Signed area of the smaller side in square metres.
     pub fn signed_area(&self, ring: &Ring) -> Result<f64, Error> {
         let boundary = self.prepare(ring.into())?;
-        let perimeter: f64 = boundary.edges.iter().map(|e| e.segment.length).sum();
+        let edges = boundary.as_slice();
+        let perimeter: f64 = edges.iter().map(|e| e.segment.length).sum();
         // For small rings, especially around a pole, subtracting nearly a
         // hemisphere of area can lose most of the significant digits.
         let area = if perimeter < 0.005 * self.equatorial_radius() {
-            self.local_area(&boundary.edges)?
+            self.local_area(edges)?
         } else {
             let mut polygon = PolygonArea::new(&self.0, Winding::CounterClockwise);
             for p in ring {
@@ -311,11 +363,13 @@ impl Spheroid {
     pub fn area<'a>(&self, surface: impl Into<Surface<'a>>) -> Result<f64, Error> {
         let surface = surface.into();
         let total = self.surface_area()?;
-        if surface.full {
-            return Ok(total);
-        }
+        let rings = match surface.0 {
+            Coverage::Empty => return Ok(0.0),
+            Coverage::Full => return Ok(total),
+            Coverage::Bounded(rings) => rings,
+        };
         let mut sum = 0.0;
-        for ring in surface.rings {
+        for ring in rings.as_slice() {
             sum += self.signed_area(ring)?;
         }
         Ok(sum.rem_euclid(total))
@@ -324,7 +378,7 @@ impl Spheroid {
     /// Total length of all closed boundaries in metres.
     pub fn perimeter<'a>(&self, surface: impl Into<Surface<'a>>) -> Result<f64, Error> {
         let boundary = self.prepare(surface.into())?;
-        let length: f64 = boundary.edges.iter().map(|e| e.segment.length).sum();
+        let length: f64 = boundary.as_slice().iter().map(|e| e.segment.length).sum();
         if length.is_finite() {
             Ok(length)
         } else {
@@ -349,11 +403,13 @@ impl Spheroid {
 
     pub(crate) fn locate(&self, boundary: &Boundary, point: Point) -> Result<Location, Error> {
         use Location::*;
-        if boundary.edges.is_empty() {
-            return Ok(if boundary.full { Inside } else { Outside });
-        }
+        let edges = match boundary {
+            Coverage::Empty => return Ok(Outside),
+            Coverage::Full => return Ok(Inside),
+            Coverage::Bounded(edges) => edges.as_slice(),
+        };
         let p = normal(point);
-        for &edge in &boundary.edges {
+        for &edge in edges {
             if edge.near(p, edge.radius) && self.on_edge(point, edge.segment)? {
                 return Ok(Boundary);
             }
@@ -363,7 +419,7 @@ impl Spheroid {
         // side it enters. Each transverse crossing toggles that state. A ray
         // through a vertex or along an edge is retried from another anchor.
         for fraction in [0.5, 0.25, 0.75] {
-            'anchor: for (i, edge) in boundary.edges.iter().enumerate() {
+            'anchor: for (i, edge) in edges.iter().enumerate() {
                 let (origin, tangent) =
                     self.position(edge.segment, edge.segment.length * fraction)?;
                 let Ok(ray) = self.segment(origin, point) else {
@@ -375,7 +431,7 @@ impl Spheroid {
                 }
                 let mut inside = turn < 0.0;
                 let ray = Edge::new(self, ray);
-                for (j, &other) in boundary.edges.iter().enumerate() {
+                for (j, &other) in edges.iter().enumerate() {
                     if i == j || !ray.may_meet(other) {
                         continue;
                     }

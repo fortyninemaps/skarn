@@ -1,4 +1,4 @@
-use skarn::{Error, Orientation, Point, Ring, Spheroid};
+use skarn::{Error, Orientation, Point, Region, Ring, Spheroid, Surface};
 use std::f64::consts::{FRAC_PI_2, PI};
 
 fn p(lon: f64, lat: f64) -> Point {
@@ -201,6 +201,47 @@ fn empty_full_nested_disjoint_and_shared_edges() {
             (s.area(&union).unwrap() - s.area(&a).unwrap() - s.area(&other).unwrap()).abs() < 0.001
         );
     }
+}
+
+#[test]
+fn boundaryless_regions_retain_their_coverage() {
+    let s = Spheroid::wgs84();
+    let ring = rect(0., 0., 4., 4.);
+    let complement = ring.reversed();
+    let full = s.union(&ring, &complement).unwrap();
+    let empty = s.intersection(&ring, &complement).unwrap();
+
+    for (region, inside) in [(&empty, false), (&full, true)] {
+        assert!(region.rings().is_empty());
+        assert_eq!(region.is_empty(), !inside);
+        assert_eq!(region.is_full(), inside);
+        let surface = Surface::from(region);
+        assert_eq!(s.perimeter(surface), Ok(0.0));
+        assert_eq!(s.contains(surface, ring[0]), Ok(inside));
+        assert_eq!(s.covers(surface, ring[0]), Ok(inside));
+    }
+
+    // No input edges are available to determine the result in these cases.
+    assert_eq!(s.union(&empty, &full).unwrap(), full);
+    assert_eq!(s.intersection(&full, &empty).unwrap(), empty);
+    assert_eq!(s.difference(&full, &empty).unwrap(), full);
+    assert_eq!(s.difference(&empty, &full).unwrap(), empty);
+    assert_eq!(s.symmetric_difference(&full, &full).unwrap(), empty);
+    assert_eq!(s.symmetric_difference(&empty, &full).unwrap(), full);
+}
+
+#[test]
+fn bounded_region_borrows_like_its_ring() {
+    let s = Spheroid::wgs84();
+    let ring = rect(0., 0., 4., 4.);
+    let region = Region::from(ring.clone());
+    assert!(!region.is_empty() && !region.is_full());
+    assert_eq!(region.rings(), std::slice::from_ref(&ring));
+    let borrowed = Surface::from(&region);
+    assert_eq!(s.area(borrowed), s.area(&ring));
+    assert_eq!(s.perimeter(borrowed), s.perimeter(&ring));
+    assert!(s.difference(borrowed, &ring).unwrap().is_empty());
+    assert!(s.union(&ring.reversed(), borrowed).unwrap().is_full());
 }
 
 #[test]
