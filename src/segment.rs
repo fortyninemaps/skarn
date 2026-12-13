@@ -18,6 +18,9 @@ impl Spheroid {
     }
 
     pub(crate) fn segment(&self, start: Point, end: Point) -> Result<Segment, Error> {
+        if let Some(sphere) = self.spherical() {
+            return sphere.segment(start, end);
+        }
         let (length, azimuth, final_azimuth, _): (f64, f64, f64, f64) = self.solve(start, end);
         if length == 0.0 {
             return Err(Error::CoincidentEndpoints);
@@ -48,6 +51,9 @@ impl Spheroid {
     }
 
     pub(super) fn edge_length(&self, start: Point, end: Point) -> Result<f64, Error> {
+        if let Some(sphere) = self.spherical() {
+            return Ok(sphere.segment(start, end)?.length);
+        }
         // Only symmetric endpoints can have multiple shortest paths. Avoid
         // computing azimuths for ordinary edges of a LineString.
         if start.latitude == -end.latitude || (start.longitude - end.longitude).abs() == 180.0 {
@@ -145,6 +151,9 @@ impl Spheroid {
     }
 
     pub(crate) fn position(&self, edge: Segment, distance: f64) -> Result<(Point, f64), Error> {
+        if let Some(sphere) = self.spherical() {
+            return sphere.position(edge.start, edge.azimuth, distance);
+        }
         let (lat, lon, azimuth): (f64, f64, f64) = self.0.direct(
             edge.start.latitude,
             edge.start.longitude,

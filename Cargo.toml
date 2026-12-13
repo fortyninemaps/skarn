@@ -16,3 +16,7 @@ include = ["src/**", "tests/**", "README.md"]
 
 [dependencies]
 geographiclib-rs = "0.2.7"
+libm = "0.2"
+num-bigint = "0.4"
+num-integer = "0.1"
+num-traits = "0.2"

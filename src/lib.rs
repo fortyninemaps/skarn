@@ -15,16 +15,20 @@ use geographiclib_rs::{DirectGeodesic, Geodesic, InverseGeodesic};
 use std::f64::consts::TAU;
 use std::fmt;
 
+mod area;
 mod buffer;
 mod line_string;
+mod numeric;
 mod overlay;
+mod polar;
 mod ring;
 mod segment;
+mod sphere;
 
 pub use line_string::LineString;
 pub use ring::{Orientation, Region, Ring, Surface};
 
-/// A parameter outside the domain supported by Skarn.
+/// An invalid input or a calculation that could not be completed.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 #[non_exhaustive]
 pub enum Error {
@@ -43,6 +47,10 @@ pub enum Error {
     SelfIntersection,
     IndeterminateTopology,
     AreaOverflow,
+    InsufficientPrecision {
+        operation: &'static str,
+        decision: &'static str,
+    },
     InvalidBufferRadius,
     InvalidResolution,
 }
@@ -65,6 +73,12 @@ impl fmt::Display for Error {
             Self::SelfIntersection => "ring edges cross, touch or double back",
             Self::IndeterminateTopology => "cannot resolve the boundary at this precision",
             Self::AreaOverflow => "surface area is outside the range of a finite positive float",
+            Self::InsufficientPrecision {
+                operation,
+                decision,
+            } => {
+                return write!(f, "insufficient precision for {operation} ({decision})");
+            }
             Self::InvalidBufferRadius => {
                 "buffer radius must be positive, finite and within the shortest geodesic range"
             }
@@ -187,6 +201,11 @@ impl Spheroid {
         }
         if distance == 0.0 {
             return Ok(start);
+        }
+        if let Some(sphere) = self.spherical() {
+            return sphere
+                .position(start, bearing, distance)
+                .map(|(point, _)| point);
         }
 
         let (latitude, longitude): (f64, f64) =

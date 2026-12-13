@@ -206,12 +206,25 @@ in Python. For equatorial radius `a` and polar radius `b`, flattening is
 describe prolate spheroids. The radius must be positive with a finite
 equatorial circumference.
 
-Skarn uses the [Rust port of GeographicLib](https://docs.rs/geographiclib-rs/)
-and accepts flattening from −0.02 through 0.02. Outside this range the series
-loses accuracy. [GeographicLib's estimates](https://geographiclib.sourceforge.io/html/python/interface.html#restrictions-on-the-parameters)
+Skarn accepts flattening from −0.02 through 0.02. The public `distance`,
+`bearing` and `inverse` queries still use the
+[Rust port of GeographicLib](https://docs.rs/geographiclib-rs/).
+[GeographicLib's estimates](https://geographiclib.sourceforge.io/html/python/interface.html#restrictions-on-the-parameters)
 for maximum distance error are about 15 nanometres on WGS84 and 30 nanometres
 at the limits with the same equatorial radius. These are estimates for the
 algorithm. Invalid inputs return a Rust error or raise Python `ValueError`.
+
+Spherical walks, great-circle segment construction and spherical polygon
+areas use Skarn's native Rust calculations. On other spheroids, Skarn also
+measures polar polygons directly when each ring's vertices share a latitude
+at or beyond 89.83° north or south. It adds all directed boundaries before
+rounding the area, including holes.
+
+These calculations retry with wider arithmetic when necessary. If the
+result remains uncertain, Rust returns `Error::InsufficientPrecision` and
+Python raises `skarn.InsufficientPrecisionError`, a subclass of `ValueError`.
+This can happen on spherical walks with extreme distance-to-radius ratios.
+Other spheroidal areas can still lose precision for thin regions.
 
 The distance error estimates do not bound area or intersection errors.
 Nearly coincident boundaries can merge within the segment tolerance or
@@ -235,3 +248,6 @@ Use `maturin build --release` to create a wheel in `target/wheels/`.
 ## Planned operations
 
 - Compute a convex hull from points or line strings
+- Replace geographic-lib with our own algorithms (validated against
+  geographic-lib) that internally track accumulated error and adaptively choose
+  a numerical precision.

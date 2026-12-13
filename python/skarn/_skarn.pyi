@@ -1,6 +1,8 @@
 from collections.abc import Iterable, Iterator
 from typing import Final, Literal, NoReturn, final, overload
 
+class InsufficientPrecisionError(ValueError): ...
+
 @final
 class Point:
     def __init__(self, longitude: float, latitude: float) -> None: ...

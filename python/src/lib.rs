@@ -2,8 +2,20 @@ use pyo3::exceptions::{PyIndexError, PyOverflowError, PyValueError};
 use pyo3::prelude::*;
 use pyo3::types::{PyInt, PySlice, PyTuple};
 
+pyo3::create_exception!(
+    skarn,
+    InsufficientPrecisionError,
+    PyValueError,
+    "Skarn could not resolve the requested result within its precision limit."
+);
+
 fn value_error(error: skarn::Error) -> PyErr {
-    PyValueError::new_err(error.to_string())
+    match error {
+        skarn::Error::InsufficientPrecision { .. } => {
+            InsufficientPrecisionError::new_err(error.to_string())
+        }
+        _ => PyValueError::new_err(error.to_string()),
+    }
 }
 
 /// A longitude and geodetic latitude in degrees.
@@ -451,6 +463,10 @@ impl Spheroid {
 
 #[pymodule]
 fn _skarn(module: &Bound<'_, PyModule>) -> PyResult<()> {
+    module.add(
+        "InsufficientPrecisionError",
+        module.py().get_type::<InsufficientPrecisionError>(),
+    )?;
     module.add_class::<Point>()?;
     module.add_class::<LineString>()?;
     module.add_class::<Ring>()?;

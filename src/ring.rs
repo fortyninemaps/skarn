@@ -1,3 +1,5 @@
+use crate::area::{Area, RingOrientation};
+use crate::numeric::{Budget, Calculation};
 use crate::segment::Segment;
 use crate::{Error, Point, Spheroid};
 use geographiclib_rs::{DirectGeodesic, PolygonArea, Winding};
@@ -39,7 +41,7 @@ impl Ring {
         Self(self.iter().rev().copied().collect())
     }
 
-    fn pairs(&self) -> impl Iterator<Item = (Point, Point)> + '_ {
+    pub(crate) fn pairs(&self) -> impl Iterator<Item = (Point, Point)> + '_ {
         self.iter()
             .copied()
             .zip(self.iter().copied().cycle().skip(1))
@@ -297,6 +299,9 @@ impl Spheroid {
     /// Signed area of the smaller side in square metres.
     pub fn signed_area(&self, ring: &Ring) -> Result<f64, Error> {
         let boundary = self.prepare(ring.into())?;
+        if let Some(area) = Area::signed(self, ring) {
+            return area.run(Budget::Extended);
+        }
         let edges = boundary.as_slice();
         let perimeter: f64 = edges.iter().map(|e| e.segment.length).sum();
         // For small rings, especially around a pole, subtracting nearly a
@@ -346,6 +351,10 @@ impl Spheroid {
     }
 
     pub fn orientation(&self, ring: &Ring) -> Result<Orientation, Error> {
+        if let Some(area) = Area::signed(self, ring) {
+            self.validate(ring)?;
+            return RingOrientation(area).run(Budget::Extended);
+        }
         let area = self.signed_area(ring)?;
         let half = self.surface_area()? / 2.0;
         if (area.abs() - half).abs() <= 8.0 * f64::EPSILON * half {
@@ -362,12 +371,16 @@ impl Spheroid {
     /// Area of the selected interior in square metres, including complements.
     pub fn area<'a>(&self, surface: impl Into<Surface<'a>>) -> Result<f64, Error> {
         let surface = surface.into();
-        let total = self.surface_area()?;
         let rings = match surface.0 {
             Coverage::Empty => return Ok(0.0),
-            Coverage::Full => return Ok(total),
+            Coverage::Full => return self.surface_area(),
             Coverage::Bounded(rings) => rings,
         };
+        if let Some(area) = Area::selected(self, rings.as_slice()) {
+            self.prepare(surface)?;
+            return area.run(Budget::Extended);
+        }
+        let total = self.surface_area()?;
         let mut sum = 0.0;
         for ring in rings.as_slice() {
             sum += self.signed_area(ring)?;

@@ -1,10 +1,23 @@
 import math
 import unittest
 
-from skarn import WGS84, Point, Spheroid
+from skarn import InsufficientPrecisionError, WGS84, Point, Spheroid
 
 
 class GeodesicTests(unittest.TestCase):
+    def test_extreme_spherical_walk_reports_distance_precision(self):
+        sphere = Spheroid.sphere(0.5)
+        self.assertTrue(issubclass(InsufficientPrecisionError, ValueError))
+        with self.assertRaisesRegex(InsufficientPrecisionError, "distance"):
+            sphere.walk(Point(0, 0), 90, 1e308)
+
+    def test_spherical_walk_keeps_full_turns_and_the_polar_frame(self):
+        sphere = Spheroid.sphere(1)
+        north = Point(30, 90)
+        end = sphere.walk(north, 90, 4 * math.tau + math.pi / 3)
+        self.assertAlmostEqual(end.longitude, 120)
+        self.assertAlmostEqual(end.latitude, 30)
+
     def test_point_coordinates_are_immutable(self):
         point = Point(longitude=181, latitude=-5)
         self.assertEqual((point.longitude, point.latitude), (-179, -5))

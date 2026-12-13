@@ -12,6 +12,19 @@ def rectangle(west, south, east, north):
 
 
 class RingTests(unittest.TestCase):
+    def test_thin_polar_band_and_signed_triangle(self):
+        pole = Point(0, 90)
+        outer = WGS84.buffer(pole, 5150, segments=256)
+        inner = WGS84.buffer(pole, 5150 - 8e-7, segments=256)
+        band = WGS84.difference(outer, inner)
+        self.assertEqual(len(band.rings), 2)
+        # The sampled latitudes can differ in their last bit across platforms.
+        self.assertAlmostEqual(WGS84.area(band), 0.025884, delta=0.0002)
+
+        triangle = Ring(Point(lon, 89.9) for lon in (0, 180, 180 + 2e-9))
+        self.assertAlmostEqual(WGS84.signed_area(triangle), 0.004354804702105252, places=14)
+        self.assertEqual(WGS84.signed_area(triangle.reversed()), -WGS84.signed_area(triangle))
+
     def test_closure_and_iteration(self):
         vertices = [Point(0, 0), Point(90, 0), Point(0, 90)]
         ring = Ring(iter(vertices))

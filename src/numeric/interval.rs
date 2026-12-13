@@ -1,0 +1,410 @@
+//! Outward-rounded arithmetic for dimensionless, range-reduced inputs.
+//! The fast path uses adjacent binary64 numbers. Retries use integer
+//! endpoints in units of 2^-P, so sums are exact and products round out.
+use super::{Attempt, Failure};
+use num_bigint::BigInt;
+use num_integer::Integer;
+use num_traits::ToPrimitive;
+
+pub(crate) trait Endpoint: Clone + PartialOrd {
+    const BITS: usize;
+    fn input(value: f64, up: bool) -> Self;
+    fn pi(up: bool) -> Self;
+    fn estimate(&self) -> f64;
+    fn neg(&self) -> Self;
+    fn add(&self, rhs: &Self, up: bool) -> Self;
+    fn mul(&self, rhs: &Self, up: bool) -> Self;
+    fn div(&self, rhs: &Self, up: bool) -> Self;
+    fn sqrt(&self, up: bool) -> Self;
+    fn accumulate(&mut self, correction: &mut Self, term: &Self, up: bool);
+}
+
+// Rust 1.85 predates f64::next_up and next_down.
+fn adjacent(x: f64, up: bool) -> f64 {
+    if x == 0.0 {
+        return f64::from_bits(1).copysign(if up { 1.0 } else { -1.0 });
+    }
+    if up == x.is_sign_positive() {
+        f64::from_bits(x.to_bits() + 1)
+    } else {
+        f64::from_bits(x.to_bits() - 1)
+    }
+}
+
+// For products in this range the last of the 106 possible product bits
+// still fits in a subnormal. A zero FMA residual then proves exactness.
+// Below it the residual itself may have underflowed to zero.
+fn directed(value: f64, residual: f64, product: f64, up: bool) -> f64 {
+    let uncertain = residual == 0.0 && product.abs() < f64::from_bits(73 << 52);
+    if uncertain && value == 0.0 && up == value.is_sign_negative() {
+        // A signed zero from underflow still gives the sign of the product.
+        value
+    } else if uncertain || (residual != 0.0 && residual.is_sign_positive() == up) {
+        adjacent(value, up)
+    } else {
+        value
+    }
+}
+
+/// Error-free transform for finite sums with no overflow.
+pub(crate) fn two_sum(a: f64, b: f64) -> (f64, f64) {
+    let s = a + b;
+    let b_high = s - a;
+    (s, (a - (s - b_high)) + (b - b_high))
+}
+
+impl Endpoint for f64 {
+    const BITS: usize = 53;
+
+    fn input(value: f64, _: bool) -> Self {
+        value
+    }
+    fn pi(up: bool) -> Self {
+        let pi = std::f64::consts::PI;
+        if up { adjacent(pi, true) } else { pi }
+    }
+    fn estimate(&self) -> f64 {
+        *self
+    }
+    fn neg(&self) -> Self {
+        -*self
+    }
+
+    fn add(&self, rhs: &Self, up: bool) -> Self {
+        let (sum, residual) = two_sum(*self, *rhs);
+        if residual != 0.0 && residual.is_sign_positive() == up {
+            adjacent(sum, up)
+        } else {
+            sum
+        }
+    }
+
+    fn mul(&self, rhs: &Self, up: bool) -> Self {
+        let product = self * rhs;
+        if *self == 0.0 || *rhs == 0.0 || self.abs() == 1.0 || rhs.abs() == 1.0 {
+            product
+        } else {
+            directed(product, self.mul_add(*rhs, -product), product, up)
+        }
+    }
+
+    fn div(&self, rhs: &Self, up: bool) -> Self {
+        if *self == 0.0 || *rhs == 1.0 {
+            return *self;
+        }
+        let quotient = self / rhs;
+        directed(quotient, (-quotient).mul_add(*rhs, *self), *self, up)
+    }
+
+    fn sqrt(&self, up: bool) -> Self {
+        if *self == 0.0 {
+            return 0.0;
+        }
+        let root = f64::sqrt(*self);
+        directed(root, (-root).mul_add(root, *self), *self, up)
+    }
+
+    fn accumulate(&mut self, correction: &mut Self, term: &Self, up: bool) {
+        let (sum, tail) = two_sum(*self, *term);
+        *self = sum;
+        *correction = correction.add(&tail, up);
+    }
+}
+
+#[derive(Clone, PartialEq, PartialOrd)]
+pub(crate) struct Fixed<const P: usize>(BigInt);
+
+impl<const P: usize> Fixed<P> {
+    fn shift(value: BigInt, shift: usize, up: bool) -> Self {
+        // Arithmetic right shift rounds toward negative infinity.
+        if up {
+            Self(-((-value) >> shift))
+        } else {
+            Self(value >> shift)
+        }
+    }
+}
+
+impl<const P: usize> Endpoint for Fixed<P> {
+    const BITS: usize = P;
+    fn input(value: f64, up: bool) -> Self {
+        let (fraction, exponent) = libm::frexp(value);
+        let mantissa = BigInt::from((fraction * (1_u64 << 53) as f64) as i64);
+        let shift = exponent + P as i32 - 53;
+        if shift >= 0 {
+            Self(mantissa << shift as usize)
+        } else {
+            Self::shift(mantissa, (-shift) as usize, up)
+        }
+    }
+
+    fn pi(up: bool) -> Self {
+        // floor(pi * 2^256), independently reproducible by Machin's formula.
+        let pi = BigInt::parse_bytes(
+            b"3243f6a8885a308d313198a2e03707344a4093822299f31d0082efa98ec4e6c89",
+            16,
+        )
+        .unwrap();
+        Self((pi >> (256 - P)) + u8::from(up))
+    }
+
+    fn estimate(&self) -> f64 {
+        libm::scalbn(self.0.to_f64().unwrap(), -(P as i32))
+    }
+
+    fn neg(&self) -> Self {
+        Self(-&self.0)
+    }
+    fn add(&self, rhs: &Self, _: bool) -> Self {
+        Self(&self.0 + &rhs.0)
+    }
+    fn mul(&self, rhs: &Self, up: bool) -> Self {
+        Self::shift(&self.0 * &rhs.0, P, up)
+    }
+    fn div(&self, rhs: &Self, up: bool) -> Self {
+        let numerator = &self.0 << P;
+        if up {
+            Self(numerator.div_ceil(&rhs.0))
+        } else {
+            Self(numerator.div_floor(&rhs.0))
+        }
+    }
+
+    fn sqrt(&self, up: bool) -> Self {
+        let scaled = &self.0 << P;
+        let root = scaled.sqrt();
+        let increment = up && &root * &root != scaled;
+        Self(root + u8::from(increment))
+    }
+
+    fn accumulate(&mut self, _: &mut Self, term: &Self, _: bool) {
+        self.0 += &term.0;
+    }
+}
+
+#[derive(Clone)]
+pub(crate) struct Interval<T> {
+    lo: T,
+    hi: T,
+}
+
+impl<T: Endpoint> From<f64> for Interval<T> {
+    fn from(value: f64) -> Self {
+        debug_assert!(value.is_finite());
+        Self {
+            lo: T::input(value, false),
+            hi: T::input(value, true),
+        }
+    }
+}
+
+impl<T: Endpoint> Interval<T> {
+    pub(crate) fn pi() -> Self {
+        Self {
+            lo: T::pi(false),
+            hi: T::pi(true),
+        }
+    }
+
+    pub(crate) fn midpoint(&self) -> f64 {
+        (self.lo.estimate() + self.hi.estimate()) * 0.5
+    }
+
+    pub(crate) fn positive(&self) -> bool {
+        self.lo > T::input(0.0, false)
+    }
+    pub(crate) fn negative(&self) -> bool {
+        self.hi < T::input(0.0, false)
+    }
+    pub(crate) fn is_zero(&self) -> bool {
+        self.lo == self.hi && self.lo == T::input(0.0, false)
+    }
+    pub(crate) fn below(&self, other: &Self) -> bool {
+        self.hi < other.lo
+    }
+
+    pub(crate) fn neg(&self) -> Self {
+        Self {
+            lo: self.hi.neg(),
+            hi: self.lo.neg(),
+        }
+    }
+
+    pub(crate) fn abs(&self) -> Self {
+        if self.positive() {
+            return self.clone();
+        }
+        if self.negative() {
+            return self.neg();
+        }
+        Self {
+            lo: T::input(0.0, false),
+            hi: larger(self.lo.neg(), self.hi.clone()),
+        }
+    }
+
+    pub(crate) fn add(&self, b: &Self) -> Self {
+        Self {
+            lo: self.lo.add(&b.lo, false),
+            hi: self.hi.add(&b.hi, true),
+        }
+    }
+
+    pub(crate) fn sub(&self, b: &Self) -> Self {
+        self.add(&b.neg())
+    }
+
+    pub(crate) fn widen(&self, error: &Self) -> Self {
+        let r = error.abs().hi;
+        Self {
+            lo: self.lo.add(&r.neg(), false),
+            hi: self.hi.add(&r, true),
+        }
+    }
+
+    pub(crate) fn times(&self, b: f64) -> Self {
+        self.mul(&Self::from(b))
+    }
+
+    pub(crate) fn mul(&self, b: &Self) -> Self {
+        let zero = T::input(0.0, false);
+        if self.lo >= zero {
+            let lo = if b.lo >= zero { &self.lo } else { &self.hi };
+            let hi = if b.hi >= zero { &self.hi } else { &self.lo };
+            Self {
+                lo: lo.mul(&b.lo, false),
+                hi: hi.mul(&b.hi, true),
+            }
+        } else if self.hi <= zero {
+            self.neg().mul(b).neg()
+        } else if b.lo >= zero || b.hi <= zero {
+            b.mul(self)
+        } else {
+            Self {
+                lo: smaller(self.lo.mul(&b.hi, false), self.hi.mul(&b.lo, false)),
+                hi: larger(self.lo.mul(&b.lo, true), self.hi.mul(&b.hi, true)),
+            }
+        }
+    }
+
+    pub(crate) fn square(&self) -> Self {
+        let x = self.abs();
+        x.mul(&x)
+    }
+
+    pub(crate) fn sqrt(&self) -> Attempt<Self> {
+        if self.hi < T::input(0.0, false) {
+            return Err(Failure::Retry("square root domain"));
+        }
+        Ok(Self {
+            lo: larger(self.lo.clone(), T::input(0.0, false)).sqrt(false),
+            hi: self.hi.sqrt(true),
+        })
+    }
+
+    pub(crate) fn div(&self, b: &Self) -> Attempt<Self> {
+        if !b.positive() {
+            return Err(Failure::Retry("positive denominator"));
+        }
+        let zero = T::input(0.0, false);
+        let lo = if self.lo >= zero { &b.hi } else { &b.lo };
+        let hi = if self.hi >= zero { &b.lo } else { &b.hi };
+        Ok(Self {
+            lo: self.lo.div(lo, false),
+            hi: self.hi.div(hi, true),
+        })
+    }
+
+    pub(crate) fn over(&self, integer: usize) -> Self {
+        debug_assert!(integer > 0);
+        let d = T::input(integer as f64, false);
+        Self {
+            lo: self.lo.div(&d, false),
+            hi: self.hi.div(&d, true),
+        }
+    }
+
+    /// Compare against the least tolerance anywhere in the interval.
+    /// Reinsert the rounded output before measuring its worst error.
+    pub(crate) fn accepts(&self, output: f64, absolute: f64, relative: f64) -> bool {
+        if !output.is_finite() {
+            return false;
+        }
+        let tolerance = Self::from(absolute).add(&self.abs().times(relative));
+        self.sub(&Self::from(output)).abs().hi <= tolerance.lo
+    }
+}
+
+fn smaller<T: PartialOrd>(a: T, b: T) -> T {
+    if a < b { a } else { b }
+}
+fn larger<T: PartialOrd>(a: T, b: T) -> T {
+    if a > b { a } else { b }
+}
+
+/// Two compensated sums, one per endpoint. Round the residuals outwards
+/// so even cancellation in the correction terms is accounted for.
+pub(crate) struct Sum<T> {
+    sum: Interval<T>,
+    correction: Interval<T>,
+}
+
+impl<T: Endpoint> Sum<T> {
+    pub(crate) fn new() -> Self {
+        Self {
+            sum: Interval::from(0.0),
+            correction: Interval::from(0.0),
+        }
+    }
+
+    pub(crate) fn push(&mut self, term: &Interval<T>) {
+        self.sum
+            .lo
+            .accumulate(&mut self.correction.lo, &term.lo, false);
+        self.sum
+            .hi
+            .accumulate(&mut self.correction.hi, &term.hi, true);
+    }
+
+    pub(crate) fn finish(self) -> Interval<T> {
+        self.sum.add(&self.correction)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn compensation_preserves_the_residual_on_both_sides() {
+        let mut sum = Sum::new();
+        for x in [1e16, 1.0, -1e16] {
+            sum.push(&Interval::<f64>::from(x));
+        }
+        let result = sum.finish();
+        assert_eq!((result.lo, result.hi), (1., 1.));
+    }
+
+    #[test]
+    fn outward_rounding_covers_underflow_and_signed_products() {
+        let tiny = f64::from_bits(1);
+        let half = Interval::<f64>::from(tiny).times(-0.5);
+        assert_eq!(half.lo, -tiny);
+        assert_eq!(half.hi, 0.0);
+        let a = Interval { lo: -3.0, hi: 2.0 };
+        let b = Interval { lo: -1.0, hi: 4.0 };
+        let product = a.mul(&b);
+        assert_eq!((product.lo, product.hi), (-12.0, 8.0));
+        assert!(a.div(&b).is_err());
+    }
+
+    #[test]
+    fn a_rounded_output_must_meet_the_goal_even_for_a_narrow_interval() {
+        let third = Interval::<Fixed<128>>::from(1.0).over(3);
+        assert!(third.accepts(1.0 / 3.0, 2e-17, 0.0));
+        assert!(!third.accepts(1.0 / 3.0, 1e-17, 0.0));
+        let x = Interval::<Fixed<128>>::from(-1.0).over(3);
+        let triple = x.times(3.0);
+        assert!(triple.lo < Fixed::input(-1.0, false) && triple.hi > Fixed::input(-1.0, true));
+    }
+}
