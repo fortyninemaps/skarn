@@ -15,4 +15,4 @@ description = "Geodesic operations on spheroids"
 include = ["src/**", "tests/**", "README.md"]
 
 [dependencies]
-geographiclib-rs = { version = "0.2.7", default-features = false }
+geographiclib-rs = "0.2.7"
