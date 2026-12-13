@@ -1,0 +1,333 @@
+//! Native geodesics. Keep the metric, its precision-specific coefficients
+//! and the identity of a shortest path separate from stored coordinates.
+mod inverse;
+mod line;
+mod series;
+
+use crate::numeric::{
+    self, Attempt, Double, Endpoint, Failure, Fixed, Interval as I, Scale, atan2_degrees,
+    rounded_angle,
+};
+use crate::segment::Segment;
+use crate::{Error, Point, Spheroid};
+use inverse::Shortest;
+use series::Model;
+use std::sync::OnceLock;
+
+pub(super) struct Models {
+    binary: Model<f64>,
+    double: OnceLock<Model<Double>>,
+    wide: OnceLock<Model<Fixed<128>>>,
+    extended: OnceLock<Model<Fixed<256>>>,
+}
+
+impl Models {
+    pub fn new(flattening: f64) -> Self {
+        Self {
+            binary: Model::new(flattening),
+            double: OnceLock::new(),
+            wide: OnceLock::new(),
+            extended: OnceLock::new(),
+        }
+    }
+
+    pub(super) fn flattening(&self) -> f64 {
+        self.binary.flattening
+    }
+
+    fn solve<P: Problem>(&self, scale: Scale, problem: P) -> Result<P::Output, Error> {
+        let mut result = problem.evaluate(&self.binary, scale);
+        if matches!(result, Err(Failure::Retry(_))) {
+            result = problem.evaluate(
+                self.double
+                    .get_or_init(|| Model::new(self.binary.flattening)),
+                scale,
+            );
+        }
+        if matches!(result, Err(Failure::Retry(_))) {
+            result = problem.evaluate(
+                self.wide.get_or_init(|| Model::new(self.binary.flattening)),
+                scale,
+            );
+        }
+        if matches!(result, Err(Failure::Retry(_))) {
+            result = problem.evaluate(
+                self.extended
+                    .get_or_init(|| Model::new(self.binary.flattening)),
+                scale,
+            );
+        }
+        numeric::finish(P::NAME, result)
+    }
+}
+
+trait Problem {
+    const NAME: &'static str;
+    type Output;
+    fn evaluate<T: Endpoint>(&self, model: &Model<T>, scale: Scale) -> Attempt<Self::Output>;
+}
+
+/// The shortest path in units of the equatorial radius. Resolve only
+/// the requested quantities, each inside the precision retry loop.
+pub(crate) enum Inverse<T> {
+    Coincident,
+    Multiple {
+        length: I<T>,
+    },
+    Unique {
+        length: I<T>,
+        initial: Azimuth<T>,
+        terminal: Azimuth<T>,
+    },
+}
+
+pub(crate) enum Azimuth<T> {
+    Known(f64),
+    Components { east: I<T>, north: I<T> },
+}
+
+impl<T: Endpoint> Azimuth<T> {
+    fn degrees(&self) -> Attempt<I<T>> {
+        match self {
+            Self::Known(value) => Ok(I::from(*value)),
+            Self::Components { east, north } => atan2_degrees(east, north),
+        }
+    }
+}
+
+impl<T: Endpoint> Inverse<T> {
+    fn distance(&self, scale: Scale) -> Attempt<f64> {
+        match self {
+            Self::Coincident => Ok(0.),
+            Self::Multiple { length } | Self::Unique { length, .. } => scale.length(length),
+        }
+    }
+
+    fn bearing(&self) -> Attempt<f64> {
+        match self {
+            Self::Coincident => Ok(0.),
+            Self::Multiple { .. } => Err(Failure::Error(Error::AmbiguousGeodesic)),
+            Self::Unique { initial, .. } => {
+                // Include rounding from the wrap in the final accuracy check.
+                let mut angle = initial.degrees()?;
+                if angle.midpoint() < 0. {
+                    angle = angle.add(&I::from(360.));
+                }
+                let value = rounded_angle(&angle)?;
+                Ok(if value == 360. { 0. } else { value })
+            }
+        }
+    }
+}
+
+impl Shortest {
+    fn solve<T: Endpoint>(&self, model: &Model<T>) -> Attempt<Inverse<T>> {
+        let Self { start, end } = *self;
+        if start.same_position(end) {
+            Ok(Inverse::Coincident)
+        } else if model.flattening == 0. {
+            crate::sphere::inverse(start, end)
+        } else {
+            self.route(model)
+        }
+    }
+
+    fn directed<T: Endpoint>(&self, model: &Model<T>, ambiguity: Error) -> Attempt<Inverse<T>> {
+        // Central symmetry proves a tie at antipodes on every spheroid.
+        // This holds even if f is too small to resolve the cut numerically.
+        if self.start.latitude == -self.end.latitude
+            && (self.start.latitude.abs() == 90.
+                || numeric::longitude_delta(self.start.longitude, self.end.longitude).opposite())
+        {
+            return Err(Failure::Error(ambiguity));
+        }
+        self.solve(model)
+    }
+}
+
+struct Distance(Shortest);
+struct Bearing(Shortest);
+struct DistanceAndBearing(Shortest);
+struct Edge(Shortest);
+struct EdgeLength(Shortest);
+
+impl Problem for Distance {
+    const NAME: &'static str = "geodesic distance";
+    type Output = f64;
+
+    fn evaluate<T: Endpoint>(&self, model: &Model<T>, scale: Scale) -> Attempt<f64> {
+        match self.0.solve(model) {
+            Ok(route) => route.distance(scale),
+            // A distance can still be bounded when a near tie prevents
+            // selecting the shortest path. Try one nearby endpoint on
+            // the last retry. The triangle inequality bounds the change
+            // by its meridian displacement, since M/a < 1.05 for |f| ≤ .02.
+            Err(Failure::Retry(_)) if T::BITS == 256 => {
+                let Shortest { start, mut end } = self.0;
+                let original = end.latitude;
+                end.latitude -= 2_f64.powi(-44).copysign(original);
+                let shift = I::from(end.latitude)
+                    .sub(&I::from(original))
+                    .abs()
+                    .mul(&I::pi())
+                    .over(180)
+                    .times(1.05);
+                let route = Shortest { start, end }.solve(model)?;
+                match route {
+                    Inverse::Coincident => Err(Failure::Retry("distance near coincidence")),
+                    Inverse::Multiple { length } | Inverse::Unique { length, .. } => {
+                        scale.length(&length.widen(&shift))
+                    }
+                }
+            }
+            Err(e) => Err(e),
+        }
+    }
+}
+
+impl Problem for Bearing {
+    const NAME: &'static str = "geodesic bearing";
+    type Output = f64;
+
+    fn evaluate<T: Endpoint>(&self, model: &Model<T>, _: Scale) -> Attempt<f64> {
+        self.0.directed(model, Error::AmbiguousGeodesic)?.bearing()
+    }
+}
+
+impl Problem for DistanceAndBearing {
+    const NAME: &'static str = "geodesic inverse";
+    type Output = (f64, f64);
+
+    fn evaluate<T: Endpoint>(&self, model: &Model<T>, scale: Scale) -> Attempt<Self::Output> {
+        let route = self.0.directed(model, Error::AmbiguousGeodesic)?;
+        let bearing = route.bearing()?;
+        Ok((route.distance(scale)?, bearing))
+    }
+}
+
+impl Problem for EdgeLength {
+    const NAME: &'static str = "geodesic edge length";
+    type Output = f64;
+
+    fn evaluate<T: Endpoint>(&self, model: &Model<T>, scale: Scale) -> Attempt<f64> {
+        match self.0.directed(model, Error::AmbiguousSegment)? {
+            Inverse::Coincident => Err(Failure::Error(Error::CoincidentEndpoints)),
+            Inverse::Multiple { .. } => Err(Failure::Error(Error::AmbiguousSegment)),
+            Inverse::Unique { length, .. } => scale.length(&length),
+        }
+    }
+}
+
+impl Problem for Edge {
+    const NAME: &'static str = "geodesic segment";
+    type Output = Segment;
+
+    fn evaluate<T: Endpoint>(&self, model: &Model<T>, scale: Scale) -> Attempt<Segment> {
+        match self.0.directed(model, Error::AmbiguousSegment)? {
+            Inverse::Coincident => Err(Failure::Error(Error::CoincidentEndpoints)),
+            Inverse::Multiple { .. } => Err(Failure::Error(Error::AmbiguousSegment)),
+            Inverse::Unique {
+                length,
+                initial,
+                terminal,
+            } => Ok(Segment::new(
+                self.0.start,
+                self.0.end,
+                scale.length(&length)?,
+                rounded_angle(&initial.degrees()?)?,
+                rounded_angle(&terminal.degrees()?)?,
+            )),
+        }
+    }
+}
+
+impl Spheroid {
+    fn solve<P: Problem>(&self, problem: P) -> Result<P::Output, Error> {
+        self.0
+            .models
+            .solve(Scale::new(self.equatorial_radius()), problem)
+    }
+
+    /// Shortest distance in metres. This is unique even when several
+    /// geodesics attain it.
+    pub fn distance(&self, start: Point, end: Point) -> Result<f64, Error> {
+        self.solve(Distance(Shortest { start, end }))
+    }
+
+    /// Initial bearing in degrees clockwise from north. Coincident positions
+    /// return zero. Distinct positions with multiple shortest paths return
+    /// [Error::AmbiguousGeodesic].
+    pub fn bearing(&self, start: Point, end: Point) -> Result<f64, Error> {
+        self.solve(Bearing(Shortest { start, end }))
+    }
+
+    /// Follows a geodesic from `start` for `distance` metres, starting at
+    /// `bearing` degrees clockwise from north. Any finite bearing is valid.
+    /// The distance must be finite and non-negative and may extend beyond
+    /// the shortest path to the destination.
+    pub fn walk(&self, start: Point, bearing: f64, distance: f64) -> Result<Point, Error> {
+        if !bearing.is_finite() {
+            return Err(Error::InvalidBearing);
+        }
+        if !distance.is_finite() || distance < 0.0 {
+            return Err(Error::InvalidDistance);
+        }
+        self.direct(start, bearing, distance)
+            .map(|(point, _)| point)
+    }
+
+    /// Return distance and bearing in a single solve. Coincident positions
+    /// return (0, 0). A tie has a distance but no unique bearing.
+    pub fn inverse(&self, start: Point, end: Point) -> Result<(f64, f64), Error> {
+        self.solve(DistanceAndBearing(Shortest { start, end }))
+    }
+
+    pub(crate) fn edge_length(&self, start: Point, end: Point) -> Result<f64, Error> {
+        self.solve(EdgeLength(Shortest { start, end }))
+    }
+
+    pub(crate) fn segment(&self, start: Point, end: Point) -> Result<Segment, Error> {
+        self.solve(Edge(Shortest { start, end }))
+    }
+
+    pub(crate) fn direct(
+        &self,
+        start: Point,
+        bearing: f64,
+        distance: f64,
+    ) -> Result<(Point, f64), Error> {
+        if distance == 0. {
+            return Ok((start, bearing));
+        }
+        if let Some(sphere) = self.spherical() {
+            return sphere.position(start, bearing, distance);
+        }
+        self.solve(line::Direct {
+            start,
+            bearing,
+            distance,
+        })
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::LineString;
+
+    #[test]
+    fn point_and_length_queries_never_initialise_the_legacy_backend() {
+        let s = Spheroid::wgs84();
+        let a = Point::new(0., 0.).unwrap();
+        let b = Point::new(179.8, 1e-200).unwrap();
+        let c = s.walk(a, 37., 3000.).unwrap();
+        s.inverse(a, c).unwrap();
+        s.length(&LineString::new([a, c]).unwrap()).unwrap();
+        s.distance(a, b).unwrap();
+        assert!(matches!(
+            s.bearing(a, b),
+            Err(Error::InsufficientPrecision { .. })
+        ));
+        assert!(s.0.legacy.get().is_none());
+    }
+}

@@ -252,7 +252,7 @@ fn point_buffers_are_directed_and_follow_the_requested_radius() {
             let ring = s.buffer_point(origin, radius, 64).unwrap();
             assert_eq!(ring.len(), 64);
             for &vertex in &ring {
-                assert!((s.distance(origin, vertex) - radius).abs() < 1e-13);
+                assert!((s.distance(origin, vertex).unwrap() - radius).abs() < 1e-13);
             }
             assert!(s.contains(&ring, origin).unwrap());
             assert!((s.area(&ring).unwrap() - 2. * PI * (1. - radius.cos())).abs() < 0.003);

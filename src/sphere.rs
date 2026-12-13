@@ -1,11 +1,11 @@
 //! Great circles in a frame centred on the starting meridian. The local
 //! east and north components give the tangent without subtracting two
 //! nearly parallel (or antiparallel) Cartesian unit vectors.
+use crate::geodesic::{Azimuth, Inverse};
 use crate::numeric::{
     Angle, Attempt, Budget, Calculation, Endpoint, Failure, Interval, Scale, atan2, atan2_degrees,
-    longitude_delta,
+    longitude_delta, rounded_angle,
 };
-use crate::segment::Segment;
 use crate::{Error, Point, Spheroid};
 
 #[derive(Clone, Copy)]
@@ -17,30 +17,7 @@ impl Spheroid {
     }
 }
 
-enum Inverse {
-    Coincident,
-    Multiple { distance: f64 },
-    Unique(Segment),
-}
-
 impl Sphere {
-    pub(crate) fn segment(self, start: Point, end: Point) -> Result<Segment, Error> {
-        match (Shortest {
-            sphere: self,
-            start,
-            end,
-        })
-        .run(Budget::Extended)?
-        {
-            Inverse::Coincident => Err(Error::CoincidentEndpoints),
-            Inverse::Multiple { distance } => {
-                debug_assert!(distance > 0.0);
-                Err(Error::AmbiguousSegment)
-            }
-            Inverse::Unique(line) => Ok(line),
-        }
-    }
-
     pub(crate) fn position(
         self,
         start: Point,
@@ -60,12 +37,6 @@ impl Sphere {
     }
 }
 
-struct Shortest {
-    sphere: Sphere,
-    start: Point,
-    end: Point,
-}
-
 /// Distance in units of radius is the central angle. The length of the
 /// tangent projection is the reduced length in the same units. The radial
 /// projection is the geodesic scale in either direction.
@@ -76,7 +47,7 @@ struct Arc<T> {
 
 impl<T: Endpoint> Arc<T> {
     fn angle(&self) -> Attempt<Interval<T>> {
-        if !self.reduced.positive() {
+        if !self.reduced.positive() && !self.scale.negative() {
             return Err(Failure::Retry("great-circle plane"));
         }
         atan2(&self.reduced, &self.scale)
@@ -87,74 +58,57 @@ fn hypot<T: Endpoint>(a: &Interval<T>, b: &Interval<T>) -> Attempt<Interval<T>> 
     a.square().add(&b.square()).sqrt()
 }
 
-fn rounded_angle<T: Endpoint>(degrees: &Interval<T>) -> Attempt<f64> {
-    let value = degrees.midpoint();
-    if degrees.accepts(value, 1e-13, 0.0) {
-        Ok(value)
+pub(crate) fn inverse<T: Endpoint>(a: Point, b: Point) -> Attempt<Inverse<T>> {
+    let delta = longitude_delta(a.longitude, b.longitude);
+    if a.latitude == -b.latitude && (a.latitude.abs() == 90.0 || delta.opposite()) {
+        return Ok(Inverse::Multiple {
+            length: Interval::pi(),
+        });
+    }
+
+    let p = Angle::<T>::degrees(a.latitude)?;
+    let q = Angle::<T>::degrees(b.latitude)?;
+    let lon = Angle::<T>::difference(delta)?;
+    let east = q.cos.mul(&lon.sin);
+    let east_at_end = p.cos.mul(&lon.sin);
+    let product = p.cos.mul(&q.sin);
+    let other = p.sin.mul(&q.cos);
+
+    // Write the small north component in terms of sin(phi2 +/- phi1)
+    // and 1 - |cos(delta)|. Rationalise the latter near 0 and pi.
+    let reflected = lon.cos.negative();
+    let origin = if reflected { -a.latitude } else { a.latitude };
+    let meridian = Angle::<T>::difference(longitude_delta(origin, b.latitude))?.sin;
+    let cosine = if reflected {
+        lon.cos.neg()
     } else {
-        Err(Failure::Retry("angular accuracy"))
-    }
-}
+        lon.cos.clone()
+    };
+    let correction = lon.sin.square().div(&Interval::from(1.0).add(&cosine))?;
+    let (north, north_at_end) = if reflected {
+        (
+            meridian.sub(&other.mul(&correction)),
+            product.mul(&correction).sub(&meridian),
+        )
+    } else {
+        (
+            meridian.add(&other.mul(&correction)),
+            meridian.sub(&product.mul(&correction)),
+        )
+    };
 
-impl Calculation for Shortest {
-    const NAME: &'static str = "spherical inverse";
-    type Output = Inverse;
-
-    fn evaluate<T: Endpoint>(&self) -> Attempt<Inverse> {
-        let (a, b) = (self.start, self.end);
-        if a.same_position(b) {
-            return Ok(Inverse::Coincident);
-        }
-        let delta = longitude_delta(a.longitude, b.longitude);
-        if a.latitude == -b.latitude && (a.latitude.abs() == 90.0 || delta.opposite()) {
-            return Ok(Inverse::Multiple {
-                distance: self.sphere.0.length(&Interval::<T>::pi())?,
-            });
-        }
-
-        let p = Angle::<T>::degrees(a.latitude)?;
-        let q = Angle::<T>::degrees(b.latitude)?;
-        let lon = Angle::<T>::difference(delta)?;
-        let east = q.cos.mul(&lon.sin);
-        let east_at_end = p.cos.mul(&lon.sin);
-        let product = p.cos.mul(&q.sin);
-        let other = p.sin.mul(&q.cos);
-
-        // Write the small north component in terms of sin(phi2 +/- phi1)
-        // and 1 - |cos(delta)|. Rationalise the latter near 0 and pi.
-        let reflected = lon.cos.negative();
-        let origin = if reflected { -a.latitude } else { a.latitude };
-        let meridian = Angle::<T>::difference(longitude_delta(origin, b.latitude))?.sin;
-        let cosine = if reflected {
-            lon.cos.neg()
-        } else {
-            lon.cos.clone()
-        };
-        let correction = lon.sin.square().div(&Interval::from(1.0).add(&cosine))?;
-        let (north, north_at_end) = if reflected {
-            (
-                meridian.sub(&other.mul(&correction)),
-                product.mul(&correction).sub(&meridian),
-            )
-        } else {
-            (
-                meridian.add(&other.mul(&correction)),
-                meridian.sub(&product.mul(&correction)),
-            )
-        };
-
-        let arc = Arc {
-            reduced: hypot(&east, &north)?,
-            scale: p.sin.mul(&q.sin).add(&p.cos.mul(&q.cos).mul(&lon.cos)),
-        };
-        Ok(Inverse::Unique(Segment {
-            start: a,
-            end: b,
-            length: self.sphere.0.length(&arc.angle()?)?,
-            azimuth: rounded_angle(&atan2_degrees(&east, &north)?)?,
-            final_azimuth: rounded_angle(&atan2_degrees(&east_at_end, &north_at_end)?)?,
-        }))
-    }
+    let arc = Arc {
+        reduced: hypot(&east, &north)?,
+        scale: p.sin.mul(&q.sin).add(&p.cos.mul(&q.cos).mul(&lon.cos)),
+    };
+    Ok(Inverse::Unique {
+        length: arc.angle()?,
+        initial: Azimuth::Components { east, north },
+        terminal: Azimuth::Components {
+            east: east_at_end,
+            north: north_at_end,
+        },
+    })
 }
 
 struct Direct {
@@ -188,7 +142,7 @@ impl Calculation for Direct {
             .mul(&arc.cos)
             .sub(&p.sin.mul(&arc.sin));
         let terminal = rounded_angle(&atan2_degrees(&p.cos.mul(&heading.sin), &tangent)?)?;
-        let point = Point::new(longitude, latitude.clamp(-90.0, 90.0)).map_err(Failure::Range)?;
+        let point = Point::new(longitude, latitude.clamp(-90.0, 90.0)).map_err(Failure::Error)?;
         Ok((point, terminal))
     }
 }
@@ -267,7 +221,7 @@ mod tests {
 
     #[test]
     fn inverse_and_walk_preserve_the_forward_tangent() {
-        let sphere = Spheroid::sphere(1.).unwrap().spherical().unwrap();
+        let sphere = Spheroid::sphere(1.).unwrap();
         let reference = Geodesic::new(1., 0.);
         for (lon1, lat1, lon2, lat2) in [
             (179., 11., -153., -45.),
@@ -284,9 +238,7 @@ mod tests {
             assert!((line.length - distance).abs() < 1e-14);
             same_angle(line.azimuth, initial);
             same_angle(line.final_azimuth, terminal);
-            let (middle, tangent) = sphere
-                .position(start, line.azimuth, line.length / 2.)
-                .unwrap();
+            let (middle, tangent) = sphere.position(line, line.length / 2.).unwrap();
             let (lat, lon, heading): (f64, f64, f64) =
                 reference.direct(lat1, lon1, initial, distance / 2.);
             same_angle(middle.longitude, lon);

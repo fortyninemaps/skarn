@@ -168,8 +168,8 @@ fn main() -> Result<(), skarn::Error> {
     let earth = Spheroid::wgs84();
     let start = Point::new(179.0, 0.0)?;
     let end = earth.walk(start, 90.0, 250_000.0)?;
-    let (distance, bearing) = earth.inverse(start, end);
-    assert_eq!(bearing, Some(90.0));
+    let (distance, bearing) = earth.inverse(start, end)?;
+    assert_eq!(bearing, 90.0);
     let path = LineString::new([start, end])?;
     assert_eq!(earth.length(&path)?, distance);
     assert!(earth.point_on_segment(Point::new(180.0, 0.0)?, start, end)?);
@@ -194,9 +194,18 @@ fn main() -> Result<(), skarn::Error> {
   preserves the starting coordinates. The geodesic continues for the full
   distance even when a shorter route to the endpoint exists.
 - `bearing` and `inverse` return initial bearings in `[0, 360)`.
-- Coincident positions have zero distance and no bearing (`None`). For distinct
-  points with [multiple shortest paths](https://geographiclib.sourceforge.io/html/js/tutorial-1-geodesics.html#multiple),
-  Skarn returns the initial bearing of one path selected by GeographicLib.
+- Coincident positions give zero distance and zero bearing, including
+  points with different longitudes at the same pole. Use the distance
+  from `inverse` to distinguish coincidence from a path due north.
+- Distinct positions can have several shortest paths. For example, WGS84
+  has two from (0°, 0°) to (179.8°, 0°). `distance` returns their common
+  length. Both `bearing` and `inverse` raise `skarn.AmbiguousGeodesicError`
+  in Python or return `Error::AmbiguousGeodesic` in Rust.
+
+**API change.** In Rust, `distance` and `bearing` now return
+`Result<f64, Error>` and `inverse` returns `Result<(f64, f64), Error>`.
+Python returns a number or a pair on success. Both languages use the
+zero convention above in place of the previous optional bearing.
 
 ## Spheroids and accuracy
 
@@ -206,27 +215,29 @@ in Python. For equatorial radius `a` and polar radius `b`, flattening is
 describe prolate spheroids. The radius must be positive with a finite
 equatorial circumference.
 
-Skarn accepts flattening from −0.02 through 0.02. The public `distance`,
-`bearing` and `inverse` queries still use the
+Skarn accepts flattening from −0.02 through 0.02. Point queries, walks
+and edge lengths use [Skarn's Rust geodesic solver](src/geodesic/mod.rs).
+It bounds the error for the stored coordinates and retries with wider
+arithmetic when necessary. The targets are 10⁻¹³ degrees for angles and
+16 times binary64 machine epsilon in relative error for an individual
+distance (about 3.6 nanometres per 1,000 km). These targets apply to the
+requested outputs. For example, an uncertain direction can still permit
+a reliable distance.
+
+If the solver cannot establish an answer within its precision limits,
+Rust returns `Error::InsufficientPrecision` and Python raises
+`skarn.InsufficientPrecisionError`. This can happen near a change of
+shortest path or on walks with extreme distance-to-radius ratios.
+Both Python exceptions above subclass `ValueError`.
+
+Skarn also measures spherical polygons and polar rings whose vertices
+share a latitude at or beyond 89.83° north or south. It accumulates those
+areas across directed boundaries, including holes, before rounding.
+General spheroidal areas and some topology calculations still use the
 [Rust port of GeographicLib](https://docs.rs/geographiclib-rs/).
-[GeographicLib's estimates](https://geographiclib.sourceforge.io/html/python/interface.html#restrictions-on-the-parameters)
-for maximum distance error are about 15 nanometres on WGS84 and 30 nanometres
-at the limits with the same equatorial radius. These are estimates for the
-algorithm. Invalid inputs return a Rust error or raise Python `ValueError`.
+Thin regions can still lose area precision. The geodesic accuracy targets
+do not extend to area, intersection or buffer results.
 
-Spherical walks, great-circle segment construction and spherical polygon
-areas use Skarn's native Rust calculations. On other spheroids, Skarn also
-measures polar polygons directly when each ring's vertices share a latitude
-at or beyond 89.83° north or south. It adds all directed boundaries before
-rounding the area, including holes.
-
-These calculations retry with wider arithmetic when necessary. If the
-result remains uncertain, Rust returns `Error::InsufficientPrecision` and
-Python raises `skarn.InsufficientPrecisionError`, a subclass of `ValueError`.
-This can happen on spherical walks with extreme distance-to-radius ratios.
-Other spheroidal areas can still lose precision for thin regions.
-
-The distance error estimates do not bound area or intersection errors.
 Nearly coincident boundaries can merge within the segment tolerance or
 raise `Error::IndeterminateTopology` (`ValueError` in Python). Ring validation
 and boundary intersection checks can take quadratic time in the vertex count.
@@ -248,6 +259,6 @@ Use `maturin build --release` to create a wheel in `target/wheels/`.
 ## Planned operations
 
 - Compute a convex hull from points or line strings
-- Replace geographic-lib with our own algorithms (validated against
-  geographic-lib) that internally track accumulated error and adaptively choose
-  a numerical precision.
+- Extend [checked arithmetic](ALGO.md#implementation-plan) to general
+  spheroidal areas, topology and buffers. Keep GeographicLib as a test
+  reference after the migration.

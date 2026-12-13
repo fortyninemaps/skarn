@@ -36,6 +36,7 @@ impl Degrees {
     }
 }
 
+#[derive(Clone)]
 pub(crate) struct Angle<T> {
     pub(crate) sin: Interval<T>,
     pub(crate) cos: Interval<T>,
@@ -73,10 +74,10 @@ impl<T: Endpoint> Angle<T> {
             (Interval::from(0.0), one)
         } else {
             // For |x| < 1 the first omitted terms of cos and sinc are
-            // bounded by 1/(2n+2)! < 2^(-bits-4) for these three orders.
+            // bounded by 1/(2n+2)! < 2^(-bits-4) for these orders.
             let n = match T::BITS {
                 53 => 10,
-                128 => 18,
+                100 | 128 => 18,
                 _ => 30,
             };
             let square = x.square();

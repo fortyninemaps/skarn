@@ -75,7 +75,7 @@ impl<'a> Buffer<'a> {
         let p = self.spheroid.walk(origin, bearing, self.radius)?;
         // A direct geodesic can continue past its cut point. Its endpoint
         // would then be closer to the source than the requested radius.
-        if (self.spheroid.distance(origin, p) - self.radius).abs() > self.spheroid.tolerance() {
+        if (self.spheroid.distance(origin, p)? - self.radius).abs() > self.spheroid.tolerance() {
             return Err(Error::InvalidBufferRadius);
         }
         Ok(p)

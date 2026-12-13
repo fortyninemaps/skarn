@@ -5,18 +5,20 @@
 //!
 //! let start = Point::new(179.0, 0.0)?;
 //! let end = Point::new(-179.0, 0.0)?;
-//! let (distance, bearing) = Spheroid::wgs84().inverse(start, end);
+//! let (distance, bearing) = Spheroid::wgs84().inverse(start, end)?;
 //! assert!((distance - 222_638.982).abs() < 0.001);
-//! assert_eq!(bearing, Some(90.0));
+//! assert_eq!(bearing, 90.0);
 //! # Ok::<(), skarn::Error>(())
 //! ```
 
-use geographiclib_rs::{DirectGeodesic, Geodesic, InverseGeodesic};
+use geographiclib_rs::{Geodesic, InverseGeodesic};
 use std::f64::consts::TAU;
 use std::fmt;
+use std::sync::{Arc, OnceLock};
 
 mod area;
 mod buffer;
+mod geodesic;
 mod line_string;
 mod numeric;
 mod overlay;
@@ -41,6 +43,7 @@ pub enum Error {
     TooFewPoints,
     CoincidentEndpoints,
     AmbiguousSegment,
+    AmbiguousGeodesic,
     LengthOverflow,
     TooFewRingPoints,
     RepeatedVertex,
@@ -67,7 +70,8 @@ impl fmt::Display for Error {
             Self::TooFewPoints => "a LineString requires at least two points",
             Self::CoincidentEndpoints => "segment endpoints must be distinct positions",
             Self::AmbiguousSegment => "segment has multiple shortest geodesics on this spheroid",
-            Self::LengthOverflow => "total length exceeds the range of a finite float",
+            Self::AmbiguousGeodesic => "multiple shortest geodesics have different bearings",
+            Self::LengthOverflow => "length is outside the range of a finite positive float",
             Self::TooFewRingPoints => "a Ring requires at least three distinct points",
             Self::RepeatedVertex => "a ring cannot revisit a vertex",
             Self::SelfIntersection => "ring edges cross, touch or double back",
@@ -140,8 +144,24 @@ impl Point {
 }
 
 /// A spheroid with precomputed geodesic coefficients. Reuse it across points.
-#[derive(Debug, Clone)]
-pub struct Spheroid(Geodesic);
+#[derive(Clone)]
+pub struct Spheroid(Arc<SpheroidData>);
+
+struct SpheroidData {
+    radius: f64,
+    models: geodesic::Models,
+    // Only the remaining area and topology callers need this backend.
+    legacy: OnceLock<Geodesic>,
+}
+
+impl fmt::Debug for Spheroid {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("Spheroid")
+            .field("equatorial_radius", &self.equatorial_radius())
+            .field("flattening", &self.flattening())
+            .finish()
+    }
+}
 
 impl Spheroid {
     /// Takes an equatorial radius in metres and flattening (a − b) / a.
@@ -155,7 +175,11 @@ impl Spheroid {
         if !(-0.02..=0.02).contains(&flattening) {
             return Err(Error::UnsupportedFlattening);
         }
-        Ok(Self(Geodesic::new(equatorial_radius, flattening)))
+        Ok(Self(Arc::new(SpheroidData {
+            radius: equatorial_radius,
+            models: geodesic::Models::new(flattening),
+            legacy: OnceLock::new(),
+        })))
     }
 
     /// A sphere with the given radius in metres.
@@ -165,73 +189,29 @@ impl Spheroid {
 
     /// The WGS84 reference ellipsoid.
     pub fn wgs84() -> Self {
-        Self(Geodesic::wgs84())
+        Self::new(6_378_137.0, 1.0 / 298.257_223_563).expect("valid WGS84 constants")
     }
 
     pub fn equatorial_radius(&self) -> f64 {
-        self.0.equatorial_radius()
+        self.0.radius
     }
 
     pub fn flattening(&self) -> f64 {
-        self.0.flattening()
+        self.0.models.flattening()
     }
 
-    /// Length of the shortest geodesic in metres.
-    pub fn distance(&self, start: Point, end: Point) -> f64 {
-        self.solve(start, end)
+    // Legacy area and topology calculations only. Never used on a retry.
+    fn legacy(&self) -> &Geodesic {
+        self.0
+            .legacy
+            .get_or_init(|| Geodesic::new(self.equatorial_radius(), self.flattening()))
     }
 
-    /// Initial bearing in degrees clockwise from north in [0, 360).
-    /// Returns `None` for coincident points. If distinct points have multiple
-    /// shortest paths, returns the bearing of one chosen by GeographicLib.
-    pub fn bearing(&self, start: Point, end: Point) -> Option<f64> {
-        self.inverse(start, end).1
-    }
-
-    /// Follows a geodesic from `start` for `distance` metres, starting at
-    /// `bearing` degrees clockwise from north. Any finite bearing is valid.
-    /// The distance must be finite and non-negative and may extend beyond
-    /// the shortest path to the destination.
-    pub fn walk(&self, start: Point, bearing: f64, distance: f64) -> Result<Point, Error> {
-        if !bearing.is_finite() {
-            return Err(Error::InvalidBearing);
-        }
-        if !distance.is_finite() || distance < 0.0 {
-            return Err(Error::InvalidDistance);
-        }
-        if distance == 0.0 {
-            return Ok(start);
-        }
-        if let Some(sphere) = self.spherical() {
-            return sphere
-                .position(start, bearing, distance)
-                .map(|(point, _)| point);
-        }
-
-        let (latitude, longitude): (f64, f64) =
-            self.0
-                .direct(start.latitude, start.longitude, bearing, distance);
-        Point::new(longitude, latitude)
-    }
-
-    /// Returns (distance, initial bearing) from a single inverse geodesic solve.
-    pub fn inverse(&self, start: Point, end: Point) -> (f64, Option<f64>) {
-        let (distance, azimuth, _, _): (f64, f64, f64, f64) = self.solve(start, end);
-        let bearing = (distance != 0.0).then(|| {
-            let degrees = azimuth.rem_euclid(360.0);
-            // A tiny negative azimuth can round to exactly 360 degrees.
-            if degrees == 360.0 { 0.0 } else { degrees }
-        });
-        (distance, bearing)
-    }
-
-    // GeographicLib takes latitude first. The return type selects which
-    // quantities it computes, so distance-only queries skip the azimuths.
-    fn solve<T>(&self, start: Point, end: Point) -> T
+    fn legacy_inverse<T>(&self, start: Point, end: Point) -> T
     where
         Geodesic: InverseGeodesic<T>,
     {
-        self.0
+        self.legacy()
             .inverse(start.latitude, start.longitude, end.latitude, end.longitude)
     }
 }

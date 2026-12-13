@@ -54,24 +54,19 @@ fn length_counts_only_explicit_edges_and_scales_with_radius() {
         assert!((sphere.length(&closed).unwrap() / radius - 182_f64.to_radians()).abs() < 1e-14);
     }
     let earth = Spheroid::wgs84();
-    let expected = earth.distance(a, b) + earth.distance(b, c);
+    let expected = earth.distance(a, b).unwrap() + earth.distance(b, c).unwrap();
     assert_eq!(earth.length(&open), Ok(expected));
 }
 
 #[test]
-fn numerically_coincident_edges_are_rejected_in_both_directions() {
+fn tiny_edges_are_distinct_in_both_directions() {
     let earth = Spheroid::wgs84();
     let origin = p(0., 0.);
-    // The inverse solver rounds either of these displacements to zero.
-    // Only the eastward edge uses the symmetric-latitude path.
     for point in [p(0., 1e-19), p(1e-19, 0.)] {
         for [a, b] in [[origin, point], [point, origin]] {
             let line = LineString::new([a, b]).unwrap();
-            assert_eq!(earth.length(&line), Err(Error::CoincidentEndpoints));
-            assert_eq!(
-                earth.point_on_segment(a, a, b),
-                Err(Error::CoincidentEndpoints)
-            );
+            assert!(earth.length(&line).unwrap() > 0.0);
+            assert_eq!(earth.point_on_segment(a, a, b), Ok(true));
         }
     }
 }
@@ -82,7 +77,7 @@ fn a_finite_edge_can_belong_to_a_path_too_long_to_represent() {
     let a = p(0.0, 0.0);
     let b = p(100.0, 0.0);
     let line = LineString::new([a, b, a, b, a, b, a]).unwrap();
-    assert!(sphere.distance(a, b).is_finite());
+    assert!(sphere.distance(a, b).unwrap().is_finite());
     assert_eq!(sphere.length(&line), Err(Error::LengthOverflow));
 }
 
@@ -94,7 +89,7 @@ fn rounded_longitude_differences_do_not_create_prolate_ties() {
     for points in [[a, b], [b, a]] {
         assert_eq!(
             s.length(&LineString::new(points).unwrap()),
-            Ok(s.distance(a, b))
+            s.distance(a, b)
         );
     }
 }

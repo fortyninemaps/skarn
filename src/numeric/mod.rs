@@ -2,20 +2,30 @@
 //! failures are retryable. Errors in the inputs or output range propagate.
 
 mod angle;
+mod double;
 mod interval;
 
 use crate::Error;
-pub(crate) use angle::{Angle, atan2, atan2_degrees, longitude_delta};
-use interval::Fixed;
-pub(crate) use interval::{Endpoint, Interval, Sum};
+pub(crate) use angle::{Angle, Degrees, atan2, atan2_degrees, longitude_delta};
+pub(crate) use double::Double;
+pub(crate) use interval::{Endpoint, Fixed, Interval, Sum};
 
 #[derive(Debug)]
 pub(crate) enum Failure {
     Retry(&'static str),
-    Range(Error),
+    Error(Error),
 }
 
 pub(crate) type Attempt<T> = Result<T, Failure>;
+
+pub(crate) fn rounded_angle<T: Endpoint>(degrees: &Interval<T>) -> Attempt<f64> {
+    let value = degrees.midpoint();
+    if degrees.accepts(value, 1e-13, 0.0) {
+        Ok(value)
+    } else {
+        Err(Failure::Retry("angular accuracy"))
+    }
+}
 
 #[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
 pub(crate) enum Budget {
@@ -38,14 +48,18 @@ pub(crate) trait Calculation {
         if matches!(result, Err(Failure::Retry(_))) && limit > Budget::Wide {
             result = self.evaluate::<Fixed<256>>();
         }
-        result.map_err(|failure| match failure {
-            Failure::Retry(decision) => Error::InsufficientPrecision {
-                operation: Self::NAME,
-                decision,
-            },
-            Failure::Range(error) => error,
-        })
+        finish(Self::NAME, result)
     }
+}
+
+pub(crate) fn finish<T>(operation: &'static str, result: Attempt<T>) -> Result<T, Error> {
+    result.map_err(|failure| match failure {
+        Failure::Retry(decision) => Error::InsufficientPrecision {
+            operation,
+            decision,
+        },
+        Failure::Error(error) => error,
+    })
 }
 
 /// Split the radius into a mantissa in [0.5, 1) and a power of two.
@@ -73,6 +87,9 @@ impl Scale {
     }
 
     pub(crate) fn length<T: Endpoint>(self, arc: &Interval<T>) -> Attempt<f64> {
+        if !arc.positive() {
+            return Err(Failure::Retry("positive length"));
+        }
         self.measure(arc, false)
     }
 
@@ -89,7 +106,7 @@ impl Scale {
         }
         let value = libm::scalbn(scaled.midpoint(), exp);
         if !value.is_finite() || value == 0.0 {
-            return Err(Failure::Range(if squared {
+            return Err(Failure::Error(if squared {
                 Error::AreaOverflow
             } else {
                 Error::LengthOverflow

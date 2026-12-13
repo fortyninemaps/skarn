@@ -56,8 +56,8 @@ impl Spheroid {
                 }
                 let hits = self.shared_endpoints(x.segment, y.segment)?;
                 if let [u, v] = hits[..] {
-                    let from = self.distance(x.segment.start, u);
-                    let to = self.distance(x.segment.start, v);
+                    let from = self.distance(x.segment.start, u)?;
+                    let to = self.distance(x.segment.start, v)?;
                     intervals.push(if from < to {
                         (from, to, u, v)
                     } else {
@@ -80,7 +80,9 @@ impl Spheroid {
                 }
                 if path
                     .last()
-                    .is_some_and(|&p| self.distance(p, start) > self.tolerance())
+                    .map(|&p| self.distance(p, start))
+                    .transpose()?
+                    .is_some_and(|d| d > self.tolerance())
                 {
                     parts.push(LineString::new(std::mem::take(&mut path))?);
                 }
@@ -105,9 +107,17 @@ impl Spheroid {
     fn shared_endpoints(&self, a: Segment, b: Segment) -> Result<Vec<Point>, Error> {
         let mut hits = Vec::new();
         for (p, edge) in [(a.start, b), (a.end, b), (b.start, a), (b.end, a)] {
-            if self.on_edge(p, edge)?
-                && hits.iter().all(|&q| self.distance(p, q) > self.tolerance())
-            {
+            if !self.on_edge(p, edge)? {
+                continue;
+            }
+            let mut distinct = true;
+            for &q in &hits {
+                if self.distance(p, q)? <= self.tolerance() {
+                    distinct = false;
+                    break;
+                }
+            }
+            if distinct {
                 hits.push(p);
             }
         }
@@ -131,7 +141,7 @@ impl Spheroid {
             return self.crossing(half, short);
         }
         let side = |p| {
-            let (d, az, _, _): (f64, f64, f64, f64) = self.solve(b.start, p);
+            let (d, az, _, _): (f64, f64, f64, f64) = self.legacy_inverse(b.start, p);
             d * (az - b.azimuth).to_radians().sin()
         };
         let (mut lo, mut hi) = (0., a.length);
@@ -144,7 +154,7 @@ impl Spheroid {
                 0.5
             };
             let x = lo + fraction * (hi - lo);
-            let p = self.walk(a.start, a.azimuth, x)?;
+            let (p, _) = self.position(a, x)?;
             let f = side(p);
             if f == 0.0
                 || hi - lo < self.tolerance() / 8.0
@@ -241,18 +251,19 @@ struct Graph {
 }
 
 impl Graph {
-    fn vertex(&mut self, s: &Spheroid, p: Point) -> usize {
+    fn vertex(&mut self, s: &Spheroid, p: Point) -> Result<usize, Error> {
         let n = normal(p);
-        if let Some(i) = self.normals.iter().enumerate().position(|(i, u)| {
-            (0..3).all(|k| (n[k] - u[k]).abs() <= 128.0 * f64::EPSILON)
+        for (i, u) in self.normals.iter().enumerate() {
+            if (0..3).all(|k| (n[k] - u[k]).abs() <= 128.0 * f64::EPSILON)
                 && (p.same_position(self.vertices[i])
-                    || s.distance(p, self.vertices[i]) <= s.tolerance())
-        }) {
-            return i;
+                    || s.distance(p, self.vertices[i])? <= s.tolerance())
+            {
+                return Ok(i);
+            }
         }
         self.normals.push(n);
         self.vertices.push(p);
-        self.vertices.len() - 1
+        Ok(self.vertices.len() - 1)
     }
 
     fn split(
@@ -262,13 +273,14 @@ impl Graph {
         cuts: &mut [Point],
         input: usize,
     ) -> Result<(), Error> {
-        cuts.sort_by(|&p, &q| {
-            s.distance(edge.start, p)
-                .total_cmp(&s.distance(edge.start, q))
-        });
-        let mut u = self.vertex(s, edge.start);
-        for &p in cuts.iter().chain([&edge.end]) {
-            let v = self.vertex(s, p);
+        let mut ordered = cuts
+            .iter()
+            .map(|&p| Ok((s.distance(edge.start, p)?, p)))
+            .collect::<Result<Vec<_>, Error>>()?;
+        ordered.sort_by(|a, b| a.0.total_cmp(&b.0));
+        let mut u = self.vertex(s, edge.start)?;
+        for p in ordered.into_iter().map(|(_, p)| p).chain([edge.end]) {
+            let v = self.vertex(s, p)?;
             if u == v {
                 continue;
             }
@@ -336,10 +348,7 @@ impl Graph {
                         // Both endpoints are junctions. The first ray clockwise
                         // from UV exits the interior if it points out from U.
                         None => {
-                            let az = |p| {
-                                s.bearing(self.vertices[u], self.vertices[p])
-                                    .ok_or(Error::IndeterminateTopology)
-                            };
+                            let az = |p| s.bearing(self.vertices[u], self.vertices[p]);
                             let heading = az(v)?;
                             let mut nearest = 360.0;
                             let mut selected = None;
@@ -382,10 +391,7 @@ fn trace(s: &Spheroid, points: &[Point], outgoing: &mut [Vec<usize>]) -> Result<
                 if choices.len() > 1 && path.len() > 1 {
                     // Follow the first exit clockwise from the reverse of
                     // the incoming edge to keep the selected face on the left.
-                    let az = |v: usize| {
-                        s.bearing(points[at], points[v])
-                            .ok_or(Error::IndeterminateTopology)
-                    };
+                    let az = |v: usize| s.bearing(points[at], points[v]);
                     let reverse = az(path[path.len() - 2])?;
                     let mut best = 360.0;
                     for (i, &v) in choices.iter().enumerate() {

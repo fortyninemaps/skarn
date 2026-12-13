@@ -31,8 +31,8 @@ coordinates. The chosen spheroid supplies the metric at query time.
 | Algorithm | Required results and invariants | Current callers |
 | --- | --- | --- |
 | Coordinate and spheroid arithmetic | Wrap longitudes and azimuths, preserve tiny angular residuals, handle the two poles and compute total surface area. A pole has one position but its longitude defines the bearing frame. | [Point and Spheroid](src/lib.rs), [area](src/ring.rs) |
-| Inverse geodesic | Compute the shortest distance and, for a unique path, both forward azimuths. Distinguish coincident positions, a proven tie and insufficient precision. | [Point queries](src/lib.rs), [segments](src/segment.rs) |
-| Direct geodesic and position along a line | Given a start, azimuth and distance, return the destination and tangent. Preserve full travel through poles, date lines and multiple turns. Subdivide a selected path without changing branches. | [Walk](src/lib.rs), [bisection](src/segment.rs), [buffers](src/buffer.rs) |
+| Inverse geodesic | Compute the shortest distance and, for a unique path, both forward azimuths. Distinguish coincident positions, a proven tie and insufficient precision. | [Point queries](src/geodesic/mod.rs), [segments](src/segment.rs) |
+| Direct geodesic and position along a line | Given a start, azimuth and distance, return the destination and tangent. Preserve full travel through poles, date lines and multiple turns. Subdivide a selected path without changing branches. | [Walk](src/geodesic/line.rs), [bisection](src/segment.rs), [buffers](src/buffer.rs) |
 | Geodesic derivatives and accumulation | Reduced length measures transverse displacement per radian of initial heading change. Geodesic scales measure separation of initially parallel paths. Accumulate lengths and signed areas with error information. | [Length](src/line_string.rs), [perimeter and area](src/ring.rs), inverse solver |
 | Finite segment relations | Locate a point on a bounded arc. Distinguish disjoint arcs, a touch, a transverse crossing and a shared interval. Return positions along both arcs for splitting. Preserve order along the first line for overlap. | [Predicates](src/segment.rs), [overlap and overlay](src/overlay.rs) |
 | Ring and region validity | Check distinct vertices, implicit closure, unique shortest edges, retracing, self-contact, and consistency between components and holes on this spheroid. | [Preparation](src/ring.rs) |
@@ -93,14 +93,19 @@ cannot certify trigonometric functions or a geodesic solve.
    affected expressions from the original data at higher precision. A
    wider accumulator cannot repair an already rounded edge or ring.
 4. Cap work, including subdivisions and root iterations. Retry from
-   binary64 with 128 and 256 fractional bits. Exhaustion returns
+   binary64 with 128 and 256 fractional bits. Geodesic queries also try
+   double-double arithmetic before the fixed-point retries. Exhaustion returns
    `Error::InsufficientPrecision` with the operation and failed decision.
    Keep invalid input, proven ambiguity and unrepresentable output distinct.
    Test this route by forcing low limits. No silent choice of a side.
 
 The [interval implementation](src/numeric/interval.rs) uses binary64
-endpoints with outward rounding and compensated sums. Retries use
-`num-bigint` fixed-point endpoints with exact addition. This avoids a
+endpoints with outward rounding and compensated sums. The
+[double-double retry](src/numeric/double.rs) carries a leading value and
+a residual in two binary64 numbers. It rounds operations on residuals
+outwards, including the corrections for division and square root.
+The final retries use `num-bigint` fixed-point endpoints with exact
+addition. This avoids a
 native [MPFR](https://www.mpfr.org/mpfr-current/mpfr.html#Rounding) build
 dependency. Fixed-point retries have an absolute resolution limit.
 Extremely small residuals can still exhaust the budget.
@@ -203,17 +208,29 @@ own remainder bound.
   accumulate the longitude drift of those periods. Retain the exact turn
   count or refine. Reducing distance modulo the equatorial circumference
   would change the endpoint on general spheroids.
-* **Inverse.** Canonicalise by swapping and reflecting endpoints, retaining
-  the transformations for both azimuths. Solve special cases explicitly
-  (poles, meridians, equator and coincidence). Check that a candidate is
-  shortest, particularly for an equatorial arc near its antipode. For the
-  general branch solve the longitude residual in initial azimuth. Use a
-  spherical guess away from the antipode and Karney's astroid initial
-  approximation near it. Maintain a sign bracket and use
-  `dλ₁₂/dα₁ = m₁₂ / (a cos α₂ cos β₂)` where regular. Bisect or refine if
-  a Newton step leaves the bracket or its slope is unsafe. A small residual
-  gives little information about the heading when the derivative approaches
-  zero. Enclose the outputs over the remaining bracket.
+* **Inverse.** The [Rust solver](src/geodesic/inverse.rs) reflects the
+  longitude difference into the eastern half and restores the sign of
+  both azimuths. It keeps the input order. Handle poles, meridians,
+  equatorial paths and coincidence separately. For the general branch,
+  solve for auxiliary longitude `ω` at fixed endpoint latitudes. Use
+  `t = ω` when `|Δλ| ≤ π/2` and `t = π − ω` otherwise. Retain the low
+  part of `π − |Δλ|` when forming the residual.
+
+  The correction is `C = f sin α₀ ΔI₃`. The root satisfies
+  `t − |Δλ| − C = 0` on the near side and
+  `t − (π − |Δλ|) + C = 0` on the far side. Dividing Karney's
+  `dλ/dα₁ = m₁₂/(a cos α₂ cos β₂)` by the corresponding spherical
+  derivative cancels the common factor and gives
+  `dλ/dω = m₁₂/(a sin Δσ)`. This also avoids a singularity when the
+  terminal heading is due east or west.
+
+  Use a spherical starting guess or a first-order astroid approximation
+  near antipodes. Safeguard Newton steps with a sign bracket and bisect
+  if a step escapes or the slope is unsafe. To certify a root near `x`,
+  bound the derivative over a window `W` around `x`. Require a positive
+  derivative and `x − F(x)/F′(W) ⊆ W`, then evaluate the outputs over
+  that enclosed root. Retry or report insufficient precision if the
+  enclosure or the requested outputs cannot be established.
 * **Shortest path.** Classify [multiple shortest geodesics](https://geographiclib.sourceforge.io/html/python/geodesics.html#multiple-shortest-geodesics)
   using exact input symmetries and bounded comparisons on the canonical
   solution. Represent `Coincident`, `Unique(line)` and `Multiple(distance)`
@@ -223,6 +240,22 @@ own remainder bound.
   Only a proven unique, nonzero solution can construct a segment. Preserve
   its line and oriented parameter interval through reversal and splitting.
   An unresolved choice is a precision error.
+
+  Central symmetry proves a tie at exact antipodes. On an oblate body
+  with opposite latitudes compare `π − |Δλ|` to the correction at
+  `Δσ = π`, `sin α₀ = cos β₁`. Inside the cut locus solve for `sin α₀`
+  along the half turn. On a prolate body with opposite longitudes,
+  a negative reduced length on the meridian puts the endpoint beyond its
+  conjugate point. Solve for the shorter reflected pair. Use the sign
+  of the original flattening even if a fixed-point enclosure includes zero.
+
+  At the last precision limit a distance-only query may bound a difficult
+  inverse by moving the second latitude by about 2⁻⁴⁴ degrees. Widen the
+  resulting length by `1.05 a |δφ|` with the actual shift in radians.
+  The meridional radius of curvature is at most
+  `a max((1 − f)², 1/(1 − f)) < 1.05 a` in this domain. The triangle
+  inequality then bounds the requested distance. This bound supplies
+  no information about uniqueness or heading.
 
 ### Geodesic experiments
 
@@ -519,7 +552,7 @@ on the same build exposed the following failures. Use longitude first.
 
 ## Implementation plan
 
-**Steps 1 and 2 are implemented.** The [frozen vertices](tests/fixtures/polar.txt)
+**Steps 1–3 are implemented.** The [frozen vertices](tests/fixtures/polar.txt)
 exercise both sides of the old cutoff. The [polar integral](src/polar.rs)
 applies when every boundary has a constant vertex latitude with absolute
 value at least 89.83°. The [area decision](src/area.rs) accumulates every
@@ -534,10 +567,20 @@ the distance and radius binary exponents of −1021 through 50. This keeps
 the scaled mantissa normal and the quadrant count exactly representable.
 More extreme ratios raise a precision error.
 
-Public point inverse queries still use GeographicLib until step 3. The
-general spheroidal area calculation and topology decisions still need
-steps 4 and 5. Bounds on the area of the stored vertices assume a valid
+Point queries and edge lengths use the [native kernel](src/geodesic/mod.rs).
+The [integrals](src/geodesic/series.rs) use degrees 12, 21, 25 and 50
+for the four arithmetic levels. The [line](src/geodesic/line.rs) shares
+its frame and constants across the direct solve. Subsegments retain the
+original origin, heading and distance offset. The legacy solver is
+initialised on demand for general spheroidal area and topology in steps
+4 and 5. Bounds on the area of the stored vertices assume a valid
 boundary and do not certify the preceding overlay.
+
+Step 3 tests include [20 WGS84 cases](tests/fixtures/geodesics.txt)
+and [14 oblate and prolate cases](tests/fixtures/limits.txt). They check
+both forward azimuths, endpoint reconstruction, path reversal, reduced
+length and scales. Additional tests cover derivative composition,
+multi-turn walks, cut thresholds, opposite poles and precision exhaustion.
 
 Each stage should be independently testable. Keep the existing backend
 available for comparisons during development. Switch a caller only when
@@ -593,10 +636,9 @@ GeographicLib to resolve an inconclusive native calculation.
 
 ### API decisions before switching callers
 
-* **Fallible point queries.** Introduce fallible internal calls first.
-  Migrate the public Rust methods to `Result` and document the breaking
-  change. Python returns the successful value or raises an exception.
-  Map `Error::InsufficientPrecision` to `InsufficientPrecisionError` and
+* **Fallible point queries.** The public Rust methods now return
+  `Result`. Python returns the successful value or raises an exception.
+  The bindings map `Error::InsufficientPrecision` to `InsufficientPrecisionError` and
   `Error::AmbiguousGeodesic` to `AmbiguousGeodesicError`, both subclasses
   of `ValueError`.
 
@@ -611,7 +653,7 @@ GeographicLib to resolve an inconclusive native calculation.
   > For the case where the shortest geodesic is ambiguous and we can detect
   > that, raising an ambiguity error sounds good to me.
 
-* **Proposed convention for coincident positions.** Return `0.0` for the
+* **Convention for coincident positions.** Return `0.0` for the
   bearing so callers always receive a number on success. This gives
   `distance` and `bearing` the Rust return type `Result<f64, Error>` and
   `inverse` the type `Result<(f64, f64), Error>`, removing the inner
@@ -633,7 +675,7 @@ error requires proof of a tie.
 
 Determine coincidence from the stored positions after longitude wrapping.
 Neither a rounded zero distance nor the segment tolerance establishes
-coincidence. Update [the line tests](tests/lines.rs) to preserve resolvable
+coincidence. The [line tests](tests/lines.rs) preserve resolvable
 displacements of 10⁻¹⁹° from the origin. In both languages test those
 displacements, exact coincidence, a due-north path, antipodes on a sphere,
 the WGS84 tie from (0°, 0°) to (179.8°, 0°) and forced precision exhaustion.

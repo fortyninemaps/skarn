@@ -288,7 +288,7 @@ impl Spheroid {
 
     /// Total surface area in square metres.
     pub fn surface_area(&self) -> Result<f64, Error> {
-        let area = self.0.area();
+        let area = self.legacy().area();
         if area.is_finite() && area > 0.0 {
             Ok(area)
         } else {
@@ -309,7 +309,7 @@ impl Spheroid {
         let area = if perimeter < 0.005 * self.equatorial_radius() {
             self.local_area(edges)?
         } else {
-            let mut polygon = PolygonArea::new(&self.0, Winding::CounterClockwise);
+            let mut polygon = PolygonArea::new(self.legacy(), Winding::CounterClockwise);
             for p in ring {
                 polygon.add_point(p.latitude, p.longitude);
             }
@@ -337,11 +337,13 @@ impl Spheroid {
             let length = edge.segment.length;
             for (t, weight) in NODES {
                 let (p, tangent) = self.position(edge.segment, t * length)?;
-                let (r, az, radial, m, _): (f64, f64, f64, f64, f64) = self.solve(origin, p);
+                let (r, az, radial, m, _): (f64, f64, f64, f64, f64) =
+                    self.legacy_inverse(origin, p);
                 let mut ratio = 0.0;
                 for (u, w) in NODES {
                     let (_, _, _, reduced): (f64, f64, f64, f64) =
-                        self.0.direct(origin.latitude, origin.longitude, az, u * r);
+                        self.legacy()
+                            .direct(origin.latitude, origin.longitude, az, u * r);
                     ratio += w * (reduced / m);
                 }
                 area += weight * length * r * ratio * (radial - tangent).to_radians().sin();
@@ -391,12 +393,7 @@ impl Spheroid {
     /// Total length of all closed boundaries in metres.
     pub fn perimeter<'a>(&self, surface: impl Into<Surface<'a>>) -> Result<f64, Error> {
         let boundary = self.prepare(surface.into())?;
-        let length: f64 = boundary.as_slice().iter().map(|e| e.segment.length).sum();
-        if length.is_finite() {
-            Ok(length)
-        } else {
-            Err(Error::LengthOverflow)
-        }
+        crate::line_string::sum_lengths(boundary.as_slice().iter().map(|e| Ok(e.segment.length)))
     }
 
     /// Strict interior membership. Use [Self::covers] to include boundaries.
@@ -435,8 +432,10 @@ impl Spheroid {
             'anchor: for (i, edge) in edges.iter().enumerate() {
                 let (origin, tangent) =
                     self.position(edge.segment, edge.segment.length * fraction)?;
-                let Ok(ray) = self.segment(origin, point) else {
-                    continue;
+                let ray = match self.segment(origin, point) {
+                    Ok(ray) => ray,
+                    Err(Error::AmbiguousSegment | Error::CoincidentEndpoints) => continue,
+                    Err(error) => return Err(error),
                 };
                 let turn = (ray.azimuth - tangent).to_radians().sin();
                 if turn.abs() <= 128.0 * f64::EPSILON {

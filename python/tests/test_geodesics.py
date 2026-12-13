@@ -1,7 +1,13 @@
 import math
 import unittest
 
-from skarn import InsufficientPrecisionError, WGS84, Point, Spheroid
+from skarn import (
+    AmbiguousGeodesicError,
+    InsufficientPrecisionError,
+    WGS84,
+    Point,
+    Spheroid,
+)
 
 
 class GeodesicTests(unittest.TestCase):
@@ -49,10 +55,58 @@ class GeodesicTests(unittest.TestCase):
         self.assertAlmostEqual(end.longitude, 120)
         self.assertAlmostEqual(end.latitude, 89.10469586032752)
 
-    def test_coincident_points_have_no_bearing(self):
+    def test_coincident_points_give_zero_bearing(self):
         a, b = Point(10, 90), Point(75, 90)
-        self.assertIsNone(WGS84.bearing(a, b))
-        self.assertEqual(WGS84.inverse(a, b), (0, None))
+        self.assertEqual(WGS84.bearing(a, b), 0)
+        self.assertEqual(WGS84.inverse(a, b), (0, 0))
+
+    def test_ties_have_a_distance_and_no_unique_direction(self):
+        self.assertTrue(issubclass(AmbiguousGeodesicError, ValueError))
+        for model, a, b in [
+            (WGS84, Point(0, 0), Point(179.8, 0)),
+            (WGS84, Point(70, 90), Point(-45, -90)),
+            (Spheroid.sphere(1), Point(10, 30), Point(-170, -30)),
+            (Spheroid(1, -0.02), Point(0, 0), Point(180, 0.1)),
+        ]:
+            with self.subTest(model=model, a=a, b=b):
+                self.assertGreater(model.distance(a, b), 0)
+                for query in (model.bearing, model.inverse):
+                    with self.assertRaises(AmbiguousGeodesicError):
+                        query(a, b)
+
+    def test_short_edges_remain_distinct(self):
+        for end, expected in [(Point(1e-19, 0), 90), (Point(0, 1e-19), 0)]:
+            distance, bearing = WGS84.inverse(Point(0, 0), end)
+            self.assertGreater(distance, 0)
+            self.assertEqual(bearing, expected)
+
+    def test_precision_failure_is_specific_to_the_requested_output(self):
+        a, b = Point(0, 0), Point(90, 0)
+        tiny = Spheroid(1e-315, 0.02)
+        self.assertEqual(tiny.bearing(a, b), 90)
+        for query in (tiny.inverse, tiny.distance):
+            with self.assertRaises(InsufficientPrecisionError):
+                query(a, b)
+        with self.assertRaises(AmbiguousGeodesicError):
+            tiny.inverse(a, Point(180, 0))
+
+    def test_unresolved_direction_is_distinct_from_a_tie(self):
+        a, b = Point(0, 0), Point(179.8, 1e-200)
+        tie = Point(179.8, 0)
+        self.assertAlmostEqual(WGS84.distance(a, b), WGS84.distance(a, tie), places=7)
+        with self.assertRaises(InsufficientPrecisionError):
+            WGS84.inverse(a, b)
+        with self.assertRaises(AmbiguousGeodesicError):
+            WGS84.inverse(a, tie)
+
+    def test_nearly_antipodal_paths_are_unique(self):
+        a = Point(0, 0)
+        b = Point(179.8, 1e-12)
+        distance, bearing = WGS84.inverse(a, b)
+        self.assertLess(bearing, 90)
+        walked = WGS84.walk(a, bearing, distance)
+        self.assertAlmostEqual(walked.longitude, b.longitude, places=12)
+        self.assertAlmostEqual(walked.latitude, b.latitude, places=12)
 
     def test_same_points_on_different_spheroids(self):
         start, end = Point(0, 0), Point(0, 90)

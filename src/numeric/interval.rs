@@ -1,6 +1,6 @@
 //! Outward-rounded arithmetic for dimensionless, range-reduced inputs.
-//! The fast path uses adjacent binary64 numbers. Retries use integer
-//! endpoints in units of 2^-P, so sums are exact and products round out.
+//! The fast path uses adjacent binary64 numbers. Fixed-point retries
+//! use integer endpoints in units of 2^-P for exact summation.
 use super::{Attempt, Failure};
 use num_bigint::BigInt;
 use num_integer::Integer;
@@ -20,7 +20,7 @@ pub(crate) trait Endpoint: Clone + PartialOrd {
 }
 
 // Rust 1.85 predates f64::next_up and next_down.
-fn adjacent(x: f64, up: bool) -> f64 {
+pub(super) fn adjacent(x: f64, up: bool) -> f64 {
     if x == 0.0 {
         return f64::from_bits(1).copysign(if up { 1.0 } else { -1.0 });
     }
@@ -208,6 +208,23 @@ impl<T: Endpoint> Interval<T> {
 
     pub(crate) fn midpoint(&self) -> f64 {
         (self.lo.estimate() + self.hi.estimate()) * 0.5
+    }
+
+    /// Choose a working point without rounding a wide iterate to binary64.
+    /// Only use this for a guess. Its residual must be checked independently.
+    pub(crate) fn center(&self) -> Self {
+        let value = self
+            .lo
+            .add(&self.hi, false)
+            .div(&T::input(2.0, false), false);
+        Self {
+            lo: value.clone(),
+            hi: value,
+        }
+    }
+
+    pub(crate) fn encloses(&self, inner: &Self) -> bool {
+        self.lo <= inner.lo && inner.hi <= self.hi
     }
 
     pub(crate) fn positive(&self) -> bool {

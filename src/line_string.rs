@@ -50,16 +50,25 @@ impl Spheroid {
     /// Sum the shortest geodesic lengths of consecutive edges in metres.
     /// An edge without a unique shortest path returns [Error::AmbiguousSegment].
     pub fn length(&self, line: &LineString) -> Result<f64, Error> {
-        // Kahan summation keeps short steps significant on long paths.
-        let mut correction = 0.0;
-        line.windows(2).try_fold(0.0, |sum, pair| {
-            let step = self.edge_length(pair[0], pair[1])? - correction;
-            let next = sum + step;
-            if !next.is_finite() {
-                return Err(Error::LengthOverflow);
-            }
-            correction = (next - sum) - step;
-            Ok(next)
-        })
+        sum_lengths(
+            line.windows(2)
+                .map(|pair| self.edge_length(pair[0], pair[1])),
+        )
     }
+}
+
+// Kahan summation keeps short steps significant on long paths and rings.
+pub(crate) fn sum_lengths(
+    mut lengths: impl Iterator<Item = Result<f64, Error>>,
+) -> Result<f64, Error> {
+    let mut correction = 0.0;
+    lengths.try_fold(0.0, |sum, length| {
+        let step = length? - correction;
+        let next = sum + step;
+        if !next.is_finite() {
+            return Err(Error::LengthOverflow);
+        }
+        correction = (next - sum) - step;
+        Ok(next)
+    })
 }

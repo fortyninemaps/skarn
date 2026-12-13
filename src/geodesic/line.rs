@@ -1,0 +1,280 @@
+//! Position along a selected geodesic, parametrised by auxiliary arc.
+use super::{
+    Problem,
+    series::{Integrals, Model},
+};
+use crate::Point;
+use crate::numeric::{
+    Angle, Attempt, Endpoint, Failure, Interval as I, Scale, atan2_degrees, rounded_angle,
+};
+
+pub(super) struct Line<'a, T> {
+    model: &'a Model<T>,
+    pub sin_alpha0: I<T>,
+    k2: I<T>,
+    start: Angle<T>,
+    d1: I<T>,
+}
+
+pub(super) struct Path<T> {
+    pub integrals: Integrals<T>,
+    pub end: Angle<T>,
+    pub d2: I<T>,
+}
+
+impl<'a, T: Endpoint> Line<'a, T> {
+    pub fn new(model: &'a Model<T>, beta: &Angle<T>, heading: &Angle<T>) -> Attempt<Self> {
+        let sin_alpha0 = beta.cos.mul(&heading.sin);
+        let north = beta.cos.mul(&heading.cos);
+        let c2 = beta.sin.square().add(&north.square());
+        let c = c2.sqrt()?;
+        let start = if c.is_zero() {
+            // An equatorial line has no distinguished equator crossing.
+            Angle {
+                sin: I::from(0.),
+                cos: I::from(1.),
+            }
+        } else {
+            Angle {
+                sin: beta.sin.div(&c)?,
+                cos: north.div(&c)?,
+            }
+        };
+        let k2 = model.ep2.mul(&c2);
+        let d1 = I::from(1.).add(&model.ep2.mul(&beta.sin.square())).sqrt()?;
+        Ok(Self {
+            model,
+            sin_alpha0,
+            k2,
+            start,
+            d1,
+        })
+    }
+
+    pub fn path(&self, arc: &I<T>, rotation: &Angle<T>) -> Attempt<Path<T>> {
+        let start = &self.start;
+        let end = Angle {
+            sin: start
+                .sin
+                .mul(&rotation.cos)
+                .add(&start.cos.mul(&rotation.sin)),
+            cos: start
+                .cos
+                .mul(&rotation.cos)
+                .sub(&start.sin.mul(&rotation.sin)),
+        };
+        let d2 = I::from(1.).add(&self.k2.mul(&end.sin.square())).sqrt()?;
+        let integrals = self
+            .model
+            .integrate(&self.k2, start, &end, arc, &rotation.sin)?;
+        Ok(Path { integrals, end, d2 })
+    }
+
+    // Rationalise D2 - D1. Subtraction would erase the whole difference
+    // when the endpoints are close or the flattening is small.
+    fn delta_d(&self, path: &Path<T>, rotation: &Angle<T>) -> Attempt<I<T>> {
+        let a = &self.start;
+        let b = &path.end;
+        let sin_sum = a.sin.mul(&b.cos).add(&a.cos.mul(&b.sin));
+        self.k2
+            .mul(&rotation.sin)
+            .mul(&sin_sum)
+            .div(&self.d1.add(&path.d2))
+    }
+
+    // Karney (2013), equations 38–40. Rewriting the leading difference
+    // in terms of sin(sigma12) keeps the transverse displacement relative.
+    pub fn reduced_length(&self, path: &Path<T>, rotation: &Angle<T>) -> Attempt<I<T>> {
+        let a = &self.start;
+        let b = &path.end;
+        let j = &path.integrals.j;
+        let diff = self.delta_d(path, rotation)?;
+        let m = self
+            .d1
+            .mul(&rotation.sin)
+            .add(&diff.mul(&a.cos).mul(&b.sin))
+            .sub(&a.cos.mul(&b.cos).mul(j));
+        Ok(m.mul(&self.model.b))
+    }
+
+    // The inverse only needs the reduced length. Keep the scale
+    // calculation available for checking composition and derivatives.
+    #[cfg(test)]
+    pub fn scales(&self, path: &Path<T>, rotation: &Angle<T>) -> Attempt<(I<T>, I<T>)> {
+        let a = &self.start;
+        let b = &path.end;
+        let j = &path.integrals.j;
+        let diff = self.delta_d(path, rotation)?;
+        let m12 = rotation.cos.add(
+            &diff
+                .mul(&b.sin)
+                .sub(&b.cos.mul(j))
+                .mul(&a.sin)
+                .div(&self.d1)?,
+        );
+        let m21 = rotation.cos.sub(
+            &diff
+                .mul(&a.sin)
+                .sub(&a.cos.mul(j))
+                .mul(&b.sin)
+                .div(&path.d2)?,
+        );
+        Ok((m12, m21))
+    }
+
+    fn advance(&self, distance: &I<T>) -> Attempt<(Angle<T>, I<T>)> {
+        let mut target = distance.div(&self.model.b)?;
+        let mut secular = I::from(0.);
+        if target.midpoint() > std::f64::consts::TAU {
+            let half = self.model.half_turn(&self.k2)?;
+            let turns = (target.midpoint() / (2.0 * half.i1.midpoint())).round();
+            target = target.sub(&half.i1.times(2. * turns));
+            secular = half.i3.times(2. * turns);
+        }
+        // D lies between 0.97 and 1.03. A residual therefore bounds
+        // the error in sigma regardless of the quality of a Newton step.
+        let mut x = target.center();
+        let radius = target.abs().times(0.04);
+        let mut lo = target.sub(&radius);
+        let mut hi = target.add(&radius);
+        let mut bracket = target.widen(&radius);
+        for _ in 0..12 {
+            let angle = Angle::radians(&x)?;
+            let path = self.path(&x, &angle)?;
+            let residual = path.integrals.i1.sub(&target);
+            bracket = x.widen(&residual.abs().times(1.04));
+            if residual.positive() {
+                hi = x.clone();
+            } else if residual.negative() {
+                lo = x.clone();
+            } else {
+                break;
+            }
+            let next = x.sub(&residual.div(&path.d2)?).center();
+            x = if lo.below(&next) && next.below(&hi) {
+                next
+            } else {
+                lo.add(&hi).over(2).center()
+            };
+        }
+        let angle = Angle::radians(&bracket)?;
+        let path = self.path(&bracket, &angle)?;
+        let drift = self
+            .model
+            .f
+            .mul(&self.sin_alpha0)
+            .mul(&secular.add(&path.integrals.i3));
+        Ok((angle, drift))
+    }
+}
+
+pub(super) struct Direct {
+    pub start: Point,
+    pub bearing: f64,
+    pub distance: f64,
+}
+
+impl Problem for Direct {
+    const NAME: &'static str = "spheroidal walk";
+    type Output = (Point, f64);
+    fn evaluate<T: Endpoint>(&self, model: &Model<T>, scale: Scale) -> Attempt<Self::Output> {
+        let distance = scale.arc::<T>(self.distance)?;
+        let (beta, _) = model.reduced_latitude(self.start.latitude)?;
+        let az = Angle::degrees(self.bearing)?;
+        let line = Line::new(model, &beta, &az)?;
+        let (arc, drift) = line.advance(&distance)?;
+        let north = az.cos.mul(&arc.sin);
+        let x = beta.cos.mul(&arc.cos).sub(&beta.sin.mul(&north));
+        let y = az.sin.mul(&arc.sin);
+        let z = beta.sin.mul(&arc.cos).add(&beta.cos.mul(&north));
+        let lon = atan2_degrees(&y, &x)?
+            .add(&I::from(self.start.longitude))
+            .sub(&drift.times(180.).div(&I::pi())?);
+        let turns = (lon.midpoint() / 360.).round();
+        let longitude = rounded_angle(&lon.sub(&I::from(360. * turns)))?;
+        let horizontal = x.square().add(&y.square()).sqrt()?.mul(&model.b);
+        let latitude = rounded_angle(&atan2_degrees(&z, &horizontal)?)?.clamp(-90., 90.);
+        let tangent = beta
+            .cos
+            .mul(&az.cos)
+            .mul(&arc.cos)
+            .sub(&beta.sin.mul(&arc.sin));
+        let terminal = rounded_angle(&atan2_degrees(&line.sin_alpha0, &tangent)?)?;
+        Ok((
+            Point::new(longitude, latitude).map_err(Failure::Error)?,
+            terminal,
+        ))
+    }
+}
+
+#[cfg(test)]
+#[path = "../../tests/support/geodesics.rs"]
+mod reference;
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::numeric::Fixed;
+
+    const RADIUS: f64 = 6_378_137.;
+
+    fn close(a: f64, b: f64, tolerance: f64) {
+        assert!((a - b).abs() <= tolerance, "{a} vs {b}");
+    }
+
+    // Use the published auxiliary arc to isolate the integrals and
+    // Jacobi field from error in the direct and inverse iterations.
+    #[test]
+    fn reduced_lengths_and_scales_match_reference_arcs() {
+        for (f, [lat, _, azi, _, _, _, length, arc, m, scale12, scale21]) in reference::cases() {
+            let model = Model::<Fixed<128>>::new(f);
+            let (beta, _) = model.reduced_latitude(lat).unwrap();
+            let line = Line::new(&model, &beta, &Angle::degrees(azi).unwrap()).unwrap();
+            let rotation = Angle::degrees(arc).unwrap();
+            let radians = I::pi().times(arc).over(180);
+            let path = line.path(&radians, &rotation).unwrap();
+            let reduced = line.reduced_length(&path, &rotation).unwrap();
+            let (forward, backward) = line.scales(&path, &rotation).unwrap();
+            close(
+                model.b.mul(&path.integrals.i1).midpoint() * RADIUS,
+                length,
+                3e-8,
+            );
+            close(reduced.midpoint() * RADIUS, m, 3e-8);
+            close(forward.midpoint(), scale12, 4e-15);
+            close(backward.midpoint(), scale21, 4e-15);
+        }
+    }
+
+    #[test]
+    fn jacobi_fields_compose_across_a_split() {
+        for f in [-0.02, 0., 0.02] {
+            let model = Model::<Fixed<128>>::new(f);
+            let (beta, _) = model.reduced_latitude(-50.).unwrap();
+            let line = Line::new(&model, &beta, &Angle::degrees(64.).unwrap()).unwrap();
+            let fields = |line: &Line<'_, Fixed<128>>, arc| {
+                let rotation = Angle::degrees(arc).unwrap();
+                let path = line.path(&I::pi().times(arc).over(180), &rotation).unwrap();
+                let m = line.reduced_length(&path, &rotation).unwrap();
+                let (forward, backward) = line.scales(&path, &rotation).unwrap();
+                (m, forward, backward, path)
+            };
+            let (m12, _, scale21, middle) = fields(&line, 47.);
+            let (m13, scale13, scale31, _) = fields(&line, 152.);
+            let rest = Line {
+                start: middle.end,
+                d1: middle.d2,
+                ..line
+            };
+            let (m23, scale23, _, _) = fields(&rest, 105.);
+            let diff = m13.sub(&m12.mul(&scale23).add(&m23.mul(&scale21)));
+            assert!(!diff.positive() && !diff.negative());
+            assert!(diff.abs().below(&I::from(1e-30)));
+            if f == 0. {
+                close(m13.midpoint(), 152_f64.to_radians().sin(), 3e-16);
+                close(scale13.midpoint(), 152_f64.to_radians().cos(), 3e-16);
+                close(scale31.midpoint(), scale13.midpoint(), 1e-16);
+            }
+        }
+    }
+}

@@ -9,8 +9,16 @@ pyo3::create_exception!(
     "Skarn could not resolve the requested result within its precision limit."
 );
 
+pyo3::create_exception!(
+    skarn,
+    AmbiguousGeodesicError,
+    PyValueError,
+    "The positions have multiple shortest geodesics."
+);
+
 fn value_error(error: skarn::Error) -> PyErr {
     match error {
+        skarn::Error::AmbiguousGeodesic => AmbiguousGeodesicError::new_err(error.to_string()),
         skarn::Error::InsufficientPrecision { .. } => {
             InsufficientPrecisionError::new_err(error.to_string())
         }
@@ -248,8 +256,8 @@ impl Spheroid {
     }
 
     /// Return the shortest surface distance in metres.
-    fn distance(&self, start: &Point, end: &Point) -> f64 {
-        self.0.distance(start.0, end.0)
+    fn distance(&self, start: &Point, end: &Point) -> PyResult<f64> {
+        self.0.distance(start.0, end.0).map_err(value_error)
     }
 
     /// Sum the lengths of the shortest geodesic edges in metres.
@@ -431,10 +439,10 @@ impl Spheroid {
             .map_err(value_error)
     }
 
-    /// Return the initial bearing clockwise from north in degrees, or None
-    /// for coincident points. Ties use one of the shortest paths.
-    fn bearing(&self, start: &Point, end: &Point) -> Option<f64> {
-        self.0.bearing(start.0, end.0)
+    /// Return the initial bearing clockwise from north in degrees.
+    /// Coincident positions give zero. Ties raise AmbiguousGeodesicError.
+    fn bearing(&self, start: &Point, end: &Point) -> PyResult<f64> {
+        self.0.bearing(start.0, end.0).map_err(value_error)
     }
 
     /// Follow a geodesic from start and return the resulting Point.
@@ -448,8 +456,9 @@ impl Spheroid {
     }
 
     /// Return (distance, initial bearing) in a single calculation.
-    fn inverse(&self, start: &Point, end: &Point) -> (f64, Option<f64>) {
-        self.0.inverse(start.0, end.0)
+    /// Coincident positions give (0, 0). Ties raise AmbiguousGeodesicError.
+    fn inverse(&self, start: &Point, end: &Point) -> PyResult<(f64, f64)> {
+        self.0.inverse(start.0, end.0).map_err(value_error)
     }
 
     fn __repr__(&self) -> String {
@@ -466,6 +475,10 @@ fn _skarn(module: &Bound<'_, PyModule>) -> PyResult<()> {
     module.add(
         "InsufficientPrecisionError",
         module.py().get_type::<InsufficientPrecisionError>(),
+    )?;
+    module.add(
+        "AmbiguousGeodesicError",
+        module.py().get_type::<AmbiguousGeodesicError>(),
     )?;
     module.add_class::<Point>()?;
     module.add_class::<LineString>()?;
