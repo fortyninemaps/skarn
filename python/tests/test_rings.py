@@ -1,7 +1,17 @@
 import math
+import struct
 import unittest
+from pathlib import Path
 
-from skarn import WGS84, LineString, Point, Region, Ring, Spheroid
+from skarn import (
+    InsufficientPrecisionError,
+    WGS84,
+    LineString,
+    Point,
+    Region,
+    Ring,
+    Spheroid,
+)
 
 
 def rectangle(west, south, east, north):
@@ -24,6 +34,77 @@ class RingTests(unittest.TestCase):
         triangle = Ring(Point(lon, 89.9) for lon in (0, 180, 180 + 2e-9))
         self.assertAlmostEqual(WGS84.signed_area(triangle), 0.004354804702105252, places=14)
         self.assertEqual(WGS84.signed_area(triangle.reversed()), -WGS84.signed_area(triangle))
+
+    def test_frozen_polar_bands_across_the_old_perimeter_cutoff(self):
+        # Reconstruct the same binary inputs as tests/support/polar.rs,
+        # independently of the current walk and buffer implementations.
+        path = Path(__file__).resolve().parents[2] / "tests/fixtures/polar.txt"
+        words = iter(
+            word for line in path.read_text().splitlines()
+            if not line.startswith("#") for word in line.split()
+        )
+
+        def number(bits):
+            return struct.unpack(">d", struct.pack(">Q", bits))[0]
+
+        def cap():
+            latitude = number(int(next(words), 16))
+            points = []
+            for i in range(256):
+                base = -180.0 + i * 360.0 / 256
+                (bits,) = struct.unpack(">Q", struct.pack(">d", base))
+                points.append(Point(number(bits + int(next(words))), latitude))
+            return Ring(points)
+
+        caps = [cap() for _ in range(6)]
+        for outer, inner, expected in [
+            (0, 1, 0.02512966637992776),
+            (2, 3, 0.3235444522288977),
+            (2, 4, 0.0258835562014306),
+            (2, 5, 0.006470889050734587),
+        ]:
+            with self.subTest(expected=expected):
+                band = WGS84.difference(caps[outer], caps[inner])
+                self.assertEqual(len(band.rings), 2)
+                self.assertAlmostEqual(WGS84.area(band), expected, delta=1e-14)
+
+    def test_thin_nonpolar_hole_and_its_complement(self):
+        d = 2**-37
+        outer = rectangle(10, 30, 21, 36)
+        inner = rectangle(10 + d, 30 + d, 21 - d, 36 - d)
+        for s, expected in [
+            (WGS84, 2.5627612791989334),
+            (Spheroid(6378137, -0.02), 2.6104833270845327),
+            (Spheroid(6378137, 0.02), 2.5272286173450236),
+        ]:
+            band = s.difference(outer, inner)
+            self.assertAlmostEqual(s.area(band), expected, delta=1e-14)
+            rest = s.union(outer.reversed(), inner)
+            self.assertAlmostEqual(
+                s.area(rest) + s.area(band), s.surface_area, delta=math.ulp(s.surface_area)
+            )
+
+    def test_hemisphere_classification_and_signed_area(self):
+        almost = Ring([Point(0, 0), Point(120, -5e-14), Point(-120, 0)])
+        self.assertEqual(WGS84.orientation(almost), "hemisphere")
+        self.assertLess(WGS84.signed_area(almost), 0)
+        self.assertGreater(WGS84.signed_area(almost.reversed()), 0)
+        sphere = Spheroid.sphere(1)
+        exact = Ring([Point(0, 20), Point(90, -20), Point(180, 20), Point(-90, -20)])
+        rotated = Ring(exact[1:] + exact[:1])
+        self.assertEqual(sphere.signed_area(exact), sphere.signed_area(rotated))
+        self.assertEqual(sphere.signed_area(exact), -sphere.signed_area(exact.reversed()))
+
+    def test_area_precision_and_range_errors_leave_orientation_available(self):
+        octant = Ring([Point(0, 0), Point(90, 0), Point(0, 90)])
+        tiny = Spheroid(1e-158, -0.02)
+        self.assertEqual(tiny.orientation(octant), "counterclockwise")
+        with self.assertRaises(InsufficientPrecisionError):
+            tiny.area(octant)
+        large = Spheroid(3.757506311014633e153, -0.0198)
+        with self.assertRaisesRegex(ValueError, "range"):
+            _ = large.surface_area
+        self.assertTrue(math.isfinite(large.area(octant)))
 
     def test_closure_and_iteration(self):
         vertices = [Point(0, 0), Point(90, 0), Point(0, 90)]

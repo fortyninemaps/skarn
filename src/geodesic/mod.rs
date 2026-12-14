@@ -1,17 +1,19 @@
 //! Native geodesics. Keep the metric, its precision-specific coefficients
 //! and the identity of a shortest path separate from stored coordinates.
+mod area;
 mod inverse;
 mod line;
 mod series;
 
 use crate::numeric::{
-    self, Attempt, Double, Endpoint, Failure, Fixed, Interval as I, Scale, atan2_degrees,
+    self, Attempt, Budget, Double, Endpoint, Failure, Fixed, Interval as I, Scale, atan2_degrees,
     rounded_angle,
 };
 use crate::segment::Segment;
 use crate::{Error, Point, Spheroid};
+pub(crate) use area::Anchor;
 use inverse::Shortest;
-use series::Model;
+pub(crate) use series::Model;
 use std::sync::OnceLock;
 
 pub(super) struct Models {
@@ -35,22 +37,27 @@ impl Models {
         self.binary.flattening
     }
 
-    fn solve<P: Problem>(&self, scale: Scale, problem: P) -> Result<P::Output, Error> {
+    pub(crate) fn solve<P: Problem>(
+        &self,
+        scale: Scale,
+        problem: P,
+        limit: Budget,
+    ) -> Result<P::Output, Error> {
         let mut result = problem.evaluate(&self.binary, scale);
-        if matches!(result, Err(Failure::Retry(_))) {
+        if limit > Budget::Binary64 && matches!(result, Err(Failure::Retry(_))) {
             result = problem.evaluate(
                 self.double
                     .get_or_init(|| Model::new(self.binary.flattening)),
                 scale,
             );
         }
-        if matches!(result, Err(Failure::Retry(_))) {
+        if limit > Budget::Binary64 && matches!(result, Err(Failure::Retry(_))) {
             result = problem.evaluate(
                 self.wide.get_or_init(|| Model::new(self.binary.flattening)),
                 scale,
             );
         }
-        if matches!(result, Err(Failure::Retry(_))) {
+        if limit > Budget::Wide && matches!(result, Err(Failure::Retry(_))) {
             result = problem.evaluate(
                 self.extended
                     .get_or_init(|| Model::new(self.binary.flattening)),
@@ -61,7 +68,7 @@ impl Models {
     }
 }
 
-trait Problem {
+pub(crate) trait Problem {
     const NAME: &'static str;
     type Output;
     fn evaluate<T: Endpoint>(&self, model: &Model<T>, scale: Scale) -> Attempt<Self::Output>;
@@ -242,10 +249,12 @@ impl Problem for Edge {
 }
 
 impl Spheroid {
-    fn solve<P: Problem>(&self, problem: P) -> Result<P::Output, Error> {
-        self.0
-            .models
-            .solve(Scale::new(self.equatorial_radius()), problem)
+    pub(crate) fn solve<P: Problem>(&self, problem: P) -> Result<P::Output, Error> {
+        self.0.models.solve(
+            Scale::new(self.equatorial_radius()),
+            problem,
+            Budget::Extended,
+        )
     }
 
     /// Shortest distance in metres. This is unique even when several

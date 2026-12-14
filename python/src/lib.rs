@@ -276,7 +276,8 @@ impl Spheroid {
         self.0.surface_area().map_err(value_error)
     }
 
-    /// Winding relative to the smaller side, or 'hemisphere' for equal halves.
+    /// Winding relative to the smaller side, or 'hemisphere' within the
+    /// numerical tolerance for equal halves.
     fn orientation(&self, py: Python<'_>, ring: &Ring) -> PyResult<&'static str> {
         use skarn::Orientation::*;
         Ok(
@@ -297,7 +298,8 @@ impl Spheroid {
             .map_err(value_error)
     }
 
-    /// Area of the selected interior in square metres.
+    /// Area of the selected interior in square metres. All boundaries,
+    /// including holes, are accumulated before rounding.
     fn area(&self, py: Python<'_>, geometry: &Bound<'_, PyAny>) -> PyResult<f64> {
         let geometry = surface(geometry)?;
         py.detach(|| self.0.area(geometry)).map_err(value_error)

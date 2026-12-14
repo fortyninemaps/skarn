@@ -90,27 +90,48 @@ impl Scale {
         if !arc.positive() {
             return Err(Failure::Retry("positive length"));
         }
-        self.measure(arc, false)
+        Self::measure(
+            arc.times(self.mantissa),
+            self.exponent,
+            Error::LengthOverflow,
+            false,
+        )
     }
 
-    pub(crate) fn area<T: Endpoint>(self, angle: &Interval<T>) -> Attempt<f64> {
-        self.measure(angle, true)
+    pub(crate) fn area<T: Endpoint>(
+        self,
+        angle: &Interval<T>,
+        total: &Interval<T>,
+    ) -> Attempt<f64> {
+        let scaled = angle.times(self.mantissa).times(self.mantissa);
+        // Require consistent rounding for the large side and the whole
+        // surface. Otherwise a small hole could increase the returned area.
+        Self::measure(
+            scaled,
+            2 * self.exponent,
+            Error::AreaOverflow,
+            !angle.below(&total.over(2)),
+        )
     }
 
-    fn measure<T: Endpoint>(self, units: &Interval<T>, squared: bool) -> Attempt<f64> {
-        let mut scaled = units.times(self.mantissa);
-        let mut exp = self.exponent;
-        if squared {
-            scaled = scaled.times(self.mantissa);
-            exp *= 2;
-        }
-        let value = libm::scalbn(scaled.midpoint(), exp);
+    fn measure<T: Endpoint>(
+        scaled: Interval<T>,
+        exp: i32,
+        range: Error,
+        single: bool,
+    ) -> Attempt<f64> {
+        let (lo, hi) = scaled.scaled_endpoints(exp);
+        let value = if lo == hi {
+            lo
+        } else if !lo.is_finite() || !hi.is_finite() || lo == 0. || hi == 0. {
+            return Err(Failure::Retry("range of the scaled result"));
+        } else if single {
+            return Err(Failure::Retry("area rounding"));
+        } else {
+            libm::scalbn(scaled.midpoint(), exp)
+        };
         if !value.is_finite() || value == 0.0 {
-            return Err(Failure::Error(if squared {
-                Error::AreaOverflow
-            } else {
-                Error::LengthOverflow
-            }));
+            return Err(Failure::Error(range));
         }
         // Scaling back includes the rounding of a subnormal output.
         if !scaled.accepts(libm::scalbn(value, -exp), 0.0, 16.0 * f64::EPSILON) {

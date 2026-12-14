@@ -1,8 +1,6 @@
-use crate::area::{Area, RingOrientation};
-use crate::numeric::{Budget, Calculation};
+use crate::area::{Area, RingOrientation, SurfaceArea};
 use crate::segment::Segment;
 use crate::{Error, Point, Spheroid};
-use geographiclib_rs::{DirectGeodesic, PolygonArea, Winding};
 use std::collections::HashSet;
 use std::ops::Deref;
 
@@ -288,86 +286,20 @@ impl Spheroid {
 
     /// Total surface area in square metres.
     pub fn surface_area(&self) -> Result<f64, Error> {
-        let area = self.legacy().area();
-        if area.is_finite() && area > 0.0 {
-            Ok(area)
-        } else {
-            Err(Error::AreaOverflow)
-        }
+        self.solve(SurfaceArea)
     }
 
     /// Signed area of the smaller side in square metres.
     pub fn signed_area(&self, ring: &Ring) -> Result<f64, Error> {
-        let boundary = self.prepare(ring.into())?;
-        if let Some(area) = Area::signed(self, ring) {
-            return area.run(Budget::Extended);
-        }
-        let edges = boundary.as_slice();
-        let perimeter: f64 = edges.iter().map(|e| e.segment.length).sum();
-        // For small rings, especially around a pole, subtracting nearly a
-        // hemisphere of area can lose most of the significant digits.
-        let area = if perimeter < 0.005 * self.equatorial_radius() {
-            self.local_area(edges)?
-        } else {
-            let mut polygon = PolygonArea::new(self.legacy(), Winding::CounterClockwise);
-            for p in ring {
-                polygon.add_point(p.latitude, p.longitude);
-            }
-            polygon.compute(true).1
-        };
-        if !area.is_finite() {
-            return Err(Error::AreaOverflow);
-        }
-        Ok(area)
+        self.validate(ring)?;
+        self.solve(Area::Signed(ring))
     }
 
-    // Geodesic polar coordinates about vertex zero have area element
-    // m(r,az) dr daz, with m the reduced length. Integrate radially, then
-    // around the boundary, with three-point Gauss-Legendre quadrature.
-    // The two radial edges contribute zero. Bearings increase clockwise.
-    fn local_area(&self, edges: &[Edge]) -> Result<f64, Error> {
-        const NODES: [(f64, f64); 3] = [
-            (0.1127016653792583, 5.0 / 18.0),
-            (0.5, 8.0 / 18.0),
-            (0.8872983346207417, 5.0 / 18.0),
-        ];
-        let origin = edges[0].segment.start;
-        let mut area = 0.0;
-        for edge in &edges[1..edges.len() - 1] {
-            let length = edge.segment.length;
-            for (t, weight) in NODES {
-                let (p, tangent) = self.position(edge.segment, t * length)?;
-                let (r, az, radial, m, _): (f64, f64, f64, f64, f64) =
-                    self.legacy_inverse(origin, p);
-                let mut ratio = 0.0;
-                for (u, w) in NODES {
-                    let (_, _, _, reduced): (f64, f64, f64, f64) =
-                        self.legacy()
-                            .direct(origin.latitude, origin.longitude, az, u * r);
-                    ratio += w * (reduced / m);
-                }
-                area += weight * length * r * ratio * (radial - tangent).to_radians().sin();
-            }
-        }
-        Ok(area)
-    }
-
+    /// Winding relative to the smaller side. Within eight binary64
+    /// epsilons of half the surface, return [Orientation::Hemisphere].
     pub fn orientation(&self, ring: &Ring) -> Result<Orientation, Error> {
-        if let Some(area) = Area::signed(self, ring) {
-            self.validate(ring)?;
-            return RingOrientation(area).run(Budget::Extended);
-        }
-        let area = self.signed_area(ring)?;
-        let half = self.surface_area()? / 2.0;
-        if (area.abs() - half).abs() <= 8.0 * f64::EPSILON * half {
-            Ok(Orientation::Hemisphere)
-        } else if area > 0.0 {
-            Ok(Orientation::CounterClockwise)
-        } else if area < 0.0 {
-            Ok(Orientation::Clockwise)
-        } else {
-            Err(Error::IndeterminateTopology)
-        }
+        self.validate(ring)?;
+        self.solve(RingOrientation(ring))
     }
 
     /// Area of the selected interior in square metres, including complements.
@@ -378,16 +310,8 @@ impl Spheroid {
             Coverage::Full => return self.surface_area(),
             Coverage::Bounded(rings) => rings,
         };
-        if let Some(area) = Area::selected(self, rings.as_slice()) {
-            self.prepare(surface)?;
-            return area.run(Budget::Extended);
-        }
-        let total = self.surface_area()?;
-        let mut sum = 0.0;
-        for ring in rings.as_slice() {
-            sum += self.signed_area(ring)?;
-        }
-        Ok(sum.rem_euclid(total))
+        self.prepare(surface)?;
+        self.solve(Area::Selected(rings.as_slice()))
     }
 
     /// Total length of all closed boundaries in metres.

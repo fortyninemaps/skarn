@@ -93,8 +93,8 @@ cannot certify trigonometric functions or a geodesic solve.
    affected expressions from the original data at higher precision. A
    wider accumulator cannot repair an already rounded edge or ring.
 4. Cap work, including subdivisions and root iterations. Retry from
-   binary64 with 128 and 256 fractional bits. Geodesic queries also try
-   double-double arithmetic before the fixed-point retries. Exhaustion returns
+   binary64 with 128 and 256 fractional bits. Geodesic and area queries also
+   try double-double arithmetic before the fixed-point retries. Exhaustion returns
    `Error::InsufficientPrecision` with the operation and failed decision.
    Keep invalid input, proven ambiguity and unrepresentable output distinct.
    Test this route by forcing low limits. No silent choice of a side.
@@ -316,13 +316,13 @@ individually. The quadrature radii were below 10⁻²⁹.
 
 ## Directed area and issue 002
 
-The [legacy area calculation](src/ring.rs) switches at perimeter `0.005 a`.
-Below that it integrates reduced length in geodesic polar coordinates
-with a fixed 3 × 3 Gauss–Legendre rule. Above it, GeographicLib sums edge
-areas relative to the equator and corrects for winding around a pole.
+Before step 4 the legacy area calculation switched at perimeter `0.005 a`.
+Below that it integrated reduced length in geodesic polar coordinates
+with a fixed 3 × 3 Gauss–Legendre rule. Above it, GeographicLib summed edge
+areas relative to the equator and corrected for winding around a pole.
 The [`accurate` feature](https://docs.rs/geographiclib-rs/0.2.7/src/geographiclib_rs/polygon_area.rs.html)
-improves the edge sum. The edge values, polar correction and returned
-ring areas still have finite precision.
+improved the edge sum. The edge values, polar correction and returned
+ring areas still had finite precision.
 
 `difference(outer, inner)` constructs directed boundaries. In the nested
 case we get the outer ring and a reversed inner ring. In the legacy path,
@@ -332,59 +332,131 @@ the residual of large terms, then the thin band is the residual of two
 caps. A tiny negative sum can become almost `S`. Raising the perimeter
 cutoff moves the failure.
 
-### Proposed reference algorithm
+### Authalic line integral
 
 Map to an [equal-area (authalic) sphere](https://arxiv.org/abs/2212.05818)
 and integrate **along the mapped geodesic**. Joining the mapped endpoints
-by a great circle would change the curve. In reduced latitude coordinates
-put `z = sin β` and `e² = f(2 − f)`. The spheroid area element is
-`a² √(1 − e²(1 − z²)) dλ dz`. Hence
+by a great circle would change the curve. Write `z = sin β`, `c = 1 − f`
+and `e² = f(2 − f)`. The spheroid area element in these coordinates is
+`a² w(z) dλ dz`, with
 
 ```text
-H(z) = ∫₀ᶻ √(1 − e²(1 − t²)) dt
+w(z) = √(c² + e² z²)
+H(z) = ∫₀ᶻ w(t) dt
 R² = a² H(1)                S = 4π R²
-p = unit vector at longitude λ with vertical component H(z) / H(1)
 ```
 
-Choose a unit vector `h` near the region, so its antipode is well away
-from every boundary. With a common anchor for all directed rings use the
-[solid angle line integral, equation 3](https://arxiv.org/pdf/1805.10358).
+The vertical coordinate on the unit authalic sphere is `H(z)/H(1)`.
+With unit position `u` and anchor `h`, the
+[solid angle line integral, equation 3](https://arxiv.org/pdf/1805.10358)
+gives a representative of the directed area modulo the full surface.
 
 ```text
-B = R² Σ ∫ h · (p × dp/dσ) / (1 + h · p) dσ
-A = B + S × [−h is inside the mapped region]
+B = R² Σ ∫ h · (u × du) / (1 + h · u)
 ```
 
-With `h` as north this integrates `(1 − cos θ) dλ`, where `θ` is colatitude
-in the rotated coordinates. Contributions are small near the anchor. The
-integer correction accounts for the singularity at its antipode. Locate
-that point independently using directed crossings, or prove which multiple
-of `S` puts the result strictly in `(0, S)` for a valid bounded region.
-A poor anchor calls for another choice. Empty and full are exact coverage
-states and require no integration.
+Our [reference experiment](#polar-experiment) evaluated the curve at
+quadrature nodes. The [Rust implementation](src/geodesic/area.rs) chooses
+a polar anchor and integrates powers analytically. This avoids estimating
+a quadrature remainder or repeatedly solving for positions. The north
+anchor gives `B/a² = Σ ∫ (H(1) − H(z)) dλ`. The south anchor changes
+the constant to `−H(1)`. Their difference is a whole surface per winding.
+Use one anchor across all rings and count longitude turns as integers.
 
-* Evaluate positions and tangents in Cartesian form through the poles.
-  To map a reduced-latitude unit vector to `p`, multiply its horizontal
-  components by `√((1 − (H(z)/H(1))²)/(1 − z²))`. Near the poles factor
-  the differences of squares and use divided differences of `H` with
-  their limiting values at `z = ±1`. Integrate the binomial expansion
-  of `H` with a geometric tail bound using `|e²| < 0.040401`.
-* Bound the denominator over each arc. Subdivide for conditioning and use
-  [validated quadrature](https://arxiv.org/abs/1802.07942) with a remainder
-  bound. Start with interval subdivision as a check. Comparing two orders
-  is useful for choosing subdivisions but cannot certify the result.
-  On a sphere compare against signed triangle solid angles
-  `2 atan2(det(h,p,q), 1 + h·p + p·q + q·h)` for suitable anchors.
-* Accumulate bounded contributions across **all** edges and holes before
-  rounding. Keep integer multiples of `S` separate. Refine if a decision
-  at 0, `S/2` or `S` is unresolved. Test the smaller side directly to
-  avoid subtracting two rounded world-sized areas. Check the existing
-  `hemisphere` tolerance as an explicit classification band around `S/2`.
-  Direction still controls membership. Never clamp a negative sum to zero
-  or take its absolute value.
-* Benchmark Karney's edge series (section 6) and the existing local rule
-  once their errors can be bounded. Retain the independent integral as a
-  check.
+### Bounded edge integration
+
+Following the separation of angle and correction in
+[Karney, section 6](https://arxiv.org/pdf/1109.4448), use the auxiliary
+sphere relations `dα = z dω`, `dλ = w dω` and
+`dω/dσ = sin α₀ / (1 − z²)`. Define
+
+```text
+x = z²                 p = e²/c²
+G(x) = w(z) H(z)/z     G(0) = c²     G(1) = H(1)
+K(x) = (G(1) − G(x)) / (1 − x)
+−∫ H(z) dλ = −H(1) Δα + sin α₀ ∫ z K(z²) dσ
+```
+
+The last equation removes the apparent pole singularity. Both forward
+headings of a non-meridional shortest arc lie in the same east or west
+half-plane. Form their difference there using the unrounded tangent
+components from the inverse solve. On a meridian the only longitude
+change is a jump at a pole. Its contribution is `−H(±1) Δλ`. Give a
+vertex at a pole a fixed reference meridian for both incident arcs.
+The bearing frame supplied by a caller cannot affect the area.
+
+Differentiate `G` to obtain `G + 2x(1 + p x) G′ = c²(1 + p x)²`.
+For `G(x) = Σ gⱼ xʲ` this yields
+
+```text
+g₀ = c²      g₁ = 2e²/3      g₂ = −e² p/15
+gⱼ = −2(j − 1) p gⱼ₋₁ / (2j + 1)     j ≥ 3
+```
+
+Recover the primitive as `H(z) = z G(z²)/w(z)`. For the correction,
+each retained `gⱼ` with `j ≥ 1` contributes `gⱼ (1 + x + … + xʲ⁻¹)` to
+`K`. Cache the suffix sums at each working precision. Since
+`z = cos α₀ sin σ`, integration by parts gives the odd moments
+
+```text
+Pⱼ = ∫ z^(2j+1) dσ        z′ = cos β cos α
+(2j+1) Pⱼ = 2j cos²α₀ Pⱼ₋₁ + x₁ʲ z′₁ − x₂ʲ z′₂
+```
+
+The term with `Pⱼ₋₁` vanishes for `j = 0`. This requires only the two
+endpoint latitudes and tangents. Use degree `N = floor(bits/4) + 1`.
+After degree two the coefficient ratio in magnitude is bounded by
+`q = 0.042` over the whole flattening range. On `0 ≤ x ≤ 1`, the tail
+of `G` is at most `|g_N| q/(1−q) < |g_N|` for nonzero flattening.
+For `K` the omitted terms have bound
+
+```text
+|g_N| Σ_{k≥1} (N+k) q^k ≤ (N+1) |g_N|.
+```
+
+Multiply by π for the maximum auxiliary arc span before applying
+`sin α₀`. All these bounds are rounded outwards. The zero-flattening
+correction vanishes. On spheres the usual fast path uses signed
+[triangle solid angles](src/sphere.rs). A singular triangle fan or an
+unresolved half uses the polar integral to keep the sign convention
+independent of the first vertex.
+
+### Selecting the area
+
+The [area decision](src/area.rs) adds every directed edge and hole
+before choosing a side. Reduce any extra whole surfaces only when the
+entire shifted interval is strictly between adjacent multiples of `S`.
+A sum straddling zero or a whole surface triggers a retry. Empty and
+full regions are explicit coverage states.
+
+For a selected region check the relative accuracy of the excluded side
+too. For a large region and the whole surface, require that the projected
+interval endpoints agree at the output scale. This prevents a hole from
+increasing the returned area. Range checks also use both endpoints.
+If scaling a rounded endpoint into the subnormal range produces a tie,
+use the original endpoint to decide which neighbour is closer.
+
+Orientation uses the band of eight binary64 epsilons relative to `S/2`.
+The signed-area query continues refining the smaller side even inside
+that band. At the last precision, if the interval still contains half
+and lies within the band, retain the sign of the common polar integral.
+
+The [area tests](tests/area.rs) include a rectangle from (10°, 30°)
+to (21°, 36°) with all four limits inset by 2⁻³⁷ degrees for its hole.
+At 245 bits, the independent calculation solved for auxiliary longitude
+with incomplete elliptic integrals and integrated `H(z) dλ` directly
+with [validated quadrature](https://arxiv.org/abs/1802.07942). For
+`a = 6,378,137 m` it gave the following values before rounding.
+
+| Flattening | Band area (m²) |
+| --- | ---: |
+| WGS84 | 2.562761279198933400516152 |
+| −0.02 | 2.61048332708453254777774 |
+| +0.02 | 2.52722861734502348905113 |
+
+The [internal tests](src/area.rs) compare intervals for both anchors
+and for exact edge subdivision. They also require overlap with the
+independent polar integral and spherical triangle fan.
 
 ### Polar experiment
 
@@ -552,11 +624,11 @@ on the same build exposed the following failures. Use longitude first.
 
 ## Implementation plan
 
-**Steps 1–3 are implemented.** The [frozen vertices](tests/fixtures/polar.txt)
-exercise both sides of the old cutoff. The [polar integral](src/polar.rs)
-applies when every boundary has a constant vertex latitude with absolute
-value at least 89.83°. The [area decision](src/area.rs) accumulates every
-boundary before selecting a side. The [spherical kernel](src/sphere.rs)
+**Steps 1–4 are implemented.** The [frozen vertices](tests/fixtures/polar.txt)
+exercise both sides of the old cutoff through Rust and Python. The
+[polar integral](src/polar.rs) remains an independent test reference.
+The [general integral](src/geodesic/area.rs) applies throughout the
+supported flattening range. The [spherical kernel](src/sphere.rs)
 handles walks, shortest edges, subdivision and signed solid angles.
 
 The initial internal targets are 10⁻¹³ degrees for angles and 16 binary64
@@ -572,9 +644,10 @@ The [integrals](src/geodesic/series.rs) use degrees 12, 21, 25 and 50
 for the four arithmetic levels. The [line](src/geodesic/line.rs) shares
 its frame and constants across the direct solve. Subsegments retain the
 original origin, heading and distance offset. The legacy solver is
-initialised on demand for general spheroidal area and topology in steps
-4 and 5. Bounds on the area of the stored vertices assume a valid
-boundary and do not certify the preceding overlay.
+initialised on demand by topology, including some boundary validation
+performed before area queries. Step 5 will migrate those predicates.
+Bounds on the area of stored vertices assume a valid boundary and
+do not certify the preceding overlay.
 
 Step 3 tests include [20 WGS84 cases](tests/fixtures/geodesics.txt)
 and [14 oblate and prolate cases](tests/fixtures/limits.txt). They check

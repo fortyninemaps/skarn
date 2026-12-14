@@ -1,8 +1,10 @@
 //! Power moments for the auxiliary sphere (ALGO.md). The same evaluation
 //! supplies distance, the longitude correction and the Jacobi field.
+use super::area::Authalic;
 use crate::numeric::{Angle, Attempt, Endpoint, Interval as I, Sum};
+use std::sync::OnceLock;
 
-pub(super) struct Model<T> {
+pub(crate) struct Model<T> {
     // A fixed-point enclosure of a tiny nonzero f may include zero.
     // The input itself determines which cut locus to check.
     pub flattening: f64,
@@ -10,6 +12,7 @@ pub(super) struct Model<T> {
     pub b: I<T>, // polar radius in units of the equatorial radius
     pub ep2: I<T>,
     terms: Vec<Coefficients<T>>,
+    pub(super) authalic: OnceLock<Authalic<T>>,
 }
 
 struct Coefficients<T> {
@@ -63,6 +66,7 @@ impl<T: Endpoint> Model<T> {
             b,
             ep2,
             terms,
+            authalic: OnceLock::new(),
         }
     }
 
@@ -81,7 +85,7 @@ impl<T: Endpoint> Model<T> {
 
     /// Integrate from sigma1 to sigma2. Form endpoint differences via
     /// sin(sigma2-sigma1) so the recurrence also works on tiny arcs.
-    pub fn integrate(
+    pub(super) fn integrate(
         &self,
         k2: &I<T>,
         start: &Angle<T>,
@@ -125,7 +129,7 @@ impl<T: Endpoint> Model<T> {
     }
 
     /// Over a half turn all boundary terms vanish, including at a vertex.
-    pub fn half_turn(&self, k2: &I<T>) -> Attempt<Integrals<T>> {
+    pub(super) fn half_turn(&self, k2: &I<T>) -> Attempt<Integrals<T>> {
         let equator = Angle {
             sin: I::from(0.),
             cos: I::from(1.),

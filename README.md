@@ -116,8 +116,11 @@ the vertices. `ring.reversed()` selects the other side of the same boundary.
   `WGS84.surface_area` on Earth.
 - `signed_area(ring)` measures the smaller side, positive for
   `"counterclockwise"` and negative for `"clockwise"`. If the sides have equal
-  area to numerical precision, `orientation(ring)` returns `"hemisphere"`.
-  Direction still determines membership.
+  area within eight times binary64 machine epsilon relative to half the
+  surface, `orientation(ring)` returns `"hemisphere"`. The signed area still
+  uses the smaller side when it can be distinguished. At an exact half the
+  sign follows a fixed pole convention and flips on reversal. Direction
+  still determines membership.
 
 ## Buffers and Boolean operations
 
@@ -215,14 +218,13 @@ in Python. For equatorial radius `a` and polar radius `b`, flattening is
 describe prolate spheroids. The radius must be positive with a finite
 equatorial circumference.
 
-Skarn accepts flattening from −0.02 through 0.02. Point queries, walks
-and edge lengths use [Skarn's Rust geodesic solver](src/geodesic/mod.rs).
+Skarn accepts flattening from −0.02 through 0.02. Point queries, walks,
+edge lengths and areas use [Skarn's Rust kernel](src/geodesic/mod.rs).
 It bounds the error for the stored coordinates and retries with wider
 arithmetic when necessary. The targets are 10⁻¹³ degrees for angles and
 16 times binary64 machine epsilon in relative error for an individual
-distance (about 3.6 nanometres per 1,000 km). These targets apply to the
-requested outputs. For example, an uncertain direction can still permit
-a reliable distance.
+distance or area. For distances this is about 3.6 nanometres per 1,000 km.
+An uncertain direction can still permit a reliable distance.
 
 If the solver cannot establish an answer within its precision limits,
 Rust returns `Error::InsufficientPrecision` and Python raises
@@ -230,13 +232,17 @@ Rust returns `Error::InsufficientPrecision` and Python raises
 shortest path or on walks with extreme distance-to-radius ratios.
 Both Python exceptions above subclass `ValueError`.
 
-Skarn also measures spherical polygons and polar rings whose vertices
-share a latitude at or beyond 89.83° north or south. It accumulates those
-areas across directed boundaries, including holes, before rounding.
-General spheroidal areas and some topology calculations still use the
-[Rust port of GeographicLib](https://docs.rs/geographiclib-rs/).
-Thin regions can still lose area precision. The geodesic accuracy targets
-do not extend to area, intersection or buffer results.
+The [area calculation](ALGO.md#bounded-edge-integration) integrates
+along the geodesic edges and accumulates all directed boundaries before
+rounding, including holes. For example, measure a thin band with
+`s.area(s.difference(outer, inner))` on the same spheroid `s`.
+Subtracting two rounded areas can lose most of the significant digits.
+
+Area accuracy applies to the stored boundaries of a valid region.
+Validation and topology still use the
+[Rust port of GeographicLib](https://docs.rs/geographiclib-rs/) for
+some predicates. The accuracy targets do not cover the construction of
+intersections, overlays or sampled buffers.
 
 Nearly coincident boundaries can merge within the segment tolerance or
 raise `Error::IndeterminateTopology` (`ValueError` in Python). Ring validation
@@ -259,6 +265,5 @@ Use `maturin build --release` to create a wheel in `target/wheels/`.
 ## Planned operations
 
 - Compute a convex hull from points or line strings
-- Extend [checked arithmetic](ALGO.md#implementation-plan) to general
-  spheroidal areas, topology and buffers. Keep GeographicLib as a test
-  reference after the migration.
+- Extend [checked arithmetic](ALGO.md#implementation-plan) to topology
+  and buffers. Keep GeographicLib as a test reference after the migration.

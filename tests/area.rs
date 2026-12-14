@@ -1,0 +1,231 @@
+use skarn::{Error, Orientation, Point, Ring, Spheroid};
+
+fn ring(vertices: &[(f64, f64)]) -> Ring {
+    Ring::new(
+        vertices
+            .iter()
+            .map(|&(lon, lat)| Point::new(lon, lat).unwrap())
+            .collect::<Vec<_>>(),
+    )
+    .unwrap()
+}
+
+fn close(actual: f64, expected: f64) {
+    assert!(
+        (actual - expected).abs() <= 16. * f64::EPSILON * expected.abs(),
+        "{actual} vs {expected}"
+    );
+}
+
+fn earths() -> [Spheroid; 3] {
+    [
+        Spheroid::wgs84(),
+        Spheroid::new(6_378_137., -0.02).unwrap(),
+        Spheroid::new(6_378_137., 0.02).unwrap(),
+    ]
+}
+
+#[test]
+fn geodesic_polygons_match_independent_quadrature() {
+    // 245-bit FLINT elliptic integrals for longitude, then direct
+    // quadrature of H(z) dλ along each arc. See ALGO.md for details.
+    let cases = [
+        (
+            ring(&[(164., -30.), (-170., -24.), (-155., 45.), (159., 38.)]),
+            [
+                28_052_238_373_053.598,
+                29_005_198_920_075.605,
+                27_375_595_166_297.24,
+            ],
+        ),
+        (
+            ring(&[(-54., -8.), (79., 12.), (49., 53.), (-25., 49.)]),
+            [
+                57_018_574_019_173.82,
+                58_772_465_668_014.18,
+                55_745_119_208_589.336,
+            ],
+        ),
+        (
+            ring(&[(10., 85.), (130., 87.), (-110., 86.)]),
+            [
+                254_270_387_315.194_3,
+                242_819_110_464.463_04,
+                262_934_409_488.037_4,
+            ],
+        ),
+    ];
+    for (r, areas) in cases {
+        for (s, expected) in earths().into_iter().zip(areas) {
+            let mut vertices = r.to_vec();
+            for _ in 0..vertices.len() {
+                let r = Ring::new(vertices.clone()).unwrap();
+                close(s.area(&r).unwrap(), expected);
+                close(s.signed_area(&r.reversed()).unwrap(), -expected);
+                close(
+                    s.area(&r.reversed()).unwrap(),
+                    s.surface_area().unwrap() - expected,
+                );
+                vertices.rotate_left(1);
+            }
+        }
+    }
+}
+
+#[test]
+fn a_thin_hole_away_from_the_poles_is_integrated_before_rounding() {
+    let rectangle = |d| {
+        ring(&[
+            (10. + d, 30. + d),
+            (21. - d, 30. + d),
+            (21. - d, 36. - d),
+            (10. + d, 36. - d),
+        ])
+    };
+    let outer = rectangle(0.);
+    let inner = rectangle(2_f64.powi(-37));
+    // Same independent quadrature as above, subtracting before rounding.
+    for (s, expected) in earths().into_iter().zip([
+        2.562_761_279_198_933_4,
+        2.610_483_327_084_532_7,
+        2.527_228_617_345_023_6,
+    ]) {
+        let band = s.difference(&outer, &inner).unwrap();
+        let complement = s.union(&inner, &outer.reversed()).unwrap();
+        assert_eq!(band.rings().len(), 2);
+        close(s.area(&band).unwrap(), expected);
+        close(
+            s.area(&complement).unwrap(),
+            s.surface_area().unwrap() - expected,
+        );
+    }
+}
+
+#[test]
+fn exact_subdivision_keeps_the_integral_even_through_a_pole() {
+    // The half-turn about (0,0) interchanges the first two vertices
+    // of the diagonal, so the midpoint is exact on every spheroid.
+    for s in earths() {
+        for (a, b, c, m) in [
+            ((-30., -20.), (30., 20.), (-35., 60.), (0., 0.)),
+            ((30., 80.), (-150., 85.), (170., -22.), (91., 90.)),
+            ((30., -80.), (-150., -85.), (170., 22.), (-76., -90.)),
+            ((179., 0.), (-179., 0.), (170., 40.), (180., 0.)),
+        ] {
+            let original = ring(&[a, b, c]);
+            let split = ring(&[a, m, b, c]);
+            close(
+                s.signed_area(&split).unwrap(),
+                s.signed_area(&original).unwrap(),
+            );
+            close(s.area(&split).unwrap(), s.area(&original).unwrap());
+            assert_eq!(s.orientation(&split), s.orientation(&original));
+        }
+    }
+}
+
+#[test]
+fn both_poles_have_arbitrary_reference_meridians() {
+    for s in earths() {
+        let total = s.surface_area().unwrap();
+        for (north, south) in [(0., 0.), (177., -91.), (-180., 165.)] {
+            let lune = ring(&[(0., 0.), (south, -90.), (53., 0.), (north, 90.)]);
+            close(s.area(&lune).unwrap(), total * (53. / 360.));
+            close(
+                s.signed_area(&lune.reversed()).unwrap(),
+                -total * (53. / 360.),
+            );
+            let halves = ring(&[(0., 0.), (north, 90.), (180., 0.), (south, -90.)]);
+            for r in [halves.reversed(), halves] {
+                close(s.area(&r).unwrap(), total / 2.);
+                close(s.signed_area(&r).unwrap().abs(), total / 2.);
+                assert_eq!(s.orientation(&r), Ok(Orientation::Hemisphere));
+            }
+        }
+    }
+}
+
+#[test]
+fn hemisphere_label_does_not_decide_the_smaller_side() {
+    let s = Spheroid::wgs84();
+    for latitude in [-5e-14, -1e-35] {
+        let r = ring(&[(0., 0.), (120., latitude), (-120., 0.)]);
+        assert_eq!(s.orientation(&r), Ok(Orientation::Hemisphere));
+        assert!(s.signed_area(&r).unwrap() < 0.);
+        assert!(s.signed_area(&r.reversed()).unwrap() > 0.);
+    }
+    for latitude in [-1e-10, 1e-10] {
+        let r = ring(&[(0., 0.), (120., latitude), (-120., 0.)]);
+        assert_eq!(
+            s.orientation(&r),
+            Ok(if latitude < 0. {
+                Orientation::Clockwise
+            } else {
+                Orientation::CounterClockwise
+            })
+        );
+    }
+}
+
+#[test]
+fn surface_area_rounding_is_monotone_at_the_range_limits() {
+    // Closed-form spheroid areas evaluated at 224 bits on the binary inputs.
+    for (s, expected) in earths().into_iter().zip([
+        510_065_621_724_088.5,
+        518_037_476_851_061.94,
+        504_405_577_997_330.56,
+    ]) {
+        assert_eq!(s.surface_area(), Ok(expected));
+    }
+    let almost_full = ring(&[(0., 0.), (0., 1e-7), (1e-7, 1e-7), (1e-7, 0.)]);
+    for (a, f) in [(1., -0.02), (6_378_137., -0.0199)] {
+        let s = Spheroid::new(a, f).unwrap();
+        assert_eq!(s.area(&almost_full).unwrap(), s.surface_area().unwrap());
+    }
+    let last = Spheroid::new(3.759_493_125_547_779e153, -0.0182).unwrap();
+    assert_eq!(last.surface_area(), Ok(1.797_693_134_862_315_3e308));
+    let over = Spheroid::new(3.757_506_311_014_633e153, -0.0198).unwrap();
+    assert_eq!(over.surface_area(), Err(Error::AreaOverflow));
+    let octant = ring(&[(0., 0.), (90., 0.), (0., 90.)]);
+    assert!(over.area(&octant).unwrap().is_finite());
+    // In units of the smallest subnormal, 4πa² ends in .62679 and
+    // .41456 respectively. Rounding before scaling would give two ties.
+    for (a, bits) in [
+        (4.038_049_536_896_006e-155, 4_147_329_031_944_755),
+        (2.269_479_936_881_816_6e-155, 1_310_019_929_407_877),
+    ] {
+        let sphere = Spheroid::sphere(a).unwrap();
+        assert_eq!(sphere.surface_area(), Ok(f64::from_bits(bits)));
+    }
+    let tiny = Spheroid::new(1e-158, 0.02).unwrap();
+    assert!(matches!(
+        tiny.area(&octant),
+        Err(Error::InsufficientPrecision { .. })
+    ));
+    for radius in [1e-200, 1e200] {
+        let s = Spheroid::new(radius, 0.02).unwrap();
+        assert_eq!(s.surface_area(), Err(Error::AreaOverflow));
+        assert_eq!(s.area(&octant), Err(Error::AreaOverflow));
+        assert_eq!(s.orientation(&octant), Ok(Orientation::CounterClockwise));
+    }
+}
+
+#[test]
+fn an_equal_area_boundary_keeps_its_sign_under_cyclic_permutation() {
+    let mut vertices = [(0., 20.), (90., -20.), (180., 20.), (-90., -20.)];
+    for s in [
+        Spheroid::sphere(1.).unwrap(),
+        Spheroid::new(1., 0.02).unwrap(),
+        Spheroid::new(1., -0.02).unwrap(),
+    ] {
+        let first = s.signed_area(&ring(&vertices)).unwrap();
+        close(first.abs(), s.surface_area().unwrap() / 2.);
+        for _ in 0..vertices.len() {
+            vertices.rotate_left(1);
+            let r = ring(&vertices);
+            assert_eq!(s.orientation(&r), Ok(Orientation::Hemisphere));
+            close(s.signed_area(&r).unwrap(), first);
+            close(s.signed_area(&r.reversed()).unwrap(), -first);
+        }
+    }
+}

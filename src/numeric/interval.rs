@@ -206,6 +206,30 @@ impl<T: Endpoint> Interval<T> {
         }
     }
 
+    /// Project both endpoints to the output scale before deciding
+    /// whether rounding or a range boundary is resolved.
+    pub(crate) fn scaled_endpoints(&self, exponent: i32) -> (f64, f64) {
+        let project = |x: &T| {
+            let estimate = x.estimate();
+            let rounded = libm::scalbn(estimate, exponent);
+            if T::BITS > 53 && exponent < 0 && rounded.abs() <= f64::MIN_POSITIVE {
+                // Scaling a rounded estimate into the subnormal range can
+                // create a spurious tie. Compare the original endpoint to
+                // that midpoint, in the original units (half a step is
+                // 2^-1075 at the output scale).
+                let residual = estimate - libm::scalbn(rounded, -exponent);
+                if residual.abs() == libm::scalbn(1., -1075 - exponent) {
+                    let tie = T::input(estimate, false);
+                    if (residual > 0. && x > &tie) || (residual < 0. && x < &tie) {
+                        return adjacent(rounded, residual > 0.);
+                    }
+                }
+            }
+            rounded
+        };
+        (project(&self.lo), project(&self.hi))
+    }
+
     pub(crate) fn midpoint(&self) -> f64 {
         (self.lo.estimate() + self.hi.estimate()) * 0.5
     }

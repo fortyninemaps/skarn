@@ -22,6 +22,7 @@ mod geodesic;
 mod line_string;
 mod numeric;
 mod overlay;
+#[cfg(test)]
 mod polar;
 mod ring;
 mod segment;
@@ -150,7 +151,7 @@ pub struct Spheroid(Arc<SpheroidData>);
 struct SpheroidData {
     radius: f64,
     models: geodesic::Models,
-    // Only the remaining area and topology callers need this backend.
+    // Only the remaining topology callers need this backend.
     legacy: OnceLock<Geodesic>,
 }
 
@@ -200,7 +201,7 @@ impl Spheroid {
         self.0.models.flattening()
     }
 
-    // Legacy area and topology calculations only. Never used on a retry.
+    // Legacy topology calculations only. Never used on a retry.
     fn legacy(&self) -> &Geodesic {
         self.0
             .legacy
