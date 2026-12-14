@@ -21,8 +21,9 @@ Jump to the [implementation plan](#implementation-plan),
 [precision rules](#when-can-skarn-give-an-answer),
 [short arcs](#short-arcs-for-point-queries),
 [geodesic experiments](#geodesic-experiments),
-[polar experiment](#polar-experiment) or
-[finite arcs](#finite-arcs-and-issue-003).
+[polar experiment](#polar-experiment),
+[finite arcs](#finite-arcs-and-issue-003) or
+[potentially new analytical results](#potentially-new-analytical-results).
 
 ## What the kernel must support
 
@@ -1399,6 +1400,103 @@ conjugate point for meridional travel. A retraced edge contributes one corridor 
 direction. Combine corridors and wide-offset fallback discs by balanced
 unions. Increasing the resolution controls sampling error separately
 from arithmetic precision.
+
+## Potentially new analytical results
+
+**Novelty is unconfirmed for all seven candidates.** A preliminary
+literature search identified the precedents below. The ranking reflects
+which results seem most worth investigating. Mathematical correctness
+and publication priority need separate checks.
+
+The area and distance formulas share a research question. How accurately
+can we evaluate a geodesic integral before the inverse solve converges?
+A trial path can give an acceptable area or distance while leaving too
+much uncertainty in the bearing.
+
+### Strongest candidates
+
+1. **Rescaling regional area to the known longitude.** For a trial
+   geodesic with area contribution `A` and longitude span `L+F`, estimate
+   the contribution at the requested span `L` by `A L/(L+F)`.
+   [Karney's rhumb polygon formula](https://arxiv.org/pdf/2303.03219#page=4),
+   equations (9)–(12), also factors out the longitude span. Here the
+   path changes as the longitude residual vanishes. The candidate result
+   is the [bound on the change of the weighted mean](experiments/regional/chord.md#rescale-the-trial-area-to-the-known-longitude)
+   `A/(L+F)` along that family of geodesics. Under the
+   [regional checks](#regional-edges-on-spheroids) the resulting error
+   is at most `0.28 |L| B (|t|+1.1r) r` in units of `a²`, in addition
+   to arithmetic and series errors.
+2. **Direct area from geodetic endpoints.** [Pędzich and Kuźma](https://www.journals.pan.pl/Content/98330/PDF/art3_PedzichKuzma.pdf#page=3)
+   describe summing curvilinear trapezoids relative to a chosen parallel.
+   Skarn uses the geodesic equation to [correct the endpoint average](#small-rings-in-geodetic-coordinates)
+   by `m (P² L² + 3 M² X²)/12`. The specific correction and the
+   [uniform remainder](experiments/identities/area.md#remainder) of at
+   most `4(L²+X²)²` in the mean permit evaluation without an inverse
+   solve. Multiply the bound by `a² |L|` for this contribution to the
+   edge error in square metres.
+
+### Other promising candidates
+
+3. **Shared moments for longitude and area.** [Deakin and Hunter](https://www.mygeodesy.id.au/documents/Geodesics%20-%20Pittman%20method.pdf)
+   describe Pittman's recurrences for geodesic integrals.
+   [Nowak and Nowak Da Costa](https://doi.org/10.1007/s00190-022-01606-z)
+   give recurrences for longitude, distance and area. The narrower question
+   is whether the [normalised recurrence](experiments/regional/moments.md#stable-shared-recurrence)
+   has appeared before. It uses endpoint power sums and divided differences
+   to avoid cancellation, including at equal latitudes. One pass supplies
+   even moments for longitude and odd moments for area.
+4. **Distance from a partially solved inverse.** The [first variation of
+   arc length](https://people.math.ethz.ch/~lang/RG.pdf#page=14) gives
+   the correction `−p F` to distance in units of `a`, with `p = sin α₀`.
+   The candidate contribution is the [computable quadratic remainder](#accepting-an-inverse-solution)
+   and the resulting stopping test. For `M ≥ |F|` the implementation
+   allows `M²/ŝ` on the checked short branch, where `ŝ` approximates
+   the sine of the auxiliary arc. Bearing has a separate first-order test.
+
+### More tentative candidates
+
+5. **Longitude proposal from the auxiliary chord.** [Normalising the
+   chord](experiments/identities/chord.md) cancels the arc sine in
+   Clairaut's constant against the arc differential. Investigate the
+   short series and single Newton refinement that share this representation
+   and avoid calculating the headings. An independent residual check
+   decides whether to accept the proposal.
+6. **Floating-point bounds for short arcs.** The [numerical techniques](CITATIONS.md#numerical-methods)
+   are established. The possible contribution lies in the operation-specific
+   bounds for [inverse quadrature](#rounding-the-inverse-integrals) and
+   [normalised walks](#normalised-walks). They account for node evaluation,
+   rounding and truncation in the evaluation order used by Skarn.
+7. **Exact spherical coplanarity for binary64 degree inputs.** The
+   [cyclotomic identities](https://kconrad.math.uconn.edu/blurbs/galoistheory/cyclotomic.pdf#page=9)
+   are standard. Skarn's [sparse determinant test](src/sphere.rs)
+   groups 48 terms by exponent modulo `12 × 2¹⁰⁷⁴` and reduces each
+   group modulo Φ₃₀. The question is whether this application to
+   [great-circle incidence](#incidence-and-coincidence) has precedent.
+
+### An established area identity
+
+The correction function `K` in [bounded edge integration](#bounded-edge-integration)
+is already present in [Karney (2024a), equations (21)–(24)](https://doi.org/10.1007/s00190-023-01813-2).
+Write `T` for Karney's function `t`, `x = z²`, `c = 1−f` and `p = e²/c²`.
+Integrating `H′(z) = c √(1+p z²)` and substituting in `G = w H/z` gives
+
+```text
+T(y) = y + √(1+y) asinh(√y)/√y
+G(x) = c² (1 + T(p x))/2
+K(x) = (G(1) − G(x))/(1−x) = (e²/2) (T(p) − T(p x))/(p − p x).
+```
+
+For negative y use `asin(√(−y))/√(−y)` in place of the hyperbolic
+ratio. Take `T(0) = 1` and use the derivative at equal arguments.
+This establishes the equivalence algebraically.
+
+As a numerical cross-check, evaluating the series for G through degree
+100 and taking its coefficient suffix sums agreed with the divided
+difference to within `10⁻¹¹⁰` in absolute value in 512-bit Arb arithmetic.
+The 1,048 cases used `x = i/128` for `0 ≤ i ≤ 128` plus `2⁻⁷⁰` and
+`1−2⁻⁷⁰`, at binary64 flattenings `±0.02`, `±0.016`, `±10⁻⁸`,
+`−0.0034` and WGS84. The [production series](#regional-edges-on-spheroids)
+uses lower degrees with its own error budget.
 
 ## Implementation plan
 
