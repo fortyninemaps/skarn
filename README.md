@@ -231,6 +231,11 @@ arithmetic when necessary. The targets are 10⁻¹³ degrees for angles and
 distance or area. For distances this is about 3.6 nanometres per 1,000 km.
 An uncertain direction can still permit a reliable distance.
 
+In [independent checks](benchmarks/results/optimised/README.md#accuracy-checks)
+on 400 local point pairs, the largest differences from rounded
+high-precision references were 2.28 × 10⁻¹⁶ in relative distance and
+5.69 × 10⁻¹⁴ degrees in bearing.
+
 If the solver cannot establish an answer within its precision limits,
 Rust returns `Error::InsufficientPrecision` and Python raises
 `skarn.InsufficientPrecisionError`. This can happen near a change of
@@ -269,6 +274,9 @@ Run `python benchmarks/run.py` for the
 [fixed Rust and Python benchmarks](benchmarks/README.md).
 The [first comparison](benchmarks/results/README.md) uses Skarn's
 GeographicLib-backed implementation at `0f68fe8` as the baseline.
+The [first optimisation pass](benchmarks/results/optimised/README.md)
+compares both implementations with the original native solver at
+`545b9d6`. Use `--with-initial` to repeat this comparison.
 
 ## Planned operations
 

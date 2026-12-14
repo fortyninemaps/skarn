@@ -28,12 +28,43 @@ struct Pair<'a, T> {
 
 struct Trial<T> {
     residual: I<T>,
+    cos_arc: I<T>,
     slope: I<T>,
+    solution: Solution<T>,
+}
+
+struct Solution<T> {
     length: I<T>,
     east: I<T>,
     north: I<T>,
     end_east: I<T>,
     end_north: I<T>,
+}
+
+impl<T: Endpoint> Trial<T> {
+    // For sigma < pi/2, m/(a sin sigma) > 0.8 (ALGO.md).
+    // cos(sigma) is 1-Lipschitz in t. Keep the whole window on
+    // this branch, then the residual proves the root is inside.
+    fn local_solution(&self, x: &I<T>) -> Option<Solution<T>> {
+        let radius = self.residual.abs().times(2.);
+        let window = x.widen(&radius);
+        if !window.positive() || !window.below(&I::from(2.)) || !radius.below(&self.cos_arc) {
+            return None;
+        }
+        // Both paths are shorter than the cut distance. Moving the
+        // endpoint along its parallel costs at most 1.05 a |F|.
+        // The tangent components are 1-Lipschitz. The north components
+        // vary only through 1 - cos(t), whose derivative is at most t.
+        let north_error = radius.mul(&window).min(&radius);
+        let s = &self.solution;
+        Some(Solution {
+            length: s.length.widen(&radius),
+            east: s.east.widen(&radius),
+            north: s.north.widen(&north_error),
+            end_east: s.end_east.widen(&radius),
+            end_north: s.end_north.widen(&north_error),
+        })
+    }
 }
 
 impl<T: Endpoint> Pair<'_, T> {
@@ -74,19 +105,54 @@ impl<T: Endpoint> Pair<'_, T> {
         let slope = line.reduced_length(&path, &rotation)?.div(&rotation.sin)?;
         Ok(Trial {
             residual,
+            cos_arc: rotation.cos,
             slope,
-            length: self.model.b.mul(&path.integrals.i1),
-            east,
-            north,
-            end_east,
-            end_north,
+            solution: Solution {
+                length: self.model.b.mul(&path.integrals.i1),
+                east,
+                north,
+                end_east,
+                end_north,
+            },
         })
+    }
+
+    // Estimate I3 by Simpson's rule on the auxiliary great circle.
+    // sin(alpha0) = cos(beta1) cos(beta2) sin(t) / sin(sigma).
+    // Pair the denominator with sigma for nearly coincident points.
+    // These binary64 iterates never certify a root or a branch.
+    fn local_guess(&self, target: f64) -> f64 {
+        let (p, q) = (&self.p.beta, &self.q.beta);
+        let (z1, z2) = (p.sin.midpoint(), q.sin.midpoint());
+        let cc = p.cos.midpoint() * q.cos.midpoint();
+        let f = self.model.flattening;
+        let ep2 = self.model.ep2.midpoint();
+        let integrand = |z: f64| (2. - f) / (1. + (1. - f) * (1. + ep2 * z * z).sqrt());
+        let ends = integrand(z1) + integrand(z2);
+        let mut t = target;
+        for _ in 0..5 {
+            let (sin, cos) = t.sin_cos();
+            let c = (z1 * z2 + cc * cos).min(1.);
+            let s = ((1. - c) * (1. + c)).sqrt();
+            let ratio = if s == 0. { 1. } else { s.atan2(c) / s };
+            let mid = (z1 + z2) / (2. + 2. * c).sqrt();
+            t = target + f * cc * sin * ratio * (ends + 4. * integrand(mid)) / 6.;
+        }
+        t
     }
 
     /// First-order antipodal astroid in longitude coordinates. This
     /// selects a starting guess only, never a side of the cut locus.
     fn guess(&self) -> f64 {
         let target = self.target.midpoint();
+        if !self.reflected
+            && target < 0.5
+            && T::BITS <= 100
+            && (self.p.beta.sin.midpoint() - self.q.beta.sin.midpoint()).abs() < 0.5
+        {
+            let t = self.local_guess(target);
+            return if t.is_finite() { t } else { target };
+        }
         if !self.reflected || target > 0.12 {
             return target;
         }
@@ -111,7 +177,7 @@ impl<T: Endpoint> Pair<'_, T> {
         0.5 * (lo + hi)
     }
 
-    fn solve(&self) -> Attempt<Trial<T>> {
+    fn solve(&self) -> Attempt<Solution<T>> {
         // In this chart the unique shortest interior solution has an
         // increasing zero. The longitude correction is < 0.07 radians.
         let mut lo = I::from(0.);
@@ -126,17 +192,22 @@ impl<T: Endpoint> Pair<'_, T> {
             let mut next = None;
             if value.slope.positive() {
                 let step = f.div(&value.slope)?;
-                // Interval Newton inclusion establishes existence and
-                // encloses the root. Evaluate all outputs over that box.
+                // Try the local derivative bound before full interval
+                // Newton inclusion and re-evaluation over the root box.
                 if (!f.positive() && !f.negative()) || step.midpoint().abs() < 1e-18 * x.midpoint()
                 {
+                    if !self.reflected && T::BITS <= 100 {
+                        if let Some(solution) = value.local_solution(&x) {
+                            return Ok(solution);
+                        }
+                    }
                     let window = x.widen(&step.abs().times(2.0));
                     if window.positive() && window.below(&I::from(2.)) {
                         let slope = self.trial(&window)?.slope;
                         if slope.positive() {
                             let root = x.sub(&f.div(&slope)?);
                             if window.encloses(&root) {
-                                return self.trial(&root);
+                                return Ok(self.trial(&root)?.solution);
                             }
                         }
                     }

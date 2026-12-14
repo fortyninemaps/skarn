@@ -73,13 +73,7 @@ impl<T: Endpoint> Angle<T> {
         let (sin, cos) = if x.is_zero() {
             (Interval::from(0.0), one)
         } else {
-            // For |x| < 1 the first omitted terms of cos and sinc are
-            // bounded by 1/(2n+2)! < 2^(-bits-4) for these orders.
-            let n = match T::BITS {
-                53 => 10,
-                100 | 128 => 18,
-                _ => 30,
-            };
+            let n = circular_order(T::BITS, reduction(x, 0));
             let square = x.square();
             let mut sinc = one.clone();
             let mut cos = one.clone();
@@ -143,6 +137,32 @@ pub(crate) fn atan2_degrees<T: Endpoint>(y: &Interval<T>, x: &Interval<T>) -> At
     Ok(Interval::from(45.0 * k).add(&delta.times(180.0).div(&Interval::pi())?))
 }
 
+// The first omitted cosine term bounds both tails. For |x| < 2^-k
+// choose n with (2n+2)! 2^(k(2n+2)) >= 2^(bits+4).
+fn circular_order(bits: usize, k: usize) -> usize {
+    let orders = match bits {
+        53 => [9, 7, 6, 4, 2, 1],
+        100 => [14, 12, 10, 7, 5, 2],
+        128 => [17, 14, 12, 9, 6, 3],
+        _ => [28, 24, 21, 16, 11, 6],
+    };
+    orders[(usize::BITS - k.leading_zeros()) as usize]
+}
+
+// Width buckets for the reduced argument. Only a proven bound can
+// shorten a series, even if the midpoint rounds to zero.
+fn reduction<T: Endpoint>(x: &Interval<T>, minimum: usize) -> usize {
+    let a = x.abs();
+    let mut bits = 16;
+    while bits > minimum {
+        if a.below(&Interval::from(1. / (1 << bits) as f64)) {
+            return bits;
+        }
+        bits /= 2;
+    }
+    minimum
+}
+
 fn atan<T: Endpoint>(t: &Interval<T>) -> Attempt<Interval<T>> {
     if t.is_zero() {
         return Ok(Interval::from(0.0));
@@ -153,12 +173,13 @@ fn atan<T: Endpoint>(t: &Interval<T>) -> Attempt<Interval<T>> {
     let one = Interval::from(1.0);
     let square = t.square();
     let mut sum = Interval::from(0.0);
-    let terms = T::BITS / 2 + 1;
+    let bits = reduction(t, 1);
+    let terms = (T::BITS / 2 + 1).div_ceil(bits);
     for i in (0..terms).rev() {
         sum = one.over(2 * i + 1).sub(&square.mul(&sum));
     }
-    // The next term of the alternating series for atan(t)/t is <= 2^(-2n).
-    let tail = Interval::from(libm::scalbn(1.0, -2 * (terms as i32)));
+    // The next term of the alternating series for atan(t)/t is <= 2^(-2kn).
+    let tail = Interval::from(libm::scalbn(1.0, -2 * ((terms * bits) as i32)));
     Ok(t.mul(&sum.widen(&tail)))
 }
 
@@ -166,6 +187,18 @@ fn atan<T: Endpoint>(t: &Interval<T>) -> Attempt<Interval<T>> {
 mod tests {
     use super::*;
     use crate::numeric::interval::Fixed;
+    use num_bigint::BigUint;
+
+    #[test]
+    fn first_omitted_cosine_term_fits_the_tail_allowance() {
+        for bits in [53, 100, 128, 256] {
+            for k in [0, 1, 2, 4, 8, 16] {
+                let m = 2 * circular_order(bits, k) + 2;
+                let factorial: BigUint = (1..=m).map(BigUint::from).product();
+                assert!(factorial << (k * m) >= BigUint::from(1u8) << (bits + 4));
+            }
+        }
+    }
 
     #[test]
     fn the_low_part_selects_the_correct_side_of_a_half_turn() {

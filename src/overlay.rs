@@ -279,8 +279,8 @@ impl Graph {
             let (p, q) = (pair[0].point(), pair[1].point());
             // A perturbation at the cut locus can select a different
             // route even if the rounded endpoints are extremely close.
-            if cuts.len() > 2 && edge.arc > 2.9 {
-                let part = s.segment(p, q)?;
+            if cuts.len() > 2 && edge.arc_bound > 2.9 {
+                let part = s.track(p, q)?;
                 if part.arc > 2.9 {
                     let (mid, _) = s.position(part, part.arc * 0.5)?;
                     if !s.on_edge(mid, edge)? {

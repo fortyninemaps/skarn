@@ -277,7 +277,7 @@ mod tests {
         ] {
             let start = Point::new(lon1, lat1).unwrap();
             let end = Point::new(lon2, lat2).unwrap();
-            let line = sphere.segment(start, end).unwrap();
+            let line = sphere.track(start, end).unwrap();
             let (distance, initial, terminal, _): (f64, f64, f64, f64) =
                 reference.inverse(lat1, lon1, lat2, lon2);
             assert!((line.arc - distance).abs() < 1e-14);

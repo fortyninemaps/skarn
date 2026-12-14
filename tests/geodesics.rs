@@ -13,6 +13,29 @@ fn assert_close(actual: f64, expected: f64, tolerance: f64) {
 }
 
 #[test]
+fn local_inverse_matches_elliptic_integrals_across_scales() {
+    // Independent 350-bit integrals on the exact stored coordinates.
+    let earth = Spheroid::wgs84();
+    let a = point(-123., 49.);
+    for (step, length, initial) in [
+        (2_f64.powi(-40), 1.2107460866285736e-7, 33.34340119355188),
+        (2_f64.powi(-20), 0.12695592849447324, 33.34340058034528),
+        (2_f64.powi(-13), 16.250353014774145, 33.343322702979215),
+        (2., 264644.0974559194, 32.04265558230711),
+    ] {
+        let b = point(-123. + step, 49. + step);
+        let (d, az) = earth.inverse(a, b).unwrap();
+        for value in [d, earth.distance(b, a).unwrap()] {
+            assert_close(value, length, 16. * f64::EPSILON * length);
+        }
+        assert_close(az, initial, 1e-13);
+        let p = earth.walk(a, initial, length).unwrap();
+        assert_close(p.longitude(), b.longitude(), 1e-13);
+        assert_close(p.latitude(), b.latitude(), 1e-13);
+    }
+}
+
+#[test]
 fn wgs84_nearly_antipodal() {
     // Wellington to Salamanca, from GeographicLib's inverse example.
     // https://geographiclib.sourceforge.io/html/python/examples.html

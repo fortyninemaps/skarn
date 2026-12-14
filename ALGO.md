@@ -102,8 +102,8 @@ cannot certify trigonometric functions or a geodesic solve.
 The [interval implementation](src/numeric/interval.rs) uses binary64
 endpoints with outward rounding and compensated sums. The
 [double-double retry](src/numeric/double.rs) carries a leading value and
-a residual in two binary64 numbers. It rounds operations on residuals
-outwards, including the corrections for division and square root.
+a residual in two binary64 numbers. In the normal working range it
+bounds the error of a complete correction in one step.
 The final retries use `num-bigint` fixed-point endpoints with exact
 addition. This avoids a
 native [MPFR](https://www.mpfr.org/mpfr-current/mpfr.html#Rounding) build
@@ -113,11 +113,56 @@ Extremely small residuals can still exhaust the budget.
 have unspecified precision. The [angle routines](src/numeric/angle.rs)
 reduce the range and bound the first omitted term of the alternating
 series for sine, cosine and arctangent.
+For a reduced argument proven smaller in magnitude than `2^−k`, choose
+the cosine and sinc order `n` with `(2n+2)! 2^(k(2n+2)) ≥ 2^(bits+4)`.
+The first omitted cosine term bounds both tails. After `n` terms of
+`atan(t)/t` the tail is at most `2^(−2kn)` for `|t| < 2^−k`.
 
 Set default accuracy goals per output after measuring attainable error,
 cost and retry rates. Keep the trial bit counts internal. Choose the
 arithmetic backend based on wheel size, licensing, portability and
 benchmarks. All geometry algorithms belong in Skarn.
+
+### Rounding the double-double correction
+
+Write the inputs as `a + α` and `b + β`, with `|α| ≤ u |a|`,
+`|β| ≤ u |b|` and `u = 2^−53`. Renormalise with an error-free sum.
+For addition, TwoSum gives the exact sum of the leading parts as a head
+and a tail. If the low parts cancel, this is the result. Otherwise let
+`M = |tail| + |α| + |β|`. Rounding the two additions of the low terms
+and adding a signed allowance costs less than `4u M` in total. Use
+`8u` times the computed sum of magnitudes to cover this and rounding
+in the estimate of `M`. This bound also applies when the heads cancel.
+
+For the other operations let `h` be the rounded leading result. Each
+correction has magnitude below `5u |h|`. The following bounds include
+the error of computing the correction before rounding it outwards.
+
+* For multiplication a fused multiply-add gives `ab − h` exactly.
+  The cross products each have magnitude at most `u |ab|`. Rounding
+  them, their sum and its addition to the residual costs at most
+  `(2 + 2 + 3)(1+u)^3 u² |ab|`. The omitted `αβ` costs at most
+  another `u² |ab|`.
+* For division the exact correction is
+  `(a − hb + α − hβ)/(b + β)`. Each of the three numerator terms
+  has magnitude at most `(1+u)u |a|`. Fuse the residual, round the
+  product, two additions and division by `b`. Their error contributes
+  at most `(1 + 1 + 2 + 3 + 3)(1+u)^6 u² |a/b|`. Replacing the
+  denominator contributes less than `4u² |a/b|`.
+* For square root the numerator `a − h² + α` is bounded by
+  `(3 + u)u a`. Fuse the residual and divide the sum by `2h`.
+  The relative change from the exact denominator `sqrt(a + α) + h`
+  is below `2u`. This change and the three roundings together cost
+  less than `12u² |h|`.
+
+Use a signed allowance of `24u² |h|`. The largest bound above is less
+than `15u² |h|`. Rounding the allowance and its addition costs less
+than another `6u² |h|`. FastTwoSum then normalises without loss.
+Below `2^−900` in the product, quotient,
+dividend, radicand or addition magnitude, use directed residual operations
+instead. Above this cutoff a subnormal rounding error of at most `2^−1075`
+in an intermediate low term is less than `2^−174` of the corresponding
+scale. Exact operations on single-limb inputs can bypass the allowance.
 
 ## Geodesic kernel
 
@@ -176,6 +221,11 @@ of `1 / (1 − d(1 − √(1 − y)))` has nonnegative coefficients bounded
 term by term by those at `d = 1`, which gives `1/√(1 − y)`. Sum the
 geometric tail and multiply by the arc length in radians. Round the
 bound outwards. On this domain `|k²| < 0.041233`.
+If the full interval for `|k²|` is below `1/128`, the
+[moment recurrence](src/geodesic/series.rs) takes `N+1 = ceil((bits+4)/7)`.
+This reduces the WGS84 binary64 degree from 12 to 8. Evaluate the tail
+using the actual bound on `|k²|` even here. A uniform upper bound can
+obscure the sign of the cut test on a nearly spherical body.
 
 For `a = 6,378,137 m` and `|Δσ| ≤ π`, degree 8 contributes at most
 7.35 µm to distance and degree 12 at most 0.022 nm, using the worst
@@ -224,8 +274,8 @@ own remainder bound.
   `dλ/dω = m₁₂/(a sin Δσ)`. This also avoids a singularity when the
   terminal heading is due east or west.
 
-  Use a spherical starting guess or a first-order astroid approximation
-  near antipodes. Safeguard Newton steps with a sign bracket and bisect
+  Use a local estimate, a spherical starting guess or a first-order astroid
+  approximation near antipodes. Safeguard Newton steps with a sign bracket and bisect
   if a step escapes or the slope is unsafe. To certify a root near `x`,
   bound the derivative over a window `W` around `x`. Require a positive
   derivative and `x − F(x)/F′(W) ⊆ W`, then evaluate the outputs over
@@ -256,6 +306,47 @@ own remainder bound.
   `a max((1 − f)², 1/(1 − f)) < 1.05 a` in this domain. The triangle
   inequality then bounds the requested distance. This bound supplies
   no information about uniqueness or heading.
+
+### Shortening the solves
+
+For ordinary inverses use Simpson's rule on the auxiliary great circle
+to estimate the longitude correction. Iterate this estimate five times
+in binary64. For direct walks take two approximate Newton steps using
+the same rule on `D`. These candidates must lie in the bracket. All
+residuals used for a decision come from the bounded moment recurrence.
+
+In a [walk](src/geodesic/line.rs), a residual `R = ΔI₁ − s/b` bounds
+the remaining arc error by `1.04 |R|` since `D > 0.97`. Sum the small
+moment corrections before adding the leading arc in both integrals.
+This avoids repeatedly widening the leading term, which matters when
+the period is multiplied by a large turn count. The derivative
+of `I₃` is `1/(1 + d(D−1))`, with `d < 0.51` and `|D−1| < 0.03`.
+When the residual encloses zero, widening the computed `ΔI₃` by
+`1.08 |R|` covers the remaining drift integral without another evaluation.
+
+For a near-side [inverse](src/geodesic/inverse.rs), put `s = Δσ`.
+On `0 < s < π/2` the longitude derivative exceeds 0.8. In fact
+
+```text
+F′ = (1−f) [ D₁ + (D₂−D₁) cos σ₁ sin σ₂ / sin s
+                 − cos σ₁ cos σ₂ ΔJ / sin s ].
+```
+
+The identity `sin²σ₂ − sin²σ₁ = sin(σ₁ + σ₂) sin s` bounds
+`|D₂−D₁|/sin s` by `0.042/(2 × 0.97)`. Also
+`|ΔJ|/sin s ≤ (0.042/0.97) × π/2`. Apply `D₁ > 0.97` and `1−f ≥ 0.98`.
+Set `r = 2 max |F(x)|` for a trial at `x`. Require `[x−r,x+r] ⊂ (0,2)`
+and `cos s(x) > r`. The latter keeps the arc below a quarter turn
+throughout the window since the derivative of `cos s` has magnitude
+at most one. The slope bound then brackets a unique zero in the window.
+
+Both paths are shorter than the cut distance. Their endpoints differ
+only in longitude, so the parallel gives a distance error bound of
+`1.05 a |F(x)| ≤ a r`. The unnormalised east components change by
+at most `r`. The north components depend on `1−cos t` and change by
+at most `r min(1,x+r)`. Widen by these amounts before testing the
+outputs. If the window test fails, use the general interval Newton
+test. The fixed-point retries always use the general test.
 
 ### Geodesic experiments
 
@@ -384,6 +475,18 @@ components from the inverse solve. On a meridian the only longitude
 change is a jump at a pole. Its contribution is `−H(±1) Δλ`. Give a
 vertex at a pole a fixed reference meridian for both incident arcs.
 The bearing frame supplied by a caller cannot affect the area.
+
+For a non-meridional edge reflect the headings east and write the
+common-scale tangent components as `(Eᵢ,Nᵢ)`. The half-angle identity
+
+```text
+tan((α₁−α₂)/2) = (N₂−N₁)/(E₁+E₂) = (E₁−E₂)/(N₁+N₂)
+```
+
+lets one arctangent resolve a small heading change directly. The
+first denominator is positive. Use the second form only when its
+denominator is proven larger in magnitude, normalising its sign.
+Restore the longitude sign after doubling the angle.
 
 Differentiate `G` to obtain `G + 2x(1 + p x) G′ = c²(1 + p x)²`.
 For `G(x) = Σ gⱼ xʲ` this yields
@@ -562,6 +665,41 @@ Lengths in the topology code are in units of the equatorial radius.
 Changing that radius alone cannot change which edges meet. A separate
 measurement in metres or square metres can still fail a range check.
 
+#### Validating and excluding short edges
+
+A `Segment` needs unique endpoints and a length bound. Only a `Track`
+for sampling needs measured length and headings. Reject coincident
+endpoints first. In units of `a`, both principal radii are between
+0.96 and 1.05. A geodesic shorter than 2.9 is before the cut locus.
+The conjugate distance is at least `0.96π` by the curvature bound.
+The other way to attain the injectivity radius is half the length
+of a closed geodesic. Its total curvature is at least `2π`, while
+its curvature per unit length is at most `1/0.96`.
+
+Interpolate geodetic latitude and unwrapped longitude linearly. An upper
+bound on the shortest length is `0.019 hypot(Δφ, c Δλ)` for angles in
+degrees, since `1.05 π/180 < 0.019`. Use `c = 1` across the equator.
+In one hemisphere cap it by `0.018 (90 − min |φ|)`, which bounds the
+largest cosine. The implementation adds 16 binary64 epsilons. If this
+bound reaches 2.9, solve the inverse and check for ambiguity as usual.
+
+For [ring queries](src/ring.rs) bound each component of the surface
+normal along the entire arc. Let `p(s)` be the unit-speed geodesic,
+`v = diag(1,1,(1−f)^−2) p` and `n = v/|v|`. Then `|p″| < 1.05`,
+`|v| ≥ 1/1.02`, `|v′| < 1.05` and `|v″| < 1.05²`. Differentiating
+the normalisation gives
+
+```text
+|n″| ≤ |v″|/|v| + 3 (|v′|/|v|)² < 8.
+```
+
+Linear interpolation of each component has error at most `8 L²/8` for
+length bound `L`. Around the midpoint of the endpoint normals take the
+smaller of half the component difference plus `L²` and `L/1.92` from
+the principal radius bound. Add 192 epsilons for endpoint enclosures,
+rounding and contact tolerance. If an endpoint normal is too uncertain,
+disable pruning. Only disjoint boxes can exclude a pair.
+
 #### Incidence and coincidence
 
 A shortest non-meridional arc is a graph of latitude over a longitude
@@ -719,8 +857,9 @@ the scaled mantissa normal and the quadrant count exactly representable.
 More extreme ratios raise a precision error.
 
 Point queries and edge lengths use the [native kernel](src/geodesic/mod.rs).
-The [integrals](src/geodesic/series.rs) use degrees 12, 21, 25 and 50
-for the four arithmetic levels. The [line](src/geodesic/line.rs) shares
+The [integrals](src/geodesic/series.rs) use maximum degrees 12, 21, 25
+and 50 at the four arithmetic levels. For `|k²| < 1/128` the corresponding
+degrees are 8, 14, 18 and 37. The [line](src/geodesic/line.rs) shares
 its frame and constants across the direct solve. Subsegments retain the
 original origin, heading and distance offset. GeographicLib is now a
 test-only dependency. The [topology regressions](tests/topology.rs) and
@@ -795,8 +934,13 @@ calculation.
    [initial results](benchmarks/results/README.md) cover the measurement
    part of step 6. The comparison pins the GeographicLib-backed
    implementation at `0f68fe8`. It separates matching results, numerical
-   and topological differences, and expected error paths. Optimisation
-   and distribution verification remain open.
+   and topological differences, and expected error paths. The
+   [first optimisation pass](benchmarks/results/optimised/README.md)
+   adds the native baseline at `545b9d6` and records the remaining
+   costs. A clean installation of the measured Linux wheel passed the
+   Python suite. The workspace's normal and build dependencies exclude
+   GeographicLib. Testing other platforms and further optimisation remain
+   open.
 
 ### API decisions before switching callers
 

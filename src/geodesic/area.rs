@@ -139,6 +139,10 @@ impl<T: Endpoint> Integral<'_, T> {
     /// The anchor's constant longitude term is accumulated as integer
     /// turns. This is the remaining integral -∫ H(z) dλ.
     fn edge(&self, start: Point, end: Point, delta: Degrees) -> Attempt<I<T>> {
+        // A validated edge on one meridian has dλ = 0 everywhere.
+        if delta.high == 0. {
+            return Ok(I::from(0.));
+        }
         let route = Shortest { start, end }.solve(self.model)?;
         let (initial, terminal) = match route {
             Inverse::Coincident => return Err(Failure::Error(Error::CoincidentEndpoints)),
@@ -157,7 +161,7 @@ impl<T: Endpoint> Integral<'_, T> {
             };
             return Ok(self.h1.mul(&delta.radians()).times(-pole));
         }
-        if delta.high == 0. || (start.latitude == 0. && end.latitude == 0.) {
+        if start.latitude == 0. && end.latitude == 0. {
             return Ok(I::from(0.));
         }
 
@@ -174,9 +178,18 @@ impl<T: Endpoint> Integral<'_, T> {
         // Both headings point east, or both point west. Evaluate their
         // difference in a single half-plane to avoid a branch at ±pi.
         let sign = delta.high.signum();
-        let az1 = atan2(&east.abs(), &north)?;
-        let az2 = atan2(&end_east.abs(), &end_north)?;
-        let angle = az1.sub(&az2).times(sign).mul(&self.h1);
+        // Half the angle difference lies in (-pi/2, pi/2). Use the
+        // larger of the sine and cosine sums as the denominator.
+        // This avoids subtracting nearly equal rounded azimuths.
+        let east_sum = east.abs().add(&end_east.abs());
+        let north_sum = north.add(&end_north);
+        let half = if east_sum.below(&north_sum.abs()) {
+            let s = if north_sum.negative() { -1. } else { 1. };
+            atan2(&east.abs().sub(&end_east.abs()).times(s), &north_sum.abs())?
+        } else {
+            atan2(&end_north.sub(&north), &east_sum)?
+        };
+        let angle = half.times(2. * sign).mul(&self.h1);
         if self.model.flattening == 0. {
             return Ok(angle);
         }

@@ -101,11 +101,28 @@ impl<T: Endpoint> Model<T> {
         let mut p = k2.mul(&start.sin).mul(&start.cos);
         let mut dp = k2.mul(sin_arc).mul(&cos_sum);
         let mut moment = arc.clone();
-        let mut power = k2.abs();
+        // A geometric bound lets the common, low-eccentricity case
+        // stop early. Bound the *whole* k² interval before using it.
+        let q = k2.abs();
+        let degree = if q.below(&I::from(1. / 128.)) {
+            (T::BITS + 4).div_ceil(7) - 1
+        } else {
+            self.terms.len()
+        };
+        // Keep the actual q dependence even when q is very small:
+        // a uniform bound can hide the cut on a nearly spherical body.
+        let mut power = q.clone();
+        let n = degree + 1;
+        for bit in (0..n.ilog2()).rev() {
+            power = power.mul(&power);
+            if (n >> bit) & 1 == 1 {
+                power = power.mul(&q);
+            }
+        }
+        // All three coefficient sequences are bounded by one.
+        let tail = arc.abs().mul(&power).div(&I::from(1.).sub(&q))?;
         let (mut length, mut longitude, mut jacobi) = (Sum::new(), Sum::new(), Sum::new());
-        length.push(arc);
-        longitude.push(arc);
-        for (index, c) in self.terms.iter().enumerate() {
+        for (index, c) in self.terms[..degree].iter().enumerate() {
             let j = index + 1;
             moment = moment
                 .mul(k2)
@@ -117,10 +134,11 @@ impl<T: Endpoint> Model<T> {
             jacobi.push(&moment.mul(&c.j));
             dp = dp.mul(&x2).add(&p.mul(&dx));
             p = p.mul(&x1);
-            power = power.mul(&k2.abs());
         }
-        // All three coefficient sequences are bounded by one.
-        let tail = arc.abs().mul(&power).div(&I::from(1.).sub(&k2.abs()))?;
+        // Sum the smaller corrections before adding the leading arc.
+        // Any width in the period is amplified on multi-turn walks.
+        length.push(arc);
+        longitude.push(arc);
         Ok(Integrals {
             i1: length.finish().widen(&tail),
             i3: longitude.finish().widen(&tail),

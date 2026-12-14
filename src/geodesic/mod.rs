@@ -10,7 +10,7 @@ use crate::numeric::{
     self, Attempt, Budget, Double, Endpoint, Failure, Fixed, Interval as I, Scale, atan2_degrees,
     rounded_angle,
 };
-use crate::segment::Segment;
+use crate::segment::Track;
 use crate::{Error, Point, Spheroid};
 pub(crate) use area::Anchor;
 use inverse::Shortest;
@@ -237,9 +237,9 @@ impl Problem for EdgeLength {
 
 impl Problem for Edge {
     const NAME: &'static str = "geodesic segment";
-    type Output = Segment;
+    type Output = Track;
 
-    fn evaluate<T: Endpoint>(&self, model: &Model<T>, scale: Scale) -> Attempt<Segment> {
+    fn evaluate<T: Endpoint>(&self, model: &Model<T>, scale: Scale) -> Attempt<Track> {
         match self.0.directed(model, Error::AmbiguousSegment)? {
             Inverse::Coincident => Err(Failure::Error(Error::CoincidentEndpoints)),
             Inverse::Multiple { .. } => Err(Failure::Error(Error::AmbiguousSegment)),
@@ -247,7 +247,7 @@ impl Problem for Edge {
                 length,
                 initial,
                 terminal,
-            } => Ok(Segment::new(
+            } => Ok(Track::new(
                 self.0.start,
                 self.0.end,
                 scale.length(&length)?,
@@ -305,7 +305,7 @@ impl Spheroid {
         self.solve(EdgeLength(Shortest { start, end }))
     }
 
-    pub(crate) fn segment(&self, start: Point, end: Point) -> Result<Segment, Error> {
+    pub(crate) fn track(&self, start: Point, end: Point) -> Result<Track, Error> {
         self.0.models.solve(
             Scale::new(1.),
             Edge(Shortest { start, end }),

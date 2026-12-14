@@ -1,6 +1,6 @@
 # Fixed geodesic benchmarks
 
-[Results from the first run](results/README.md) · [All samples](results/results.csv) · [Machine and revisions](results/run.json)
+[First optimisation pass](results/optimised/README.md) · [Original run](results/README.md)
 
 The suite runs the same cases through Skarn's public Rust API and through
 release Python wheels. The comparison uses Skarn at `0f68fe8`, which depends
@@ -28,8 +28,16 @@ and measures both revisions. To reproduce the recorded run on Linux, use
 python benchmarks/run.py --cpu 1 --samples 9 --target-ms 8
 ```
 
+Add `--with-initial` to include the original native solver at `545b9d6`
+in the same run. This requires both commits locally. To reproduce the
+[three-way comparison](results/optimised/README.md), run
+
+```sh
+python benchmarks/run.py --with-initial --cpu 1 --samples 9 --target-ms 8
+```
+
 Select an available logical CPU or omit `--cpu` to let the OS schedule
-workers. For a short run or a checkout without the historical commit, use
+workers. For a short run without historical revisions, use
 
 ```sh
 python benchmarks/run.py --filter '^(inverse|walk)/(metres|antipodal)$' --current-only
@@ -39,7 +47,7 @@ python -m unittest discover -s benchmarks
 Outputs default to `benchmarks/results/` inside the Cargo target directory,
 normally `target/benchmarks/results/`. Set `--output PATH` to write the CSV,
 timing tables and run metadata elsewhere.
-The driver builds the working tree and a Git archive of the baseline with
+The driver builds the working tree and Git archives of the baselines with
 their locked dependencies in separate target directories. It extracts each
 wheel to a temporary directory and starts a fresh Python interpreter with
 site packages disabled. The active environment and checkout stay in place.
@@ -82,7 +90,7 @@ bent lines with 3 and 5 vertices, and 4, 16 and 64 buffer segments per circle.
   including the difference that constructs the polar band. Constructor
   cases time ingestion from scalars or prebuilt points. Operations include
   public validation, output construction and dropping the result.
-* Workers run one at a time. The first revision alternates by case. Each
+* Workers run one at a time. The first revision rotates by case. Each
   worker warms the call, then doubles its batch until the calibration takes
   at least the target duration or reaches 2²² calls. Slow operations use
   one call per batch. The clock excludes process startup, input decoding,
@@ -99,7 +107,8 @@ bent lines with 3 and 5 vertices, and 4, 16 and 64 buffer segments per circle.
   build enables `bench-counters`. It counts initial adaptive solves and
   how many reach each wider precision, including solves inside geometry
   operations. A solve with several retries contributes once to `retried`.
-  A spherical walk skips double-double. An empty retry rate means no
+  The original native spherical walk skipped double-double. The current
+  implementation tries it before fixed point. An empty retry rate means no
   adaptive solve ran. Results must agree with the uninstrumented worker.
 
 ## Result checks and columns
@@ -129,8 +138,18 @@ failures and numerical differences remain visible. Only successful,
 matching pairs receive a `ratio`, calculated as Skarn time divided by
 historical time. Values above one mean Skarn took longer.
 
+With `--with-initial`, the original native solver must also pass Skarn's
+reference checks. The same tight numerical limits apply to comparisons
+between the two native builds, including geometry summaries. An unexpected
+difference fails the run. `initial_comparison` records the outcome. For matching
+successes, `speedup` is **initial time divided by current time**. Values
+above one mean an improvement. The driver writes these comparisons to
+`speedups.md` alongside the historical comparison in `tables.md`.
+Expected errors have neither timing ratio.
+
 Each CSV row identifies an operation, case, scale and API. The `current_`
-and `legacy_` fields give result summaries, statuses, median nanoseconds
+and `legacy_` fields (and optionally `initial_`) give result summaries,
+statuses, median nanoseconds
 per call, calls per second, median absolute deviation as a percentage of
 the median, calls per batch and space-separated raw batch times in
 nanoseconds. Rust rows also contain allocation counts and bytes. For Skarn,

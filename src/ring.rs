@@ -192,7 +192,7 @@ impl<'a> From<&'a Region> for Surface<'a> {
 pub(crate) struct Edge {
     pub segment: Segment,
     center: [f64; 3],
-    radius: f64,
+    radius: [f64; 3],
 }
 
 // Bound each coordinate before using a normal for exclusion. A loose
@@ -212,28 +212,38 @@ fn normal(p: Point) -> Option<[f64; 3]> {
 
 impl Edge {
     pub fn new(segment: Segment) -> Self {
-        let Some((a, b)) = normal(segment.start).zip(normal(segment.end)) else {
+        Self::bounded(segment, normal(segment.start), normal(segment.end))
+    }
+
+    fn bounded(segment: Segment, a: Option<[f64; 3]>, b: Option<[f64; 3]>) -> Self {
+        let Some((a, b)) = a.zip(b) else {
             return Self {
                 segment,
                 center: [0.; 3],
-                radius: 2.,
+                radius: [2.; 3],
             };
         };
-        // Include uncertainty of both normals, length and scaling,
-        // arithmetic in this filter, and the public proximity radius.
+        // For unit speed, in units of a, |normal''| < 8 (ALGO.md).
+        // Linear interpolation therefore misses each component by
+        // at most L². Use whichever of the two proven bounds is tighter.
+        // Include normal uncertainty, rounding and public proximity.
+        let length = segment.arc_bound;
         Self {
             segment,
             center: std::array::from_fn(|i| (a[i] + b[i]) * 0.5),
-            radius: segment.arc / 1.92 + 192. * f64::EPSILON,
+            radius: std::array::from_fn(|i| {
+                let chord = (a[i] - b[i]).abs() * 0.5 + length * length;
+                chord.min(length / 1.92) + 192. * f64::EPSILON
+            }),
         }
     }
 
     pub fn may_meet(self, other: Self) -> bool {
-        self.near(other.center, self.radius + other.radius)
+        (0..3).all(|i| (self.center[i] - other.center[i]).abs() <= self.radius[i] + other.radius[i])
     }
 
-    fn near(self, p: [f64; 3], radius: f64) -> bool {
-        (0..3).all(|i| (self.center[i] - p[i]).abs() <= radius)
+    fn near(self, p: [f64; 3]) -> bool {
+        (0..3).all(|i| (self.center[i] - p[i]).abs() <= self.radius[i])
     }
 }
 
@@ -279,8 +289,12 @@ impl Spheroid {
         let mut ranges = Vec::new();
         for ring in rings.as_slice() {
             let base = edges.len();
+            let first = normal(ring[0]);
+            let mut previous = first;
             for (a, b) in ring.pairs() {
-                edges.push(Edge::new(self.segment(a, b)?));
+                let next = if b == ring[0] { first } else { normal(b) };
+                edges.push(Edge::bounded(self.segment(a, b)?, previous, next));
+                previous = next;
             }
             let current = &edges[base..];
             for (i, edge) in current.iter().enumerate() {
@@ -370,7 +384,7 @@ impl Spheroid {
 
     /// Total surface area in square metres.
     pub fn surface_area(&self) -> Result<f64, Error> {
-        self.solve(SurfaceArea)
+        *self.0.surface_area.get_or_init(|| self.solve(SurfaceArea))
     }
 
     /// Signed area of the smaller side in square metres.
@@ -429,7 +443,7 @@ impl Spheroid {
     fn locate(&self, boundary: &Boundary, p: Point) -> Result<Location, Error> {
         let n = normal(p);
         for edge in boundary.as_slice() {
-            if n.is_none_or(|n| edge.near(n, edge.radius)) && self.on_edge(p, edge.segment)? {
+            if n.is_none_or(|n| edge.near(n)) && self.on_edge(p, edge.segment)? {
                 return Ok(Location::Boundary);
             }
         }

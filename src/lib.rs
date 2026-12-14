@@ -13,7 +13,7 @@
 
 use std::f64::consts::TAU;
 use std::fmt;
-use std::sync::Arc;
+use std::sync::{Arc, OnceLock};
 
 mod area;
 #[cfg(feature = "bench-counters")]
@@ -175,6 +175,7 @@ pub struct Spheroid(Arc<SpheroidData>);
 struct SpheroidData {
     radius: f64,
     models: geodesic::Models,
+    surface_area: OnceLock<Result<f64, Error>>,
 }
 
 impl fmt::Debug for Spheroid {
@@ -201,6 +202,7 @@ impl Spheroid {
         Ok(Self(Arc::new(SpheroidData {
             radius: equatorial_radius,
             models: geodesic::Models::new(flattening),
+            surface_area: OnceLock::new(),
         })))
     }
 

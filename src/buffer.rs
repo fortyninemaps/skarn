@@ -1,6 +1,6 @@
 //! Sample circular caps and equidistant offsets directly on the spheroid.
 use crate::geodesic::Offset;
-use crate::segment::Segment;
+use crate::segment::Track;
 use crate::{Error, LineString, Point, Region, Ring, Spheroid};
 use std::collections::BTreeMap;
 use std::f64::consts::{FRAC_PI_2, TAU};
@@ -48,7 +48,7 @@ impl Spheroid {
         }
         let parts = edges
             .into_values()
-            .map(|(a, b)| buffer.corridor(self.segment(a, b)?))
+            .map(|(a, b)| buffer.corridor(self.track(a, b)?))
             .collect::<Result<Vec<_>, _>>()?;
         self.merge_parts(parts)
     }
@@ -97,7 +97,7 @@ impl<'a> Buffer<'a> {
         Ok(p)
     }
 
-    fn corridor(&self, edge: Segment) -> Result<Region, Error> {
+    fn corridor(&self, edge: Track) -> Result<Region, Error> {
         let half = self.segments.div_ceil(2);
         // Sample long sides too. An offset of a geodesic is generally curved.
         let intervals = ((edge.arc / TAU * self.segments as f64).ceil() as usize).max(1);

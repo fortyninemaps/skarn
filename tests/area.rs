@@ -26,6 +26,22 @@ fn earths() -> [Spheroid; 3] {
 }
 
 #[test]
+fn nearly_parallel_headings_preserve_small_signed_areas() {
+    // Independent quadrature on four geodesic edges about (−123°, 49°).
+    let s = Spheroid::wgs84();
+    for (d, expected) in [
+        (2_f64.powi(-40), 6.731112724740637e-15),
+        (2_f64.powi(-20), 0.007400936638688053),
+        (2_f64.powi(-13), 121.25680016084914),
+    ] {
+        let (x, y) = (-123., 49.);
+        let r = ring(&[(x, y), (x + d, y), (x + d, y + d), (x, y + d)]);
+        close(s.area(&r).unwrap(), expected);
+        close(s.signed_area(&r.reversed()).unwrap(), -expected);
+    }
+}
+
+#[test]
 fn geodesic_polygons_match_independent_quadrature() {
     // 245-bit FLINT elliptic integrals for longitude, then direct
     // quadrature of H(z) dλ along each arc. See ALGO.md for details.
@@ -52,6 +68,21 @@ fn geodesic_polygons_match_independent_quadrature() {
                 254_270_387_315.194_3,
                 242_819_110_464.463_04,
                 262_934_409_488.037_4,
+            ],
+        ),
+        // The nearly meridional sides use the other half-angle
+        // denominator. References computed as above at 350 bits.
+        (
+            ring(&[
+                (-123., -87.5),
+                (-122.625, -87.453125),
+                (-122.62499999860302, -87.125),
+                (-122.99999999860302, -87.125),
+            ]),
+            [
+                77_474_170.881_281_4,
+                73_982_264.156_353_94,
+                80_116_316.898_026_57,
             ],
         ),
     ];

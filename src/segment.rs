@@ -4,9 +4,51 @@ use std::cmp::Ordering::{self, Equal, Greater, Less};
 
 use crate::{Error, Point, Spheroid};
 
-/// A unique shortest geodesic on the spheroid used to solve it.
+/// A unique shortest geodesic. Incidence and order only need its
+/// endpoints. The upper length bound (in units of a) is for pruning.
 #[derive(Clone, Copy)]
 pub(crate) struct Segment {
+    pub start: Point,
+    pub end: Point,
+    pub arc_bound: f64,
+}
+
+impl Spheroid {
+    pub(crate) fn segment(&self, start: Point, end: Point) -> Result<Segment, Error> {
+        if start.same_position(end) {
+            return Err(Error::CoincidentEndpoints);
+        }
+        // Bound the length of linear interpolation in geodetic angles.
+        // Both principal radii are < 1.05 a, and 1.05 pi/180 < 0.019.
+        // cos(latitude) <= sin(colatitude) <= colatitude in radians
+        // on the same hemisphere (use 1 if we cross the equator).
+        let (a, b) = (start.latitude, end.latitude);
+        let parallel = if a.is_sign_negative() == b.is_sign_negative() {
+            ((90. - a.abs().min(b.abs())) * 0.018).min(1.)
+        } else {
+            1.
+        };
+        let dx = longitude_delta(start.longitude, end.longitude).high * parallel;
+        let dy = b - a;
+        let bound = (dx * dx + dy * dy).sqrt() * 0.019 + 16. * f64::EPSILON;
+        // As in the buffer offset check, the cut locus is beyond 2.9 a.
+        // Long candidates still require a checked inverse and tie decision.
+        let arc_bound = if bound < 2.9 {
+            bound
+        } else {
+            self.track(start, end)?.arc + 64. * f64::EPSILON
+        };
+        Ok(Segment {
+            start,
+            end,
+            arc_bound,
+        })
+    }
+}
+
+/// A measured segment with forward tangents for sampling along it.
+#[derive(Clone, Copy)]
+pub(crate) struct Track {
     pub start: Point,
     pub end: Point,
     pub azimuth: f64,
@@ -19,7 +61,7 @@ pub(crate) struct Segment {
     offset: f64,
 }
 
-impl Segment {
+impl Track {
     pub(crate) fn new(
         start: Point,
         end: Point,
@@ -65,6 +107,10 @@ fn east_of(a: f64, b: f64) -> bool {
 }
 
 impl Graph {
+    fn equatorial(self) -> bool {
+        self.west.latitude == 0. && self.east.latitude == 0.
+    }
+
     fn contains(self, lon: f64) -> bool {
         lon == self.west.longitude
             || lon == self.east.longitude
@@ -84,7 +130,7 @@ impl Graph {
         if p.longitude == b.longitude {
             return Ok(cmp(b.latitude));
         }
-        if a.latitude == 0. && b.latitude == 0. {
+        if self.equatorial() {
             return Ok(cmp(0.));
         }
         // Between endpoints on the same side of the equator the
@@ -340,7 +386,15 @@ impl Spheroid {
         if point.same_position(edge.start) || point.same_position(edge.end) {
             return Ok(true);
         }
-        self.solve(Near(edge, point))
+        // A point on a meridian limb or on an equatorial arc is
+        // incident exactly. A miss still needs the proximity check.
+        match edge.graph() {
+            None if edge.on_meridian(point) => Ok(true),
+            Some(g) if g.equatorial() && point.latitude == 0. && g.contains(point.longitude) => {
+                Ok(true)
+            }
+            _ => self.solve(Near(edge, point)),
+        }
     }
 
     /// Finite segments meet if they cross, overlap, or come within the
@@ -377,8 +431,8 @@ impl Spheroid {
     }
 
     /// Is the ray to a encountered before b, clockwise from the reference?
-    /// Use the certified angular accuracy only as a filter. Resolve close
-    /// directions with the unrounded tangent components in the same frame.
+    /// Compare unrounded tangent components in the same frame. A sign
+    /// is often resolved before any individual angle rounds accurately.
     pub(crate) fn clockwise_first(
         &self,
         p: Point,
@@ -386,33 +440,25 @@ impl Spheroid {
         a: Point,
         b: Point,
     ) -> Result<bool, Error> {
-        let r = self.bearing(p, reference)?;
-        let x = self.bearing(p, a)?;
-        let y = self.bearing(p, b)?;
-        let phase = |v: f64| (v - r).rem_euclid(360.);
-        let close = |x: f64, y: f64| longitude_delta(x, y).high.abs() < 1e-11;
-        if !close(r, x) && !close(r, y) && !close(x, y) {
-            return Ok(phase(x) < phase(y));
-        }
         self.solve(Turn(p, reference, a, b))
     }
 
-    pub(crate) fn position(&self, edge: Segment, distance: f64) -> Result<(Point, f64), Error> {
+    pub(crate) fn position(&self, edge: Track, distance: f64) -> Result<(Point, f64), Error> {
         self.at_station(edge.origin, edge.initial, edge.offset + distance)
     }
 
     #[cfg(test)]
-    pub(crate) fn bisect(&self, edge: Segment) -> Result<(Segment, Segment), Error> {
+    pub(crate) fn bisect(&self, edge: Track) -> Result<(Track, Track), Error> {
         let arc = edge.arc / 2.0;
         let (mid, azimuth) = self.position(edge, arc)?;
         Ok((
-            Segment {
+            Track {
                 end: mid,
                 final_azimuth: azimuth,
                 arc,
                 ..edge
             },
-            Segment {
+            Track {
                 start: mid,
                 offset: edge.offset + arc,
                 azimuth,
@@ -433,7 +479,7 @@ mod tests {
             let s = Spheroid::new(6_378_137., f).unwrap();
             let a = Point::new(174.81, -41.32).unwrap();
             let b = Point::new(-5.50, 40.96).unwrap();
-            let line = s.segment(a, b).unwrap();
+            let line = s.track(a, b).unwrap();
             let (first, second) = s.bisect(line).unwrap();
             let (third, last) = s.bisect(second).unwrap();
             assert_eq!(first.end, second.start);
@@ -442,7 +488,7 @@ mod tests {
                 (third.end, last.azimuth),
                 s.position(line, line.arc * 0.75).unwrap()
             );
-            let reverse = s.segment(b, a).unwrap();
+            let reverse = s.track(b, a).unwrap();
             let (rev_mid, _) = s.position(reverse, line.arc * 0.25).unwrap();
             assert!(s.distance(rev_mid, last.start).unwrap() < 3e-8);
         }

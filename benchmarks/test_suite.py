@@ -3,7 +3,7 @@
 import unittest
 
 from cases import PROFILES, cases
-from report import Measurement, diagnostics, record, status
+from report import Measurement, diagnostics, record, status, tables
 
 
 class BenchmarkTests(unittest.TestCase):
@@ -56,6 +56,31 @@ class BenchmarkTests(unittest.TestCase):
         self.assertEqual(row["current_calls_per_s"], 10_000_000)
         self.assertEqual(row["current_mad_pct"], 10)
         self.assertEqual(row["ratio"], 2)
+
+    def test_initial_speedup_is_separate_from_legacy_comparison(self):
+        key = "contains/regional"
+        sides = ("current", "legacy", "initial")
+        data = {(key, "python", side): Measurement("true", 1, (ns,))
+                for side, ns in zip(sides, [100, 50, 300])}
+        row = record(self.cases[key], "python", sides, data)
+        self.assertEqual(row["speedup"], 3)
+        self.assertEqual(row["ratio"], 2)
+        self.assertIn("(3.00×)", tables([row], speedups=True))
+        self.assertIn("(2.00×)", tables([row]))
+        data[key, "python", "initial"] = Measurement("false", 1, (300,))
+        row = record(self.cases[key], "python", sides, data)
+        self.assertNotIn("speedup", row)
+        self.assertEqual(row["ratio"], 2)
+
+    def test_native_geometry_summaries_use_the_stricter_numeric_check(self):
+        key = "union/metres"
+        sides = ("current", "legacy", "initial")
+        data = {(key, "python", side): Measurement(signature, 1, (200,))
+                for side, signature in zip(sides, ["1,8,210", "1,8,210.000001", "1,8,210.000001"])}
+        row = record(self.cases[key], "python", sides, data)
+        self.assertEqual(row["comparison"], "matched")
+        self.assertEqual(row["initial_comparison"], "different")
+        self.assertNotIn("speedup", row)
 
     def test_retries_count_solves_once_even_across_multiple_tiers(self):
         counts = diagnostics((0, 0, 4, 2, 2, 1, 3), True)

@@ -1,6 +1,6 @@
 //! An allocation-free retry for geodesics. Each endpoint is the exact
 //! sum of two non-overlapping binary64 numbers. Keep the leading sum or
-//! product and round every operation on its residual outwards.
+//! product and bound roundoff on the residual (see ALGO.md).
 use super::interval::{Endpoint, adjacent, two_sum};
 
 // two_sum normalises the pair, so ordering the leading parts first is valid.
@@ -16,6 +16,23 @@ impl Double {
         Self { high, low }
     }
 
+    // Allow 24 u² of the leading value (u = 2^-53) for errors in
+    // the low-order correction. |correction| < 5 u |head|, so
+    // FastTwoSum renormalises the padded pair without further loss.
+    fn corrected(head: f64, correction: f64, up: bool) -> Self {
+        const PAD: f64 = 6. * f64::EPSILON * f64::EPSILON;
+        let low = correction + head.abs() * if up { PAD } else { -PAD };
+        let high = head + low;
+        Self {
+            high,
+            low: low - (high - head),
+        }
+    }
+
+    // Leave the pad and the leading product residual safely above
+    // the underflow threshold. Use directed operations below it.
+    const PAD_LIMIT: f64 = f64::from_bits((1023 - 900) << 52);
+
     fn bound(self, up: bool) -> f64 {
         self.high.add(&self.low, up)
     }
@@ -23,6 +40,7 @@ impl Double {
 
 impl Endpoint for Double {
     const BITS: usize = 100;
+    const EXACT_F64: bool = true;
 
     fn input(value: f64, _: bool) -> Self {
         Self {
@@ -51,7 +69,21 @@ impl Endpoint for Double {
 
     fn add(&self, rhs: &Self, up: bool) -> Self {
         let (head, tail) = two_sum(self.high, rhs.high);
-        Self::sum(head, tail.add(&self.low, up).add(&rhs.low, up))
+        if self.low == -rhs.low {
+            return Self {
+                high: head,
+                low: tail,
+            };
+        }
+        let magnitude = tail.abs() + self.low.abs() + rhs.low.abs();
+        if magnitude < Self::PAD_LIMIT {
+            return Self::sum(head, tail.add(&self.low, up).add(&rhs.low, up));
+        }
+        // The two sums and the addition of the pad each cost at
+        // most u times the sum of magnitudes, to first order.
+        let pad = magnitude * (4. * f64::EPSILON);
+        let low = (self.low + rhs.low) + tail;
+        Self::sum(head, if up { low + pad } else { low - pad })
     }
 
     fn mul(&self, rhs: &Self, up: bool) -> Self {
@@ -60,6 +92,18 @@ impl Endpoint for Double {
         }
         let head = self.high * rhs.high;
         let mut tail = self.high.mul_add(rhs.high, -head);
+        if head.abs() >= Self::PAD_LIMIT {
+            if self.low == 0. && rhs.low == 0. {
+                return Self {
+                    high: head,
+                    low: tail,
+                };
+            }
+            // Each cross product is O(u) and the omitted low-low
+            // product is at most u² times the exact high-high product.
+            let cross = self.low * rhs.high + self.high * rhs.low;
+            return Self::corrected(head, tail + cross, up);
+        }
         // Below 2^-950 the exact product residual can lose bits to
         // underflow, including when the computed residual is zero.
         if head.abs() < f64::from_bits(73 << 52) {
@@ -75,10 +119,23 @@ impl Endpoint for Double {
         Self::sum(head, tail)
     }
 
-    // For a positive denominator, x/y = q + (x - q*y)/y. Once the
-    // residual is bounded its sign selects the safe bound on y.
+    // For a positive denominator, x/y = q + (x - q*y)/y. In the
+    // padded range replacing y in the correction by its high part
+    // incurs only a second-order error.
     fn div(&self, rhs: &Self, up: bool) -> Self {
         let q = self.high / rhs.high;
+        if self.high == 0. {
+            return *self;
+        }
+        if self.high.abs() >= Self::PAD_LIMIT && q.abs() >= Self::PAD_LIMIT {
+            let rem = (-q).mul_add(rhs.high, self.high);
+            if rem == 0. && self.low == 0. && rhs.low == 0. {
+                return Self::input(q, up);
+            }
+            let correction = (rem + self.low - q * rhs.low) / rhs.high;
+            return Self::corrected(q, correction, up);
+        }
+        // Otherwise the residual sign selects the safe bound on y.
         let product = rhs.mul(&Self::input(q, false), !up);
         let residual = self.add(&product.neg(), up).bound(up);
         let denominator = rhs.bound((residual < 0.) == up);
@@ -91,6 +148,14 @@ impl Endpoint for Double {
         }
         // sqrt(x) = q + (x - q*q)/(sqrt(x) + q).
         let q = self.high.sqrt();
+        if self.high >= Self::PAD_LIMIT {
+            let rem = (-q).mul_add(q, self.high);
+            if rem == 0. && self.low == 0. {
+                return Self::input(q, up);
+            }
+            let correction = (rem + self.low) / (2. * q);
+            return Self::corrected(q, correction, up);
+        }
         let root = Self::input(q, false);
         let residual = self.add(&root.mul(&root, !up).neg(), up).bound(up);
         let side = (residual < 0.) == up;
@@ -118,6 +183,37 @@ mod tests {
     fn check(op: impl Fn(bool) -> Double, reference: impl Fn(bool) -> Exact) {
         assert!(exact(op(false)) <= reference(false));
         assert!(exact(op(true)) >= reference(true));
+    }
+
+    #[test]
+    fn rounding_encloses_both_sides_of_the_padding_threshold() {
+        // All binary64 limbs are exact on this grid, even subnormals.
+        type Grid = Fixed<1100>;
+        let grid = |a: Double| Grid::input(a.high, false).add(&Grid::input(a.low, false), false);
+        let b = Double::sum(1.125, -1e-16);
+        let y = grid(b);
+        for e in [-1074, -1022, -951, -901, -900, -899, -50, 0, 40, 900] {
+            let high = libm::scalbn(1., e);
+            for low in [-0.5, -0.25, 0., 0.25, 0.5] {
+                let a = Double::sum(high, high * (low * f64::EPSILON));
+                let x = grid(a);
+                for up in [false, true] {
+                    let check = |actual, bound| {
+                        if up {
+                            assert!(grid(actual) >= bound);
+                        } else {
+                            assert!(grid(actual) <= bound);
+                        }
+                    };
+                    check(a.sqrt(up), x.sqrt(up));
+                    for d in [a, a.neg()] {
+                        check(d.add(&b, up), grid(d).add(&y, up));
+                        check(d.mul(&b, up), grid(d).mul(&y, up));
+                        check(d.div(&b, up), grid(d).div(&y, up));
+                    }
+                }
+            }
+        }
     }
 
     #[test]

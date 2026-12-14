@@ -21,6 +21,27 @@ fn shapes() -> [Spheroid; 4] {
 }
 
 #[test]
+fn spatial_exclusion_keeps_bowed_arcs_and_close_points() {
+    for s in shapes() {
+        for (west, east, lat) in [(179., -179., 70.), (-35., 35., 89.9), (-40., 40., -45.)] {
+            let a = p(west, lat);
+            let b = p(east, lat);
+            let (d, bearing) = s.inverse(a, b).unwrap();
+            let r = rect(west, lat, east, lat - lat.signum());
+            for fraction in [0.125, 0.5, 0.875] {
+                let q = s.walk(a, bearing, d * fraction).unwrap();
+                assert!(q.latitude().abs() > lat.abs());
+                assert_eq!(s.covers(&r, q), Ok(true));
+                assert_eq!(s.contains(&r, q), Ok(false));
+            }
+        }
+        let r = rect(0., 0., 1., 1.);
+        assert_eq!(s.covers(&r, p(0.5, -7e-13)), Ok(true));
+        assert_eq!(s.covers(&r, p(0.5, -9e-13)), Ok(false));
+    }
+}
+
+#[test]
 fn changing_flattening_revalidates_the_whole_region() {
     let a = rect(-60., 0., 60., 60.);
     let b = rect(-1., 73.9, 1., 75.);

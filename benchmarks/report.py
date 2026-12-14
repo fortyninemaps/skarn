@@ -84,15 +84,16 @@ def status(case, signature, current):
     return "ok" if ok else "different"
 
 
-def comparison(case, row):
+def comparison(case, row, baseline="legacy"):
     if row["current_status"] != "ok":
         return row["current_status"]
-    if "legacy_status" not in row:
+    outcome = row.get(f"{baseline}_status")
+    if outcome is None:
         return "unpaired"
-    if row["legacy_status"] != "ok":
-        return "legacy_" + row["legacy_status"]
-    a, b = row["current_result"], row["legacy_result"]
-    if a == b or equivalent(case.op, numbers(a), numbers(b)):
+    if outcome != "ok":
+        return f"{baseline}_{outcome}"
+    a, b = row["current_result"], row[f"{baseline}_result"]
+    if a == b or equivalent(case.op, numbers(a), numbers(b), reference=baseline == "initial"):
         return "matched"
     return "different"
 
@@ -114,23 +115,27 @@ def record(case, layer, sides, results):
     row = {"operation": case.op, "case": case.name, "scale": case.scale, "layer": layer}
     for side in sides:
         m = results[case.key, layer, side]
-        current = side == "current"
+        native = side != "legacy"
         metrics = m.metrics()
         if layer == "rust":
             probe = results[case.key, "probe", side]
             if probe.signature != m.signature:
                 raise ValueError(f"{case.key} {side} changed under instrumentation")
-            metrics.update(diagnostics(probe.data, current))
-        metrics.update(result=m.signature, status=status(case, m.signature, current))
+            metrics.update(diagnostics(probe.data, native))
+        metrics.update(result=m.signature, status=status(case, m.signature, native))
         row.update({f"{side}_{key}": value for key, value in metrics.items()})
 
     row["comparison"] = comparison(case, row)
     if row["comparison"] == "matched" and "current_ns" in row:
         row["ratio"] = round(row["current_ns"] / row["legacy_ns"], 4)
+    if "initial" in sides:
+        row["initial_comparison"] = comparison(case, row, "initial")
+        if row["initial_comparison"] == "matched" and "current_ns" in row:
+            row["speedup"] = round(row["initial_ns"] / row["current_ns"], 4)
     return row
 
 
-def tables(rows):
+def tables(rows, *, speedups=False):
     """Show both APIs in the same units. The CSV also includes every batch."""
     def formatted(value):
         digits = max(0, 2 - math.floor(math.log10(value))) if value else 0
@@ -140,14 +145,20 @@ def tables(rows):
         if not row or not row.get("current_ns"):
             return "—"
         text = formatted(float(row["current_ns"]) / 1000)
-        if row.get("ratio"):
-            text += f" ({formatted(float(row['ratio']))}×)"
+        relative = row.get("speedup" if speedups else "ratio")
+        if relative:
+            text += f" ({formatted(float(relative))}×)"
         elif row["current_status"] != "ok":
             text += f" ({row['current_result']})"
         return text
 
     lines = ["# Median microseconds per call", ""]
-    if "legacy_status" in rows[0]:
+    if speedups:
+        lines += [
+            "Parentheses show original native time divided by current time for matching successes.",
+            "A value above 1× means the optimisation reduced latency.",
+        ]
+    elif "legacy_status" in rows[0]:
         lines += [
             "Parentheses show Skarn time divided by historical time for matching successes.",
             "A value above 1× means Skarn took longer.",
@@ -187,6 +198,10 @@ def report(info, selected, sides, results, output):
             row = record(c, layer, sides, results)
             if row["current_status"] not in ("ok", "expected_error"):
                 failures.append(f"{c.key} {layer} expected {c.expected}, got {row['current_result']}")
+            if "initial" in sides and (row["initial_status"] != row["current_status"]
+                                       or row["initial_comparison"] == "different"):
+                failures.append(f"{c.key} {layer} changed from {row['initial_result']} "
+                                f"to {row['current_result']}")
             rows.append(row)
 
     for layer in ("rust", "python"):
@@ -194,7 +209,13 @@ def report(info, selected, sides, results, output):
         passed = sum(r["current_status"] == "ok" for r in group)
         expected = sum(r["current_status"] == "expected_error" for r in group)
         matched = sum(r["comparison"] == "matched" for r in group)
-        print(f"{layer}  {passed} successful, {expected} expected errors, {matched} matched pairs")
+        summary = f"{layer}  {passed} successful, {expected} expected errors"
+        if "legacy" in sides:
+            summary += f", {matched} historical matches"
+        if "initial" in sides:
+            original = sum(r["initial_comparison"] == "matched" for r in group)
+            summary += f", {original} native matches"
+        print(summary)
     if output:
         output.mkdir(parents=True, exist_ok=True)
         keys = list(dict.fromkeys(k for row in rows for k in row))
@@ -204,6 +225,8 @@ def report(info, selected, sides, results, output):
             writer.writerows(rows)
         (output / "run.json").write_text(json.dumps(info, indent=2) + "\n")
         (output / "tables.md").write_text(tables(rows))
+        if "initial" in sides:
+            (output / "speedups.md").write_text(tables(rows, speedups=True))
         print(f"Wrote {output}")
     for failure in failures:
         print(failure)

@@ -8,6 +8,7 @@ use num_traits::ToPrimitive;
 
 pub(crate) trait Endpoint: Clone + PartialOrd {
     const BITS: usize;
+    const EXACT_F64: bool = false;
     fn input(value: f64, up: bool) -> Self;
     fn pi(up: bool) -> Self;
     fn estimate(&self) -> f64;
@@ -55,6 +56,7 @@ pub(crate) fn two_sum(a: f64, b: f64) -> (f64, f64) {
 
 impl Endpoint for f64 {
     const BITS: usize = 53;
+    const EXACT_F64: bool = true;
 
     fn input(value: f64, _: bool) -> Self {
         value
@@ -304,6 +306,19 @@ impl<T: Endpoint> Interval<T> {
     }
 
     pub(crate) fn times(&self, b: f64) -> Self {
+        if T::EXACT_F64 {
+            // Both floating point representations store b exactly.
+            let scalar = T::input(b, false);
+            let (lo, hi) = if b < 0. {
+                (&self.hi, &self.lo)
+            } else {
+                (&self.lo, &self.hi)
+            };
+            return Self {
+                lo: lo.mul(&scalar, false),
+                hi: hi.mul(&scalar, true),
+            };
+        }
         self.mul(&Self::from(b))
     }
 
@@ -317,9 +332,22 @@ impl<T: Endpoint> Interval<T> {
                 hi: hi.mul(&b.hi, true),
             }
         } else if self.hi <= zero {
-            self.neg().mul(b).neg()
-        } else if b.lo >= zero || b.hi <= zero {
-            b.mul(self)
+            let lo = if b.hi >= zero { &self.lo } else { &self.hi };
+            let hi = if b.lo >= zero { &self.hi } else { &self.lo };
+            Self {
+                lo: lo.mul(&b.hi, false),
+                hi: hi.mul(&b.lo, true),
+            }
+        } else if b.lo >= zero {
+            Self {
+                lo: self.lo.mul(&b.hi, false),
+                hi: self.hi.mul(&b.hi, true),
+            }
+        } else if b.hi <= zero {
+            Self {
+                lo: self.hi.mul(&b.lo, false),
+                hi: self.lo.mul(&b.lo, true),
+            }
         } else {
             Self {
                 lo: smaller(self.lo.mul(&b.hi, false), self.hi.mul(&b.lo, false)),

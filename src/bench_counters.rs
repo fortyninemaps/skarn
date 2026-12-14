@@ -20,7 +20,7 @@ pub(crate) fn attempt<T: crate::numeric::Endpoint>(first_retry: bool) {
 }
 
 /// Attempts at binary64, double-double, 128 and 256 bits, then solves
-/// that needed at least one retry. Spherical direct skips double-double.
+/// that needed at least one retry.
 pub fn take() -> [u64; 5] {
     COUNTS.replace([0; 5])
 }

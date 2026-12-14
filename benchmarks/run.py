@@ -21,6 +21,7 @@ HERE = Path(__file__).resolve().parent
 ROOT = HERE.parent
 TARGET = Path(os.environ.get("CARGO_TARGET_DIR", ROOT / "target")).resolve() / "benchmarks"
 LEGACY = "0f68fe81c1b577d78ee265010301dce92ba69148"
+INITIAL = "545b9d63d1becec23210b35cce014aef6df91fa1"
 
 
 def build(side, tmp):
@@ -28,10 +29,11 @@ def build(side, tmp):
     base = TARGET / side
     base.mkdir(parents=True, exist_ok=True)
     source = ROOT
-    if side == "legacy":
+    if side != "current":
         source = base
+        revision = {"initial": INITIAL, "legacy": LEGACY}[side]
         archive = subprocess.check_output([
-            "git", "archive", "--format=zip", LEGACY, "--",
+            "git", "archive", "--format=zip", revision, "--",
             "Cargo.toml", "Cargo.lock", "src", "python", "pyproject.toml", "README.md",
         ], cwd=ROOT)
         with zipfile.ZipFile(io.BytesIO(archive)) as z:
@@ -60,7 +62,7 @@ def build(side, tmp):
     with zipfile.ZipFile(path) as z:
         z.extractall(wheel)
     # Only the untimed pass links the counting allocator and precision counters.
-    if side == "current":
+    if side != "legacy":
         run(*cargo, "--features", "bench-counters")
     run(*rustc, "--cfg", "probe", "-o", base / "probe")
     return {
@@ -103,7 +105,7 @@ def measure(commands, selected, samples, target_ns):
             for case in selected:
                 for side, query in workers:
                     results[case.key, layer, side] = query(case)
-                workers.reverse()  # Alternate which revision runs first.
+                workers.append(workers.pop(0))  # Rotate which revision runs first.
     return results
 
 
@@ -120,12 +122,16 @@ def metadata(selected, options):
     return {
         "start_utc": datetime.now(timezone.utc).isoformat(timespec="seconds"),
         "revision": version("git", "rev-parse", "HEAD"),
+        "modified_sources": bool(version("git", "status", "--porcelain", "--",
+                                         "Cargo.toml", "Cargo.lock", "src",
+                                         "python/Cargo.toml", "python/src")),
         "source_sha256": hashlib.sha256(b"".join(
             p.read_bytes() for p in sorted([
                 ROOT / "Cargo.toml", ROOT / "Cargo.lock", ROOT / "python/Cargo.toml",
                 *ROOT.glob("src/**/*.rs"), *ROOT.glob("python/src/**/*.rs"),
             ]))).hexdigest(),
         "baseline": None if options.current_only else LEGACY,
+        "initial": INITIAL if options.with_initial else None,
         "inputs_sha256": hashlib.sha256(inputs.encode()).hexdigest(),
         "cases": len(selected),
         "cpu": cpu,
@@ -142,7 +148,10 @@ def metadata(selected, options):
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--check", action="store_true", help="check all results without timing")
-    parser.add_argument("--current-only", action="store_true", help="skip the historical revision")
+    versions = parser.add_mutually_exclusive_group()
+    versions.add_argument("--current-only", action="store_true", help="skip historical revisions")
+    versions.add_argument("--with-initial", action="store_true",
+                          help="also measure the native implementation before optimisation")
     parser.add_argument("--filter", default="", help="regular expression on operation/name")
     parser.add_argument("--samples", type=int, default=7, help="timed batches per case")
     parser.add_argument("--target-ms", type=int, default=8, help="minimum calibration time")
@@ -161,6 +170,8 @@ def main():
         options.samples = 0
     info = metadata(selected, options)
     sides = ("current",) if options.current_only else ("current", "legacy")
+    if options.with_initial:
+        sides += ("initial",)
     with tempfile.TemporaryDirectory() as tmp:
         commands = {side: build(side, Path(tmp)) for side in sides}
         if options.cpu is not None:

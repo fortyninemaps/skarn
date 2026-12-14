@@ -1,0 +1,18 @@
+{
+  "start_utc": "2026-12-14T05:25:52+00:00",
+  "revision": "545b9d63d1becec23210b35cce014aef6df91fa1",
+  "modified_sources": true,
+  "source_sha256": "2243cf137c6d0d09c5682744cf720638d6def0bfcb61bcad7433ffb9bd5a8887",
+  "baseline": "0f68fe81c1b577d78ee265010301dce92ba69148",
+  "initial": "545b9d63d1becec23210b35cce014aef6df91fa1",
+  "inputs_sha256": "e26ec8d8687a6ba60621e86f1d70c75d64da5dbd94e8259df359f4dc62b6d609",
+  "cases": 187,
+  "cpu": "Intel(R) Core(TM) i7-8550U CPU @ 1.80GHz",
+  "pinned_cpu": 1,
+  "os": "Linux-7.2.15-76070215-generic-x86_64-with-glibc2.39",
+  "rustc": "rustc 1.92.0 (ded5c06cf 2025-12-08)",
+  "python": "3.12.3",
+  "maturin": "maturin 1.16.0",
+  "samples": 9,
+  "target_ms": 8
+}

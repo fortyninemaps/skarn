@@ -122,6 +122,23 @@ impl<'a, T: Endpoint> Line<'a, T> {
         Ok((m12, m21))
     }
 
+    // A cheap estimate of I1 from D at the endpoints and midpoint.
+    // All subsequent residuals use the bounded moment recurrence.
+    fn guess(&self, target: f64) -> f64 {
+        let (s, c) = (self.start.sin.midpoint(), self.start.cos.midpoint());
+        let k2 = self.k2.midpoint();
+        let d = |z: f64| (1. + k2 * z * z).sqrt();
+        let d1 = self.d1.midpoint();
+        let mut x = target / d1;
+        for _ in 0..2 {
+            let (sin, cos) = (x * 0.5).sin_cos();
+            let mid = s * cos + c * sin;
+            let d2 = d(2. * cos * mid - s);
+            x += (target - x * (d1 + 4. * d(mid) + d2) / 6.) / d2;
+        }
+        x
+    }
+
     pub(super) fn advance(&self, distance: &I<T>) -> Attempt<(Angle<T>, I<T>)> {
         let mut target = distance.div(&self.model.b)?;
         let mut secular = I::from(0.);
@@ -137,6 +154,15 @@ impl<'a, T: Endpoint> Line<'a, T> {
         let radius = target.abs().times(0.04);
         let mut lo = target.sub(&radius);
         let mut hi = target.add(&radius);
+        if T::BITS <= 100 {
+            let seed = self.guess(target.midpoint());
+            if seed.is_finite() {
+                let guess = I::from(seed);
+                if lo.below(&guess) && guess.below(&hi) {
+                    x = guess;
+                }
+            }
+        }
         let mut bracket = target.widen(&radius);
         for _ in 0..12 {
             let angle = Angle::radians(&x)?;
@@ -148,7 +174,11 @@ impl<'a, T: Endpoint> Line<'a, T> {
             } else if residual.negative() {
                 lo = x.clone();
             } else {
-                break;
+                // |dI3/dsigma| < 1.03. Enclose the remaining drift
+                // directly from the certified arc error.
+                let i3 = path.integrals.i3.widen(&residual.abs().times(1.08));
+                let drift = self.model.f.mul(&self.sin_alpha0).mul(&secular.add(&i3));
+                return Ok((Angle::radians(&bracket)?, drift));
             }
             let next = x.sub(&residual.div(&path.d2)?).center();
             x = if lo.below(&next) && next.below(&hi) {
