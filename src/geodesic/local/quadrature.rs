@@ -81,31 +81,91 @@ impl Rule {
 }
 
 impl Model {
-    // The walk must round both coordinates unambiguously. Compensate
-    // at each node to keep the radii small enough for that decision.
-    pub(super) fn walk_integrals(&self, z: Ball, rate: Ball, arc: Ball) -> Option<(Ball, Ball)> {
-        let a = arc.upper();
-        if a > 0.125 {
+    // Solve I₁(θ) = target and enclose both θ and I₃(θ). The latitude
+    // norm N satisfies N D(0) = 1. Integrating changes from the initial
+    // speeds makes the node errors shrink with the length of the walk.
+    pub(super) fn walk_arc(
+        &self,
+        z: Ball,
+        rate: Ball,
+        norm: Ball,
+        target: Ball,
+    ) -> Option<(Ball, Ball)> {
+        const U: f64 = f64::EPSILON * 0.5;
+
+        if self.f.value == 0. {
+            return Some((target, target));
+        }
+        let goal = target * norm;
+        let e = self.ep2 * (norm * norm);
+        let q = self.b.div(norm + self.b)?;
+        if z.radius() + rate.radius() > 4. * U
+            || q.radius() > 2. * U
+            || e.upper() > 0.043
+            || e.radius() > U
+        {
             return None;
         }
-        if self.f.value == 0. {
-            return Some((arc, arc));
+
+        // Factor z(v)² − z² so the two corrections d = N D − 1 and
+        // k = I₃′/I₃′(0) − 1 keep their small values even near a pole.
+        let z2 = z.value * z.value;
+        let rate2 = rate.value * rate.value;
+        let a = rate2 - z2;
+        let b = 2. * z.value * rate.value;
+        let speed_change = |v: f64| {
+            let (s, c) = small_rotation(v);
+            let x = e.value * (s * (a * s + b * c));
+            x / (1. + (1. + x).sqrt())
+        };
+        let drift_change = |d: f64| -q.value * d / (1. + q.value * d);
+
+        // Propose a trial with one midpoint or two Gauss nodes. Only
+        // the range of the proposal matters to the error bound.
+        let init = goal.value;
+        let t = if init < 0.0005 {
+            init * (1. - speed_change(0.5 * init))
+        } else {
+            let sum = speed_change(TWO[0].0 * init) + speed_change(TWO[1].0 * init);
+            init * (1. - 0.5 * sum / (1. + speed_change(init)))
+        };
+        if !(0.0..0.125).contains(&t) {
+            return None;
         }
-        let rule = Rule::for_arc(a);
-        let tail = rule.tail(a, self.ep2.upper());
-        let (mut u, mut v) = (exact(0.), exact(0.));
-        for &(t, w) in rule.nodes() {
-            let arg = arc * exact(t).widen(1e-16);
-            let (s, c) = small_rotation(arg.value);
-            let err = arg.radius() + 5e-16;
-            let h = z * exact(c).widen(err) + rate * exact(s).widen(err);
-            let x = self.ep2 * h * h;
-            let d = x.div(ONE + (ONE + x).sqrt()?)?;
-            let weight = exact(w).widen(1e-16);
-            u = u + weight * d;
-            v = v - weight * (self.b * d).div(ONE + self.b * (ONE + d))?;
+
+        let rule = Rule::for_arc(t);
+        let mut mean_d = 0.;
+        let mut mean_k = 0.;
+        for &(v, w) in rule.nodes() {
+            let d = speed_change(t * v);
+            mean_d += w * d;
+            mean_k += w * drift_change(d);
         }
-        Some((arc * (ONE + u.widen(tail)), arc * (ONE + v.widen(tail))))
+
+        // Bound |a| by the squared amplitude of z(v). This can be much
+        // smaller than one near the equator. The floor covers rounding
+        // and the omitted low limbs (ALGO.md, “Normalised walks”).
+        let amp = b.abs() + t * (rate2 + z2) + 1e-12;
+        let inputs = (rate.value.abs() + t) * z.radius() + (z.value.abs() + t) * rate.radius();
+        let mean_error = t * ((8. * U * amp + 0.6 * inputs) * e.upper() + 0.4 * amp * e.radius())
+            + 1.03 * rule.tail(t, self.ep2.upper());
+
+        // Keep the low limb of the goal when the trial nearly cancels it.
+        let trial = exact(t);
+        let residual = (trial - goal) + trial * exact(mean_d).widen(mean_error);
+        let d = speed_change(t);
+        let step = exact(residual.value / (1. + d))
+            .widen(1.02 * residual.radius() + 6. * U * residual.upper());
+        let slope_error = t * (24. * U * e.upper() + e.radius());
+
+        // Correct both integrals with the same bounded Newton step.
+        // Apply the Taylor remainders before restoring the drift scale.
+        let r2 = residual.upper() * residual.upper();
+        let theta = (trial - step).widen(0.015 * r2);
+        let advance = trial * (ONE + exact(mean_k).widen(mean_error))
+            - step * (ONE + exact(drift_change(d)).widen(slope_error));
+        let initial_drift = (ONE + self.b) * (ONE - q);
+        Some((theta, initial_drift * advance.widen(0.025 * r2)))
     }
 
     // Inverses need a bounded length and direction. A common analytical
@@ -160,8 +220,58 @@ impl Model {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::numeric::{Fixed, Interval};
+    use crate::geodesic::{
+        line::Line,
+        local::{radians, rotation},
+        series,
+    };
+    use crate::numeric::{Angle, Fixed, Interval};
     type Reference = Interval<Fixed<256>>;
+
+    #[test]
+    fn normalised_walk_encloses_the_arc_and_drift_before_coordinate_rounding() {
+        // Run the general moment recurrence forwards at a known arc,
+        // then invert its distance using the short-walk quadrature.
+        for (f, latitude, bearing) in [
+            (-0.02, -45., 176.),
+            (0.02, 89.9, 1.),
+            (0.02, 0., 45.),
+            (1. / 298.257223563, 52., 90.),
+            (f64::from_bits(1), -76., 123.),
+            (0., 33., 270.),
+        ] {
+            let reference = series::Model::<Fixed<256>>::new(f);
+            let (beta, _) = reference.reduced_latitude(latitude).unwrap();
+            let heading = Angle::degrees(bearing).unwrap();
+            let line = Line::new(&reference, &beta, &heading).unwrap();
+
+            let model = Model::new(f).unwrap();
+            let (p, norm) = model.latitude(latitude, rotation).unwrap();
+            let heading = rotation(radians(exact(bearing)).unwrap()).unwrap();
+            let rate = p.cos * heading.cos;
+
+            // All five quadrature orders and both sides of the change
+            // from a midpoint proposal to the two-node proposal.
+            for t in [
+                1e-30, 2.39e-8, 0.000399, 0.000499, 0.000501, 0.01149, 0.06499, 0.117,
+            ] {
+                let arc = Reference::from(t);
+                let angle = Angle::radians(&arc).unwrap();
+                let integrals = line.path(&arc, &angle).unwrap().integrals;
+                let high = integrals.i1.midpoint();
+                let low = integrals.i1.sub(&Reference::from(high)).midpoint();
+                let target = exact(high) + exact(low);
+                assert!(target.interval().unwrap().encloses(&integrals.i1));
+
+                let (theta, i3) = model.walk_arc(p.sin, rate, norm, target).unwrap();
+                assert!(theta.interval().unwrap().encloses(&arc), "f={f} t={t}");
+                assert!(
+                    i3.interval().unwrap().encloses(&integrals.i3),
+                    "f={f} t={t}"
+                );
+            }
+        }
+    }
 
     #[test]
     fn both_fourier_majorants_fit_the_quadrature_bounds() {

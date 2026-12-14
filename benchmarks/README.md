@@ -66,6 +66,14 @@ python benchmarks/run.py --with-vector --cpu 1 --samples 11 --target-ms 12 \
   --filter '^(distance|bearing|inverse|walk|length|perimeter)/'
 ```
 
+For the [walk normalisation comparison](results/walks/README.md),
+`--with-bounds` adds the solver at `02fa29f`, which used compensated
+arithmetic at each walk quadrature node.
+
+```sh
+python benchmarks/run.py --with-bounds --cpu 1 --samples 11 --target-ms 12 --filter '^walk/'
+```
+
 Select an available logical CPU or omit `--cpu` to let the OS schedule
 workers. For a short run without historical revisions, use
 

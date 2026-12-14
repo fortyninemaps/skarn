@@ -454,10 +454,11 @@ k = I₃′−1 = −c d/(1+cD) = −m d/(1+m d).
 ```
 
 For `θ ≤ 1/8`, [Gauss–Legendre quadrature](src/geodesic/local/quadrature.rs)
-integrates just the two corrections `d, k`. Add one to each mean and
-multiply by `θ`. Spheres need neither correction. For an `n`-node rule,
-Hermite interpolation at the nodes, each used twice, bounds the mean
-error of a function `g` by
+integrates the two corrections `d, k` for the inverse. Add one to each
+mean and multiply by `θ`. [Walks](#normalised-walks) first divide each
+integrand by its initial value. Spheres need neither correction.
+For an `n`-node rule, Hermite interpolation at the nodes, each used
+twice, bounds the mean error of a function `g` by
 
 ```text
 θ^(2n) max |g^(2n)| / ((2n)! Nₙ)      Nₙ = (2n+1) binom(2n,n)².
@@ -508,8 +509,8 @@ degree 10 cosine have remainders below `4 × 10⁻²⁰`. The nonconstant
 terms inside cosine and sinc sum in absolute value to less than 0.009.
 Allow 20 unit roundoffs times this sum for coefficients, squaring and
 Horner evaluation, then two roundings for the final sum and product.
-Use `5 × 10⁻¹⁶` per component plus the argument uncertainty. Walks keep
-compensated arithmetic at every node for their coordinate rounding test.
+Use `5 × 10⁻¹⁶` per component plus the argument uncertainty for the
+inverse. For walks retain the dependence of the sine error on the arc.
 
 #### Rounding the inverse integrals
 
@@ -544,7 +545,7 @@ K (32u + 2R + δc) + δ(e′²)
   The common radius covers these contributions with room for rounding
   the bound. The ball's absolute allowance covers subnormal errors.
 
-#### Accepting a solution
+#### Accepting an inverse solution
 
 For an inverse, screen out poles and differences above 7° latitude or
 40° longitude. Form `sin(β₂−β₁)` from the exact geodetic latitude
@@ -612,19 +613,83 @@ by parts and the two surface equations give
 The last inequality follows by integrating `d′` from zero and applying
 Cauchy–Schwarz. Hence the paths agree, including any shorter competitor.
 
-For a walk from a nonpolar point with `10⁻³⁰ ≤ distance/a ≤ 0.12`,
-two scalar Newton steps propose an arc. Evaluate both
-integrals there and take a bounded step `h = (ΔI₁ − distance/b)/D`.
-For residual magnitude at most `R` the true arc change is at most
-`R/0.97`. Since `|zz′| ≤ 1/2`, `|D′| < 0.03` and `|I₃″| < 0.02`.
-Taylor's theorem bounds the error in `arc − h` by
-`0.03 (R/0.97)² / (2 × 0.97)`. Even multiplying this by `|I₃′| < 1.04`
-and adding the second-order term for `I₃` costs less than `R²`.
-Widen both the arc and `ΔI₃ − h I₃′` by `R²`. When the destination
-lies across a pole, measure its longitude from the opposite meridian.
-Wrap before rounding and require both ends of each coordinate enclosure
-to round to the same binary64 value. This protects small offsets from
-Greenwich that could otherwise vanish in an addition of 180° or 360°.
+#### Normalised walks
+
+For a nonpolar start and `10⁻³⁰ ≤ distance/a ≤ 0.12`, reuse the
+reduced-latitude norm `N² = cos² φ₁ + c² sin² φ₁`. Since
+`z₀ = c sin φ₁/N`, we have `N D(0) = 1` for either sign of flattening.
+Divide each integrand by its value at the start. Both corrections now
+vanish there, so the error of the binary64 node calculations shrinks
+with the arc. Factoring the height difference avoids cancellation.
+
+```text
+E = e′² N²                q = c/(N+c)           J₀ = I₃′(0) = (1+c)(1−q)
+A = r₀² − z₀²             B = 2z₀r₀
+F(v) = z(v)² − z₀² = sin v (A sin v + B cos v)
+d(v) = N D(v) − 1 = E F(v)/(1 + √(1 + E F(v)))
+k(v) = I₃′(v)/J₀ − 1 = −q d(v)/(1 + q d(v)).
+```
+
+Retain the compensated goal `G = N distance/(ac)`. Use the midpoint
+for a first estimate when the leading limb of `G` is below 0.0005 and two
+Gauss nodes otherwise. Treat the resulting trial arc `t` as an exact
+binary64 number. Require `0 ≤ t < 0.125` and choose the quadrature order
+at `t`. Only the residual controls the error of the proposal. On a
+sphere both the arc and `ΔI₃` equal `distance/a` directly.
+
+Use hats for leading limbs and `δ` for their absolute error bounds.
+Require `δz₀ + δr₀ ≤ 4u`, `δE ≤ u`, `δq ≤ 2u` and an upper bound
+`L ≤ 0.043` on `|E|`. Widen each mean by
+
+```text
+P = |B̂| + t (ẑ₀² + r̂₀²) + 10⁻¹²
+M = (|r̂₀| + t) δz₀ + (|ẑ₀| + t) δr₀
+width = t [L (8u P + 0.6 M) + 0.4 P δE] + 1.03 K Cₙ t^(2n).
+```
+
+The [node error derivation](experiments/bounds/next/walk.md#mean-error)
+uses the unit upper bound for the squared amplitude `ρ² = z₀² + r₀²`.
+The implementation retains `ρ²`, which can be much smaller near an
+equatorial track. Indeed, `|A| ≤ ρ²` and forming `A` from the leading
+inputs costs at most `2.01u (ẑ₀² + r̂₀²)`. The error in either `ρ²` or
+`B` from replacing the inputs by their leading limbs is below `9u`.
+The floor in `P` covers these differences and the rounded products,
+so `|F(v)| ≤ v P` and `|F′(v)| ≤ 2P` throughout the trial.
+
+On this interval the sine and cosine errors at a fixed binary64
+argument `v` are below `2.06u v` and `1.17u`. The nonconstant sinc and
+cosine sums are below 0.00261 and 0.00783 respectively. Apply the
+20-unit allowance above, the Taylor tails and the final roundings.
+At the nodes, averaging absolute errors with the positive weights
+gives at most `t [L (4.9u P + 0.53 M) + 0.27 P δE]` for either
+correction before summation. Weight errors, products and additions
+cost less than `2.5u L P t`. The original quadrature remainders scale
+by `N` and `1/J₀`, both below 1.03. Ball widening covers the rounding
+of the bound and additive underflow.
+
+With bars denoting means over the trial, form the compensated residual
+`R = (t − G) + t d̄` and set `h = R/(1+d(t))`. At the endpoint the
+error in either correction is at most `t (24u L + δE) < 0.26u`.
+Since `|F(t)| ≤ t √(A²+B²) ≤ t`, we have `1+d(t) > 0.997`. Allow
+`1.02 δR + 6u upper(|R|)` for the binary64 step, including the rounded
+sum and quotient.
+
+Globally `|F′| ≤ 1`, `1+d > 0.97`, `|d′| < 0.023`, `|k′| < 0.013`
+and `|1+k| < 1.03`. The true arc lies within `|R|/0.97` of the trial.
+Taylor's theorem gives an arc remainder below
+`0.023 R²/(2 × 0.97³) < 0.015 R²`. For the normalised drift multiply
+this allowance by 1.03 and add `0.013 R²/(2 × 0.97²)`. Thus enclose
+
+```text
+θ   = t − h ± 0.015 R²
+ΔI₃ = J₀ [t (1 + k̄) − h (1 + k(t)) ± 0.025 R²].
+```
+
+When the destination lies across a pole, measure its longitude from
+the opposite meridian. Wrap before rounding. Require both ends of each
+coordinate enclosure to round to the same binary64 value. This protects
+small offsets from Greenwich that could otherwise vanish in an addition
+of 180° or 360°.
 
 ### Geodesic experiments
 
@@ -1224,12 +1289,21 @@ calculation.
    open.
 
    The [single-query study](experiments/bounds/README.md) led to a
-   [quadratic distance correction](#accepting-a-solution) and a tighter
+   [quadratic distance correction](#accepting-an-inverse-solution) and a tighter
    [quadrature bound](#short-integrals). Scalar and packed inverse queries
    share a longitude trial, compensated tangent, norm and final product.
-   Walks also compensate the integrals to resolve coordinate rounding.
+   That solver used compensated arithmetic at each walk quadrature node.
    The [measurements and accuracy checks](benchmarks/results/bounds/README.md)
    compare these changes against the vectorised solver at `e146574`.
+
+   A [follow-up study](experiments/bounds/next/README.md) compares
+   analytical bounds for walk integrals, rotations, output rounding
+   and the general inverse solver against `02fa29f`. It also derives
+   candidate remainders for longer walks and the short-edge area
+   correction. The [normalised walk](#normalised-walks) now uses the
+   amplitude of `z(v)` to tighten the study's error bound. The
+   [walk benchmarks](benchmarks/results/walks/README.md) compare the
+   two solvers, including the cost of retries.
 
 ### API decisions before switching callers
 

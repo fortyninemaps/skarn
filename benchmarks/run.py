@@ -24,6 +24,7 @@ LEGACY = "0f68fe81c1b577d78ee265010301dce92ba69148"
 INITIAL = "545b9d63d1becec23210b35cce014aef6df91fa1"
 SCALAR = "673697d2e6bd39b37f4e19e4bfe0c54bb6782705"
 VECTOR = "e146574da2d3697970a3184956b8f4259391cf78"
+BOUNDS = "02fa29f3b4959f2a9cc79f2c77a73169463c8e0e"
 PREVIOUS = "079121270361185ccc931be4450f6b221acd7e4e"
 
 
@@ -67,9 +68,9 @@ def build(side, tmp, native):
     # Only the untimed pass links the counting allocator and precision counters.
     if side != "legacy":
         run(*cargo, "--features", "bench-counters")
-    if side == "current" or (side == "initial" and native in (SCALAR, VECTOR)):
+    if side == "current" or (side == "initial" and native in (SCALAR, VECTOR, BOUNDS)):
         rustc += ["--cfg", "local_counter"]
-    if side == "current" or (side == "initial" and native == VECTOR):
+    if side == "current" or (side == "initial" and native in (VECTOR, BOUNDS)):
         rustc += ["--cfg", "vector_counter"]
     run(*rustc, "--cfg", "probe", "-o", base / "probe")
     return {
@@ -166,6 +167,8 @@ def main():
                           help="also measure the scalar edge solver at 673697d")
     versions.add_argument("--with-vector", action="store_const", dest="native", const=VECTOR,
                           help="also measure the solver before analytical bounds at e146574")
+    versions.add_argument("--with-bounds", action="store_const", dest="native", const=BOUNDS,
+                          help="also measure the solver before walk normalisation at 02fa29f")
     parser.add_argument("--edges", action="store_true",
                         help="select length and perimeter including the extended vertex sweep")
     parser.add_argument("--filter", default="", help="regular expression on operation/name")

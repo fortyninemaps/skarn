@@ -201,6 +201,31 @@ fn short_arcs_with_zero_longitude_or_zero_auxiliary_height() {
 }
 
 #[test]
+fn short_walks_round_both_coordinates_near_the_equator_and_poles() {
+    // Nearest binary64 coordinates from 256-bit elliptic integrals.
+    // The nearly eastward walks have small changes in reduced latitude.
+    // The polar walks turn rapidly in longitude near the opposite meridian.
+    let wgs = Spheroid::wgs84().flattening();
+    #[rustfmt::skip]
+    let walks = [
+        (0.02, point(0., 47.), 1., 15., point(3.4114913577803077e-6, 47.00013584860492)),
+        (wgs, point(-175., 89.99), 7., 3_200., point(-5.7239219348513055, 89.98123613435745)),
+        (-0.02, point(-175., 89.99), 1., 265_000., point(3.9958672840713088, 87.58193585205761)),
+        (-0.02, point(0., 0.), 30., 490_000., point(2.2039983059889305, 3.6634321460221297)),
+        (wgs, point(0., 0.), 73., 730_000., point(6.273513105015584, 1.9263213463426874)),
+        (0.02, point(-4., 3.), 88., 765_000., point(2.8784306200264074, 3.2266230297309995)),
+    ];
+    for (f, start, bearing, distance, end) in walks {
+        let spheroid = Spheroid::new(6_378_137., f).unwrap();
+        #[cfg(feature = "bench-counters")]
+        skarn::bench_counters::take_local();
+        assert_eq!(spheroid.walk(start, bearing, distance), Ok(end));
+        #[cfg(feature = "bench-counters")]
+        assert_eq!(skarn::bench_counters::take_local(), 1);
+    }
+}
+
+#[test]
 fn walk_preserves_small_offsets_from_the_opposite_meridian() {
     let s = Spheroid::sphere(1.).unwrap();
     for sign in [-1., 1.] {

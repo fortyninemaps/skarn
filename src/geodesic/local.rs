@@ -162,13 +162,14 @@ impl Model {
 
     // These inexpensive estimates only select trial points. Neither
     // their accuracy nor their convergence is assumed.
-    fn estimate(&self, z: f64, rate: f64, arc: f64, correction: impl Fn(f64) -> f64) -> f64 {
+    fn estimate_i3(&self, z: f64, rate: f64, arc: f64) -> f64 {
         let rule = Rule::for_arc(arc).nodes();
         let mut sum = 0.;
         for &(t, w) in rule {
             let (s, c) = small_rotation(t * arc);
             let h = z * c + rate * s;
-            sum += w * correction((1. + self.ep2.value * h * h).sqrt());
+            let d = (1. + self.ep2.value * h * h).sqrt();
+            sum += w * (self.b.value * (1. - d) / (1. + self.b.value * d));
         }
         arc * (1. + sum)
     }
@@ -188,9 +189,7 @@ impl Model {
             let norm = (east * east + north * north).sqrt();
             let arc = norm.asin();
             let rate = p.cos.value * north / norm;
-            let integral = self.estimate(p.sin.value, rate, arc, |d| {
-                self.b.value * (1. - d) / (1. + self.b.value * d)
-            });
+            let integral = self.estimate_i3(p.sin.value, rate, arc);
             guess = self.f.value * cc * s * (integral / norm);
             let residual = t - target - guess;
             let next = t - residual / (1. - self.f.value * cc);
@@ -200,17 +199,6 @@ impl Model {
             t = next;
         }
         guess
-    }
-
-    fn arc_guess(&self, z: f64, rate: f64, target: f64) -> f64 {
-        let e = self.ep2.value;
-        let mut t = target / (1. + e * z * z).sqrt();
-        for _ in 0..2 {
-            let (s, c) = small_rotation(t);
-            let h = z * c + rate * s;
-            t -= (self.estimate(z, rate, t, |d| d - 1.) - target) / (1. + e * h * h).sqrt();
-        }
-        t
     }
 }
 
@@ -257,8 +245,9 @@ fn series<T: Lanes>(x: Ball<T>, n: usize) -> (Ball<T>, Ball<T>) {
     (x * (one + xx * s).widen(err), (one + xx * c).widen(err))
 }
 
-// At quadrature nodes |x| < 0.126. Allow 5e-16 per component.
-// Scalar proposals may use this polynomial on a wider range.
+// At quadrature nodes |x| < 0.126. Walks use the tighter sine error
+// proportional to |x| derived in ALGO.md. Scalar proposals may use
+// this polynomial on a wider range.
 #[cfg_attr(not(debug_assertions), inline(always))]
 fn small_rotation<T: Lanes>(x: T) -> (T, T) {
     let (s, c) = corrections(x * x);
@@ -462,29 +451,12 @@ impl Spheroid {
         let (dm, de) = libm::frexp(distance);
         let m = Model::new(self.flattening())?;
         let target = exact(libm::scalbn(dm, de - ae)).div(exact(am) * m.b)?;
-        let (p, _) = m.latitude(start.latitude, rotation)?;
+        let (p, norm) = m.latitude(start.latitude, rotation)?;
         let heading = rotation(radians(exact(bearing % 360.))?)?;
         let rate = p.cos * heading.cos;
-        let t = m.arc_guess(p.sin.value, rate.value, target.value);
-        if !(0.0..0.125).contains(&t) {
-            return None;
-        }
-        let arc = exact(t);
-        let (i1, i3) = m.walk_integrals(p.sin, rate, arc)?;
-        let trial = rotation(arc)?;
-        let h = p.sin * trial.cos + rate * trial.sin;
-        let d = (ONE + m.ep2 * h * h).sqrt()?;
-        let residual = i1 - target;
-        let step = residual.div(d)?;
-        let r = residual.upper();
-        // One bounded Newton step corrects both integrals. The slope of
-        // I₁ exceeds 0.97 and both second derivatives are below 0.03.
-        let allowance = r * r;
-        let a = rotation((arc - step).widen(allowance))?;
-        let drift = m.f
-            * p.cos
-            * heading.sin
-            * (i3 - step * (ONE + m.b).div(ONE + m.b * d)?).widen(allowance);
+        let (angle, i3) = m.walk_arc(p.sin, rate, norm, target)?;
+        let a = rotation(angle)?;
+        let drift = m.f * p.cos * heading.sin * i3;
         let north = heading.cos * a.sin;
         let x = p.cos * a.cos - p.sin * north;
         let y = heading.sin * a.sin;
@@ -554,7 +526,7 @@ mod tests {
     #[test]
     fn rotation_enclosures_cover_series_transitions_and_quadrants() {
         for x in [
-            0., 0.000999, 0.001, 0.125, 0.12999, 0.13, 0.7855, 1.58, 3.13, 6.27,
+            0., 1e-30, 2.4e-8, 0.000999, 0.001, 0.125, 0.12999, 0.13, 0.7855, 1.58, 3.13, 6.27,
         ] {
             for x in [x, -x] {
                 let r = rotation(exact(x)).unwrap();
@@ -563,9 +535,11 @@ mod tests {
                 assert!(r.cos.interval().unwrap().encloses(&angle.cos));
                 if x.abs() <= 0.125 {
                     let (s, c) = small_rotation(x);
-                    let pad = Reference::from(5e-16);
-                    assert!(Reference::from(s).widen(&pad).encloses(&angle.sin));
-                    assert!(Reference::from(c).widen(&pad).encloses(&angle.cos));
+                    let u = f64::EPSILON * 0.5;
+                    let ds = Reference::from(2.06 * u * x.abs());
+                    let dc = Reference::from(1.17 * u);
+                    assert!(Reference::from(s).widen(&ds).encloses(&angle.sin));
+                    assert!(Reference::from(c).widen(&dc).encloses(&angle.cos));
                 }
             }
         }
