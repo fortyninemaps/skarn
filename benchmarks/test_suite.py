@@ -83,9 +83,12 @@ class BenchmarkTests(unittest.TestCase):
         self.assertNotIn("speedup", row)
 
     def test_retries_count_solves_once_even_across_multiple_tiers(self):
-        counts = diagnostics((0, 0, 4, 2, 2, 1, 3), True)
+        counts = diagnostics((0, 0, 4, 2, 2, 1, 3, 1), True)
         self.assertEqual(counts["retry_pct"], 75)
-        self.assertEqual(diagnostics((0,) * 7, True)["retry_pct"], "")
+        self.assertEqual(counts["local"], 1)
+        self.assertEqual(diagnostics((0,) * 8, True)["retry_pct"], "")
+        with self.assertRaises(ValueError):
+            diagnostics((0, 0, 4, 2, 2, 1, 3, 2), True)
 
 
 if __name__ == "__main__":

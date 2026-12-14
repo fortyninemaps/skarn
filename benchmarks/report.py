@@ -101,13 +101,13 @@ def comparison(case, row, baseline="legacy"):
 def diagnostics(data, current):
     if not data:
         return {}
-    calls, size, binary, double, wide, extended, retried = data
+    calls, size, solves, double, wide, extended, retried, local = data
     counts = {"allocations": calls, "bytes": size}
     if current:
-        if not (double <= retried <= binary and extended <= wide <= retried):
+        if not (double <= retried <= solves - local and extended <= wide <= retried):
             raise ValueError(f"inconsistent retry counts {data}")
-        counts.update(solves=binary, double=double, wide=wide, extended=extended,
-                      retried=retried, retry_pct=round(100 * retried / binary, 3) if binary else "")
+        counts.update(solves=solves, local=local, double=double, wide=wide, extended=extended,
+                      retried=retried, retry_pct=round(100 * retried / solves, 3) if solves else "")
     return counts
 
 
@@ -155,7 +155,7 @@ def tables(rows, *, speedups=False):
     lines = ["# Median microseconds per call", ""]
     if speedups:
         lines += [
-            "Parentheses show original native time divided by current time for matching successes.",
+            "Parentheses show native baseline time divided by current time for matching successes.",
             "A value above 1× means the optimisation reduced latency.",
         ]
     elif "legacy_status" in rows[0]:

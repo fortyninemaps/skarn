@@ -2,6 +2,7 @@
 use std::cell::Cell;
 
 thread_local! {
+    static LOCAL: Cell<u64> = const { Cell::new(0) };
     static COUNTS: Cell<[u64; 5]> = const { Cell::new([0; 5]) };
 }
 
@@ -19,8 +20,18 @@ pub(crate) fn attempt<T: crate::numeric::Endpoint>(first_retry: bool) {
     COUNTS.set(counts);
 }
 
-/// Attempts at binary64, double-double, 128 and 256 bits, then solves
-/// that needed at least one retry.
+/// Total solves, retries at double-double, 128 and 256 bits, then solves
+/// that needed at least one retry. The first pass includes local solves
+/// with a compensated centre and binary64 radius.
 pub fn take() -> [u64; 5] {
     COUNTS.replace([0; 5])
+}
+
+pub(crate) fn local() {
+    LOCAL.set(LOCAL.get() + 1);
+}
+
+/// Short-arc solves that passed the accuracy checks.
+pub fn take_local() -> u64 {
+    LOCAL.replace(0)
 }

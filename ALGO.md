@@ -16,6 +16,7 @@ error bounds settle the question.
 Jump to the [implementation plan](#implementation-plan),
 [point query API](#api-decisions-before-switching-callers),
 [precision rules](#when-can-skarn-give-an-answer),
+[short arcs](#short-arcs-for-point-queries),
 [geodesic experiments](#geodesic-experiments),
 [polar experiment](#polar-experiment) or
 [finite arcs](#finite-arcs-and-issue-003).
@@ -175,10 +176,11 @@ flattening range grows.
 
 ### Angles and paths
 
-Reduce degrees by quadrants before converting to radians. Carry the low
-part of longitude differences through reduction, especially near 0° and
-180°. Evaluate latitude near a pole from `90° − |latitude|`. Treat cardinal
-angles exactly. Use dimensionless lengths internally and check the final
+In the general solver reduce degrees by quadrants before converting
+to radians. Carry the low part of longitude differences through
+reduction, especially near 0° and 180°. Evaluate latitude near a pole
+from `90° − |latitude|`. Treat cardinal angles exactly. Use dimensionless
+lengths internally and check the final
 scaling by `a` or `a²` for overflow and underflow.
 
 On a sphere use unit vectors, the oriented great-circle plane and
@@ -309,8 +311,8 @@ own remainder bound.
 
 ### Shortening the solves
 
-For ordinary inverses use Simpson's rule on the auxiliary great circle
-to estimate the longitude correction. Iterate this estimate five times
+The general inverse solver uses Simpson's rule on the auxiliary great
+circle to estimate the longitude correction. Iterate this estimate five times
 in binary64. For direct walks take two approximate Newton steps using
 the same rule on `D`. These candidates must lie in the bracket. All
 residuals used for a decision come from the bounded moment recurrence.
@@ -347,6 +349,128 @@ at most `r`. The north components depend on `1−cos t` and change by
 at most `r min(1,x+r)`. Widen by these amounts before testing the
 outputs. If the window test fails, use the general interval Newton
 test. The fixed-point retries always use the general test.
+
+### Short arcs for point queries
+
+[Ordinary point queries](src/geodesic/local.rs) try a shorter calculation
+before the general solver. This also applies to edge lengths. Test for
+equal positions first, including different longitudes at the same pole.
+The point queries return zeros there and a zero-length edge is invalid.
+A stored track, buffer vertex or area integral still uses the general
+line or edge calculation. A failed check restarts from the original
+inputs. The distance and direction of a combined inverse must pass together.
+
+#### Arithmetic and angles
+
+A [ball](src/numeric/ball.rs) stores a normalised double-double centre
+and one absolute error radius. It avoids computing the same correction
+at two endpoints. Use the [rounding analysis](#rounding-the-double-double-correction)
+above for the centre. TwoSum normalises it without loss. In addition,
+the sum of the low terms and the tail costs at most
+`4u (|tail| + |α| + |β|) < 12u² (|a| + |b|)` for normal inputs.
+The other corrections cost less than `15u² |h|`. Add `10⁻³⁰` times
+the respective scale, over `64u²`, to the propagated uncertainty.
+
+For centres `A, B` with radii `r, s`, propagate
+
+```text
+sum or difference   r + s
+product             |A| s + |B| r + rs
+quotient            (r + |A/B| s) / (B − s)
+square root         r / √A
+```
+
+Require the leading denominator or radicand to exceed twice its radius
+plus `10⁻⁶⁰`. This also keeps subtraction in the quotient bound well
+conditioned. Use leading limbs in these estimates and inflate the
+result by `1 + 32 ε`, where `ε = 2u`. Each leading limb differs from
+its centre by at most one unit roundoff relative to that limb. Even in
+the quotient the denominator loses at most twice that, and the formula
+uses fewer than ten rounded operations on nonnegative terms. Include
+an absolute `10⁻²⁰⁰` before inflation to cover subnormal rounding, even
+after division by `10⁻⁶⁰`. Work in dimensionless quantities and pass
+finite enclosures to the usual interval rounding and range checks.
+
+Reduce rotations by a multiple of π/2, keeping the low part of π.
+For `|x| < 0.001, 0.13, 0.8` retain respectively 3, 7, 11 nonconstant
+terms of the cosine and sinc series. The next term bounds each tail
+by `10⁻²⁴`. Retain the first 1, 2, 4 terms in compensated arithmetic.
+Evaluate the remaining polynomial in `y = x²` in binary64. If `A` is the
+magnitude of its leading (lowest order) cosine coefficient, successive
+coefficients decrease by at least a factor of ten. The derivative of
+either polynomial on `|y| ≤ 1` is bounded by
+`A Σ j 0.1^j < A`. Allow `A` times the uncertainty in the leading limb
+of `y`, plus `10⁻¹⁴ A` for coefficient rounding and up to seven Horner
+steps on terms of total magnitude below `1.12 A`.
+
+For the angle of a vector, use the platform atan2 only as a proposal.
+Rotate back, require a positive dot product and divide the cross product
+by the dot product. For the resulting tangent `|t| ≤ 10⁻⁹`, add `t`
+with error at most `|t|³`. The result is an angle modulo a full turn.
+
+#### Short integrals
+
+Write `c = 1−f`, `e′² = f(2−f)/c²`. At arc offset `s`, use
+
+```text
+z(s) = sin β₁ cos s + cos β₁ cos α₁ sin s
+x = e′² z²           D−1 = x/(1+D)           I₃′−1 = −c(D−1)/(1+cD).
+```
+
+For an arc of magnitude `θ ≤ 1/8` integrate only these corrections
+with Gauss–Legendre quadrature. Add one to each mean and multiply by
+the arc. The sphere needs neither correction. The sinusoid has amplitude
+at most one. In a complex disc of radius one about any real offset,
+`|z| ≤ cosh(1)`, so `|x| < 0.101`. The principal root is analytic with
+real part at least `√0.899`. Hence `|D−1| < 0.052` and `|I₃′−1| < 0.028`.
+Cauchy's estimate bounds each derivative of order `2n` divided by
+`(2n)!` by 0.06. The Gaussian mean error is bounded by
+
+```text
+0.06 θ^(2n) / ((2n + 1) binom(2n,n)²).
+```
+
+The last factor is the squared integral norm of the monic shifted
+Legendre polynomial. It follows by integrating the Hermite interpolation
+remainder at the nodes, each used twice. Use `4 × 10⁻⁴ θ⁴` for two nodes
+below `10⁻⁴` radians and `10⁻⁷ θ¹⁰` for five nodes otherwise.
+
+Enclose tabulated nodes and weights to `10⁻¹⁶` absolute. At each node
+the leading argument has magnitude below 0.126. Degree 11 sine and
+degree 10 cosine have remainders below `4 × 10⁻²⁰`. The nonconstant
+terms inside the cosine and sinc polynomials sum in absolute value to
+less than 0.009. Allow 20 unit roundoffs times this sum for coefficients,
+squaring and Horner evaluation, then two roundings for the final sum
+and product. Use `5 × 10⁻¹⁶` per component plus the argument uncertainty.
+
+#### Accepting a solution
+
+For an inverse, screen out poles and differences above 7° latitude or
+40° longitude. These inexpensive filters only choose when to try the
+calculation. Form `sin(β₂−β₁)` from the exact geodetic latitude
+difference and the two normalisation factors. Up to four scalar iterations
+propose the auxiliary longitude correction `g`. At the trial longitude
+`t = Δλ + g` the residual is `g − f sin α₀ ΔI₃`. This retains the low
+part of the input even when the residual is tiny. Apply the
+[near-side derivative bound](#shortening-the-solves) after reflecting
+westward paths. Require `|t| ≤ 0.8`, `r = 2 max |residual| ≤ 0.01` and
+a window that excludes zero. For an exact meridian use the known root
+zero. The arc cap gives `cos θ > r`. Widen the normalised length and
+each unnormalised tangent component by `r`.
+
+For a walk from a nonpolar point with `10⁻³⁰ ≤ distance/a ≤ 0.12`,
+two scalar Newton steps propose an arc. Evaluate both
+integrals there and take a bounded step `h = (ΔI₁ − distance/b)/D`.
+For residual magnitude at most `R` the true arc change is at most
+`R/0.97`. Since `|zz′| ≤ 1/2`, `|D′| < 0.03` and `|I₃″| < 0.02`.
+Taylor's theorem bounds the error in `arc − h` by
+`0.03 (R/0.97)² / (2 × 0.97)`. Even multiplying this by `|I₃′| < 1.04`
+and adding the second-order term for `I₃` costs less than `R²`.
+Widen both the arc and `ΔI₃ − h I₃′` by `R²`. When the destination
+lies across a pole, measure its longitude from the opposite meridian.
+Wrap before rounding and require both ends of each coordinate enclosure
+to round to the same binary64 value. This protects small offsets from
+Greenwich that could otherwise vanish in an addition of 180° or 360°.
 
 ### Geodesic experiments
 
@@ -857,7 +981,8 @@ the scaled mantissa normal and the quadrant count exactly representable.
 More extreme ratios raise a precision error.
 
 Point queries and edge lengths use the [native kernel](src/geodesic/mod.rs).
-The [integrals](src/geodesic/series.rs) use maximum degrees 12, 21, 25
+After the [short arc check](#short-arcs-for-point-queries), the general
+[integrals](src/geodesic/series.rs) use maximum degrees 12, 21, 25
 and 50 at the four arithmetic levels. For `|k²| < 1/128` the corresponding
 degrees are 8, 14, 18 and 37. The [line](src/geodesic/line.rs) shares
 its frame and constants across the direct solve. Subsegments retain the
@@ -937,7 +1062,9 @@ calculation.
    and topological differences, and expected error paths. The
    [first optimisation pass](benchmarks/results/optimised/README.md)
    adds the native baseline at `545b9d6` and records the remaining
-   costs. A clean installation of the measured Linux wheel passed the
+   costs. The [point query pass](benchmarks/results/points/README.md)
+   compares the short arc solver with the preceding build at `0791212`.
+   A clean installation of the measured Linux wheel passed the
    Python suite. The workspace's normal and build dependencies exclude
    GeographicLib. Testing other platforms and further optimisation remain
    open.

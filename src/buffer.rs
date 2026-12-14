@@ -87,7 +87,9 @@ impl<'a> Buffer<'a> {
     }
 
     fn offset(&self, origin: Point, bearing: f64) -> Result<Point, Error> {
-        let p = self.spheroid.walk(origin, bearing, self.radius)?;
+        // Sample with the same general line solver as corridor stations.
+        // Changing even one rounded vertex can alter a very small buffer.
+        let (p, _) = self.spheroid.direct(origin, bearing, self.radius)?;
         self.spheroid.solve(Offset {
             origin,
             bearing,

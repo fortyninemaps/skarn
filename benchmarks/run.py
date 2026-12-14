@@ -22,16 +22,17 @@ ROOT = HERE.parent
 TARGET = Path(os.environ.get("CARGO_TARGET_DIR", ROOT / "target")).resolve() / "benchmarks"
 LEGACY = "0f68fe81c1b577d78ee265010301dce92ba69148"
 INITIAL = "545b9d63d1becec23210b35cce014aef6df91fa1"
+PREVIOUS = "079121270361185ccc931be4450f6b221acd7e4e"
 
 
-def build(side, tmp):
+def build(side, tmp, native):
     """Never change the checkout, install a wheel or share compiled artifacts."""
-    base = TARGET / side
+    base = TARGET / (native[:7] if side == "initial" else side)
     base.mkdir(parents=True, exist_ok=True)
     source = ROOT
     if side != "current":
         source = base
-        revision = {"initial": INITIAL, "legacy": LEGACY}[side]
+        revision = {"initial": native, "legacy": LEGACY}[side]
         archive = subprocess.check_output([
             "git", "archive", "--format=zip", revision, "--",
             "Cargo.toml", "Cargo.lock", "src", "python", "pyproject.toml", "README.md",
@@ -64,6 +65,8 @@ def build(side, tmp):
     # Only the untimed pass links the counting allocator and precision counters.
     if side != "legacy":
         run(*cargo, "--features", "bench-counters")
+    if side == "current":
+        rustc += ["--cfg", "local_counter"]
     run(*rustc, "--cfg", "probe", "-o", base / "probe")
     return {
         "rust": ([base / "timer"], env),
@@ -131,7 +134,7 @@ def metadata(selected, options):
                 *ROOT.glob("src/**/*.rs"), *ROOT.glob("python/src/**/*.rs"),
             ]))).hexdigest(),
         "baseline": None if options.current_only else LEGACY,
-        "initial": INITIAL if options.with_initial else None,
+        "initial": options.native,
         "inputs_sha256": hashlib.sha256(inputs.encode()).hexdigest(),
         "cases": len(selected),
         "cpu": cpu,
@@ -150,8 +153,10 @@ def main():
     parser.add_argument("--check", action="store_true", help="check all results without timing")
     versions = parser.add_mutually_exclusive_group()
     versions.add_argument("--current-only", action="store_true", help="skip historical revisions")
-    versions.add_argument("--with-initial", action="store_true",
-                          help="also measure the native implementation before optimisation")
+    versions.add_argument("--with-initial", action="store_const", dest="native", const=INITIAL,
+                          help="also measure the original native implementation at 545b9d6")
+    versions.add_argument("--with-previous", action="store_const", dest="native", const=PREVIOUS,
+                          help="also measure the native solver before the short-arc work at 0791212")
     parser.add_argument("--filter", default="", help="regular expression on operation/name")
     parser.add_argument("--samples", type=int, default=7, help="timed batches per case")
     parser.add_argument("--target-ms", type=int, default=8, help="minimum calibration time")
@@ -170,10 +175,10 @@ def main():
         options.samples = 0
     info = metadata(selected, options)
     sides = ("current",) if options.current_only else ("current", "legacy")
-    if options.with_initial:
+    if options.native:
         sides += ("initial",)
     with tempfile.TemporaryDirectory() as tmp:
-        commands = {side: build(side, Path(tmp)) for side in sides}
+        commands = {side: build(side, Path(tmp), options.native) for side in sides}
         if options.cpu is not None:
             os.sched_setaffinity(0, {options.cpu})
         results = measure(commands, selected, options.samples, options.target_ms * 1_000_000)

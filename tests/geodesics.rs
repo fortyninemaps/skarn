@@ -36,6 +36,133 @@ fn local_inverse_matches_elliptic_integrals_across_scales() {
 }
 
 #[test]
+fn short_arcs_match_elliptic_integrals_on_each_side_of_the_quadrature_switch() {
+    // 280-bit references computed from the binary64 inputs. The first
+    // two pairs straddle 10⁻⁴ radians. The last pairs cross the date line.
+    let wgs = Spheroid::wgs84().flattening();
+    for (f, a, b, length, bearing) in [
+        (
+            wgs,
+            point(1., 37.),
+            point(1.004, 37.003),
+            487.4511796735679,
+            46.91965517190945,
+        ),
+        (
+            wgs,
+            point(1., 37.),
+            point(1.008, 37.006),
+            974.8922564478621,
+            46.917882691527005,
+        ),
+        (
+            0.02,
+            point(179., 83.),
+            point(-148., 85.),
+            443523.3720702286,
+            44.1857338509228,
+        ),
+        (
+            -0.02,
+            point(-179., -81.),
+            point(153., -83.),
+            471696.00965890253,
+            229.41156261654405,
+        ),
+    ] {
+        let s = Spheroid::new(6_378_137., f).unwrap();
+        let (d, az) = s.inverse(a, b).unwrap();
+        assert_close(d, length, 16. * f64::EPSILON * length);
+        assert_close(az, bearing, 1e-13);
+        assert_eq!(s.distance(a, b), Ok(d));
+        assert_eq!(s.bearing(a, b), Ok(az));
+    }
+
+    for (f, start, az, distance, end) in [
+        (
+            0.02,
+            point(12., -8.),
+            15.,
+            500.,
+            point(12.00117346734721, -7.99548777230892),
+        ),
+        (
+            0.02,
+            point(12., -8.),
+            15.,
+            700.,
+            point(12.001642847298719, -7.99368287863837),
+        ),
+        (
+            wgs,
+            point(179.99, 7.5),
+            83.,
+            540000.,
+            point(-175.1474217433974, 8.067518454598256),
+        ),
+        (
+            -0.02,
+            point(108., 67.),
+            -481.,
+            400000.,
+            point(100.59150270041384, 64.94604942525974),
+        ),
+        (
+            0.02,
+            point(25., 89.),
+            23.,
+            250000.,
+            point(165.03593564356595, 88.6613476497812),
+        ),
+        (
+            -0.02,
+            point(-20., 89.5),
+            265.,
+            750000.,
+            point(-100.90023982673084, 83.06844638109649),
+        ),
+    ] {
+        let p = Spheroid::new(6_378_137., f)
+            .unwrap()
+            .walk(start, az, distance)
+            .unwrap();
+        assert_close(p.longitude(), end.longitude(), 1e-13);
+        assert_close(p.latitude(), end.latitude(), 1e-13);
+    }
+}
+
+#[test]
+fn walk_preserves_small_offsets_from_the_opposite_meridian() {
+    let s = Spheroid::sphere(1.).unwrap();
+    for sign in [-1., 1.] {
+        let p = s.walk(point(-180., 89.), sign * 1e-14, 0.04).unwrap();
+        assert_close(p.longitude(), -sign * 1.7737721814186065e-14, 1e-27);
+        assert_close(p.latitude(), 88.70816881947671, 1e-13);
+    }
+}
+
+#[cfg(feature = "bench-counters")]
+#[test]
+fn normal_point_queries_take_the_short_path_and_antipodes_do_not() {
+    use skarn::bench_counters;
+    let s = Spheroid::wgs84();
+    let (a, b) = (point(-123., 49.), point(-121., 51.));
+    bench_counters::take();
+    bench_counters::take_local();
+    let (d, az) = s.inverse(a, b).unwrap();
+    s.distance(a, b).unwrap();
+    s.bearing(a, b).unwrap();
+    s.walk(a, az, d).unwrap();
+    assert_eq!(bench_counters::take_local(), 4);
+    assert_eq!(bench_counters::take(), [4, 0, 0, 0, 0]);
+    assert_eq!(
+        s.inverse(a, point(57., -49.)),
+        Err(Error::AmbiguousGeodesic)
+    );
+    assert_eq!(bench_counters::take_local(), 0);
+}
+
+#[test]
 fn wgs84_nearly_antipodal() {
     // Wellington to Salamanca, from GeographicLib's inverse example.
     // https://geographiclib.sourceforge.io/html/python/examples.html

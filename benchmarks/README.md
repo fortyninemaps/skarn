@@ -1,6 +1,6 @@
 # Fixed geodesic benchmarks
 
-[First optimisation pass](results/optimised/README.md) · [Original run](results/README.md)
+[Point queries](results/points/README.md) · [First optimisation pass](results/optimised/README.md) · [Original run](results/README.md)
 
 The suite runs the same cases through Skarn's public Rust API and through
 release Python wheels. The comparison uses Skarn at `0f68fe8`, which depends
@@ -34,6 +34,14 @@ in the same run. This requires both commits locally. To reproduce the
 
 ```sh
 python benchmarks/run.py --with-initial --cpu 1 --samples 9 --target-ms 8
+```
+
+For the [point query comparison](results/points/README.md) use
+`--with-previous` to select the native solver at `0791212` instead.
+Both options keep the GeographicLib-backed baseline in the same run.
+
+```sh
+python benchmarks/run.py --with-previous --cpu 1 --samples 9 --target-ms 8
 ```
 
 Select an available logical CPU or omit `--cpu` to let the OS schedule
@@ -138,20 +146,23 @@ failures and numerical differences remain visible. Only successful,
 matching pairs receive a `ratio`, calculated as Skarn time divided by
 historical time. Values above one mean Skarn took longer.
 
-With `--with-initial`, the original native solver must also pass Skarn's
-reference checks. The same tight numerical limits apply to comparisons
-between the two native builds, including geometry summaries. An unexpected
+With `--with-initial` or `--with-previous`, the selected native baseline
+must also pass Skarn's reference checks. The same tight numerical limits
+apply between the two native builds, including geometry summaries. An unexpected
 difference fails the run. `initial_comparison` records the outcome. For matching
-successes, `speedup` is **initial time divided by current time**. Values
+successes, `speedup` is **native baseline time divided by current time**. Values
 above one mean an improvement. The driver writes these comparisons to
 `speedups.md` alongside the historical comparison in `tables.md`.
 Expected errors have neither timing ratio.
 
 Each CSV row identifies an operation, case, scale and API. The `current_`
-and `legacy_` fields (and optionally `initial_`) give result summaries,
-statuses, median nanoseconds
-per call, calls per second, median absolute deviation as a percentage of
+and `legacy_` fields (and `initial_` for the optional native baseline)
+give result summaries, statuses, median nanoseconds per call, calls per
+second, median absolute deviation as a percentage of
 the median, calls per batch and space-separated raw batch times in
 nanoseconds. Rust rows also contain allocation counts and bytes. For Skarn,
-`solves`, `double`, `wide` and `extended` count attempts at binary64,
-double-double, 128 and 256 bits respectively.
+`solves` counts all first attempts. The `local` subset succeeded with a
+compensated centre and a binary64 error radius on a short arc. The other
+solves start the general calculation with binary64 interval endpoints.
+`double`, `wide` and `extended` count retries with double-double, 128-bit
+and 256-bit interval endpoints. A local success never counts as a retry.

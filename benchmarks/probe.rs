@@ -38,19 +38,24 @@ unsafe impl GlobalAlloc for Allocator {
     }
 }
 
-pub fn take() -> [u64; 7] {
+pub fn take() -> [u64; 8] {
     #[cfg(legacy)]
     let tiers = [0; 5];
     #[cfg(not(legacy))]
     let tiers = skarn::bench_counters::take();
-    let [binary, double, wide, extended, retried] = tiers;
+    let [solves, double, wide, extended, retried] = tiers;
+    #[cfg(local_counter)]
+    let local = skarn::bench_counters::take_local();
+    #[cfg(not(local_counter))]
+    let local = 0;
     [
         CALLS.swap(0, Relaxed),
         BYTES.swap(0, Relaxed),
-        binary,
+        solves,
         double,
         wide,
         extended,
         retried,
+        local,
     ]
 }

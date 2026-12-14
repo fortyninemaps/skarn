@@ -3,6 +3,7 @@
 mod area;
 mod inverse;
 mod line;
+mod local;
 mod series;
 pub(crate) mod topology;
 
@@ -47,6 +48,11 @@ impl Models {
     ) -> Result<P::Output, Error> {
         #[cfg(feature = "bench-counters")]
         crate::bench_counters::attempt::<f64>(false);
+        if let Some(value) = problem.local(self.flattening(), scale) {
+            #[cfg(feature = "bench-counters")]
+            crate::bench_counters::local();
+            return Ok(value);
+        }
         let mut result = problem.evaluate(&self.binary, scale);
         if limit > Budget::Binary64 && matches!(result, Err(Failure::Retry(_))) {
             #[cfg(feature = "bench-counters")]
@@ -81,6 +87,9 @@ impl Models {
 pub(crate) trait Problem {
     const NAME: &'static str;
     type Output;
+    fn local(&self, _f: f64, _scale: Scale) -> Option<Self::Output> {
+        None
+    }
     fn evaluate<T: Endpoint>(&self, model: &Model<T>, scale: Scale) -> Attempt<Self::Output>;
 }
 
@@ -138,6 +147,12 @@ impl<T: Endpoint> Inverse<T> {
 }
 
 impl Shortest {
+    // Resolve the exact identity before choosing a solver or scaling
+    // a length. A pair of equal points has different semantics as an edge.
+    fn distinct(start: Point, end: Point) -> Option<Self> {
+        (!start.same_position(end)).then_some(Self { start, end })
+    }
+
     fn solve<T: Endpoint>(&self, model: &Model<T>) -> Attempt<Inverse<T>> {
         let Self { start, end } = *self;
         if start.same_position(end) {
@@ -171,6 +186,10 @@ struct EdgeLength(Shortest);
 impl Problem for Distance {
     const NAME: &'static str = "geodesic distance";
     type Output = f64;
+
+    fn local(&self, f: f64, scale: Scale) -> Option<Self::Output> {
+        self.0.local(f)?.length(scale)
+    }
 
     fn evaluate<T: Endpoint>(&self, model: &Model<T>, scale: Scale) -> Attempt<f64> {
         match self.0.solve(model) {
@@ -206,6 +225,10 @@ impl Problem for Bearing {
     const NAME: &'static str = "geodesic bearing";
     type Output = f64;
 
+    fn local(&self, f: f64, _scale: Scale) -> Option<Self::Output> {
+        self.0.local(f)?.bearing()
+    }
+
     fn evaluate<T: Endpoint>(&self, model: &Model<T>, _: Scale) -> Attempt<f64> {
         self.0.directed(model, Error::AmbiguousGeodesic)?.bearing()
     }
@@ -214,6 +237,11 @@ impl Problem for Bearing {
 impl Problem for DistanceAndBearing {
     const NAME: &'static str = "geodesic inverse";
     type Output = (f64, f64);
+
+    fn local(&self, f: f64, scale: Scale) -> Option<Self::Output> {
+        let solution = self.0.local(f)?;
+        Some((solution.length(scale)?, solution.bearing()?))
+    }
 
     fn evaluate<T: Endpoint>(&self, model: &Model<T>, scale: Scale) -> Attempt<Self::Output> {
         let route = self.0.directed(model, Error::AmbiguousGeodesic)?;
@@ -225,6 +253,10 @@ impl Problem for DistanceAndBearing {
 impl Problem for EdgeLength {
     const NAME: &'static str = "geodesic edge length";
     type Output = f64;
+
+    fn local(&self, f: f64, scale: Scale) -> Option<Self::Output> {
+        self.0.local(f)?.length(scale)
+    }
 
     fn evaluate<T: Endpoint>(&self, model: &Model<T>, scale: Scale) -> Attempt<f64> {
         match self.0.directed(model, Error::AmbiguousSegment)? {
@@ -270,14 +302,14 @@ impl Spheroid {
     /// Shortest distance in metres. This is unique even when several
     /// geodesics attain it.
     pub fn distance(&self, start: Point, end: Point) -> Result<f64, Error> {
-        self.solve(Distance(Shortest { start, end }))
+        Shortest::distinct(start, end).map_or(Ok(0.), |path| self.solve(Distance(path)))
     }
 
     /// Initial bearing in degrees clockwise from north. Coincident positions
     /// return zero. Distinct positions with multiple shortest paths return
     /// [Error::AmbiguousGeodesic].
     pub fn bearing(&self, start: Point, end: Point) -> Result<f64, Error> {
-        self.solve(Bearing(Shortest { start, end }))
+        Shortest::distinct(start, end).map_or(Ok(0.), |path| self.solve(Bearing(path)))
     }
 
     /// Follows a geodesic from `start` for `distance` metres, starting at
@@ -291,6 +323,14 @@ impl Spheroid {
         if !distance.is_finite() || distance < 0.0 {
             return Err(Error::InvalidDistance);
         }
+        if let Some(point) = self.local_walk(start, bearing, distance) {
+            #[cfg(feature = "bench-counters")]
+            {
+                crate::bench_counters::attempt::<f64>(false);
+                crate::bench_counters::local();
+            }
+            return Ok(point);
+        }
         self.direct(start, bearing, distance)
             .map(|(point, _)| point)
     }
@@ -298,11 +338,13 @@ impl Spheroid {
     /// Return distance and bearing in a single solve. Coincident positions
     /// return (0, 0). A tie has a distance but no unique bearing.
     pub fn inverse(&self, start: Point, end: Point) -> Result<(f64, f64), Error> {
-        self.solve(DistanceAndBearing(Shortest { start, end }))
+        Shortest::distinct(start, end)
+            .map_or(Ok((0., 0.)), |path| self.solve(DistanceAndBearing(path)))
     }
 
     pub(crate) fn edge_length(&self, start: Point, end: Point) -> Result<f64, Error> {
-        self.solve(EdgeLength(Shortest { start, end }))
+        let path = Shortest::distinct(start, end).ok_or(Error::CoincidentEndpoints)?;
+        self.solve(EdgeLength(path))
     }
 
     pub(crate) fn track(&self, start: Point, end: Point) -> Result<Track, Error> {

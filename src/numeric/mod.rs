@@ -2,6 +2,7 @@
 //! failures are retryable. Errors in the inputs or output range propagate.
 
 mod angle;
+pub(crate) mod ball;
 mod double;
 mod interval;
 
