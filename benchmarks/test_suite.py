@@ -2,7 +2,7 @@
 
 import unittest
 
-from cases import PROFILES, cases
+from cases import PROFILES, cases, edge_cases
 from report import Measurement, diagnostics, record, status, tables
 
 
@@ -25,6 +25,16 @@ class BenchmarkTests(unittest.TestCase):
             self.assertEqual({c.scale for c in cases() if c.op == op}, {"small", "normal", "large"})
         for case in cases():
             self.assertEqual(len(case.wire().split("\t")), 5)
+
+    def test_edge_sweep_includes_all_original_measurements(self):
+        edges = {c.key: c for c in edge_cases()}
+        self.assertEqual(len(edges), len(list(edge_cases())))
+        for c in self.cases.values():
+            if c.op in ("length", "perimeter"):
+                self.assertEqual(c, edges[c.key])
+        for n in (4, 16, 64, 256, 1024):
+            for op in ("length", "perimeter"):
+                self.assertEqual(len(edges[f"{op}/n{n}"].a), n)
 
     def test_tiny_reference_cannot_be_replaced_with_zero(self):
         case = self.cases["area/resolved"]
@@ -83,12 +93,15 @@ class BenchmarkTests(unittest.TestCase):
         self.assertNotIn("speedup", row)
 
     def test_retries_count_solves_once_even_across_multiple_tiers(self):
-        counts = diagnostics((0, 0, 4, 2, 2, 1, 3, 1), True)
+        counts = diagnostics((0, 0, 4, 2, 2, 1, 3, 1, 1), True)
         self.assertEqual(counts["retry_pct"], 75)
         self.assertEqual(counts["local"], 1)
-        self.assertEqual(diagnostics((0,) * 8, True)["retry_pct"], "")
+        self.assertEqual(counts["vector"], 1)
+        self.assertEqual(diagnostics((0,) * 9, True)["retry_pct"], "")
         with self.assertRaises(ValueError):
-            diagnostics((0, 0, 4, 2, 2, 1, 3, 2), True)
+            diagnostics((0, 0, 4, 2, 2, 1, 3, 2, 1), True)
+        with self.assertRaises(ValueError):
+            diagnostics((0, 0, 4, 2, 2, 1, 3, 1, 2), True)
 
 
 if __name__ == "__main__":

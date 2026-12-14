@@ -1,14 +1,14 @@
 //! A short calculation uses the same double-double centre as the interval
 //! endpoints, carrying one absolute error radius through each operation.
 //! All arguments are dimensionless. See ALGO.md for the rounding budget.
-use super::{Endpoint, Interval, interval::two_sum};
+use super::{Endpoint, Interval, interval::two_sum, lanes::Lanes};
 use std::ops::{Add, Mul, Neg, Sub};
 
 #[derive(Clone, Copy, Debug)]
-pub(crate) struct Ball {
-    pub value: f64,
-    low: f64,
-    error: f64,
+pub(crate) struct Ball<T = f64> {
+    pub value: T,
+    low: T,
+    error: T,
 }
 
 pub(crate) const fn exact(value: f64) -> Ball {
@@ -26,38 +26,6 @@ impl Ball {
         error: 3e-32,
     };
 
-    // 1e-30 exceeds 64u² for rounding the correction. The small absolute allowance
-    // includes subnormal errors even after division by the smallest
-    // allowed denominator. Compensate for rounding the radius itself.
-    #[inline(always)]
-    fn rounded(high: f64, low: f64, scale: f64, propagated: f64) -> Self {
-        let (value, low) = two_sum(high, low);
-        Self {
-            value,
-            low,
-            error: (propagated + scale * 1e-30 + 1e-200) * (1. + 32. * f64::EPSILON),
-        }
-    }
-
-    #[inline(always)]
-    pub fn widen(self, by: f64) -> Self {
-        Self {
-            error: (self.error + by.abs() + 1e-200) * (1. + 32. * f64::EPSILON),
-            ..self
-        }
-    }
-
-    /// Error about the leading binary64 value alone.
-    pub fn radius(self) -> f64 {
-        (self.error + self.low.abs() + 1e-200) * (1. + 32. * f64::EPSILON)
-    }
-
-    /// Upper bound on the absolute value. The 32-epsilon margin
-    /// includes the low part of the normalised centre.
-    pub fn upper(self) -> f64 {
-        (self.value.abs() + self.error + 1e-200) * (1. + 32. * f64::EPSILON)
-    }
-
     pub fn interval<T: Endpoint>(self) -> Option<Interval<T>> {
         if !(self.value.is_finite() && self.low.is_finite() && self.error.is_finite()) {
             return None;
@@ -68,31 +36,95 @@ impl Ball {
                 .widen(&Interval::from(self.error)),
         )
     }
+}
+
+impl<T: Lanes> Ball<T> {
+    #[inline(always)]
+    pub fn from_fn(f: impl Fn(usize) -> Ball) -> Self {
+        Self {
+            value: T::from_fn(|i| f(i).value),
+            low: T::from_fn(|i| f(i).low),
+            error: T::from_fn(|i| f(i).error),
+        }
+    }
+
+    #[inline(always)]
+    pub fn lane(self, i: usize) -> Ball {
+        Ball {
+            value: self.value.lane(i),
+            low: self.low.lane(i),
+            error: self.error.lane(i),
+        }
+    }
+
+    #[inline(always)]
+    pub fn exact(value: T) -> Self {
+        Self {
+            value,
+            low: T::splat(0.),
+            error: T::splat(0.),
+        }
+    }
+
+    #[inline(always)]
+    pub fn splat(value: Ball) -> Self {
+        Self::from_fn(|_| value)
+    }
+
+    // 1e-30 exceeds 64u² for rounding the correction. The small absolute allowance
+    // includes subnormal errors even after division by the smallest
+    // allowed denominator. Compensate for rounding the radius itself.
+    #[inline(always)]
+    fn rounded(high: T, low: T, scale: T, propagated: T) -> Self {
+        let (value, low) = two_sum(high, low);
+        Self {
+            value,
+            low,
+            error: (propagated + scale * 1e-30 + 1e-200) * (1. + 32. * f64::EPSILON),
+        }
+    }
+
+    #[inline(always)]
+    pub fn widen(self, by: T) -> Self {
+        Self {
+            error: (self.error + by.abs() + 1e-200) * (1. + 32. * f64::EPSILON),
+            ..self
+        }
+    }
+
+    /// Error about the leading binary64 value alone.
+    pub fn radius(self) -> T {
+        (self.error + self.low.abs() + 1e-200) * (1. + 32. * f64::EPSILON)
+    }
+
+    /// Upper bound on the absolute value. The 32-epsilon margin
+    /// includes the low part of the normalised centre.
+    pub fn upper(self) -> T {
+        (self.value.abs() + self.error + 1e-200) * (1. + 32. * f64::EPSILON)
+    }
 
     #[inline(always)]
     pub fn div(self, b: Self) -> Option<Self> {
-        if b.value <= 2. * b.error + 1e-60 {
-            return None;
-        }
-        let q = self.value / b.value;
-        let rem = (-q).mul_add(b.value, self.value);
-        let low = (rem + self.low - q * b.low) / b.value;
-        let error = (self.error + q.abs() * b.error) / (b.value - b.error);
+        let min = b.error * 2. + 1e-60;
+        let denom = b.value.checked(|i| b.value.lane(i) > min.lane(i))?;
+        let q = self.value / denom;
+        let rem = (-q).mul_add(denom, self.value);
+        let low = (rem + self.low - q * b.low) / denom;
+        let error = (self.error + q.abs() * b.error) / (denom - b.error);
         Some(Self::rounded(q, low, q.abs(), error))
     }
 
     #[inline(always)]
     pub fn sqrt(self) -> Option<Self> {
-        if self.value <= 2. * self.error + 1e-60 {
-            return None;
-        }
-        let h = self.value.sqrt();
-        let low = ((-h).mul_add(h, self.value) + self.low) / (2. * h);
+        let min = self.error * 2. + 1e-60;
+        let value = self.value.checked(|i| self.value.lane(i) > min.lane(i))?;
+        let h = value.sqrt();
+        let low = ((-h).mul_add(h, value) + self.low) / (h * 2.);
         Some(Self::rounded(h, low, h, self.error / h))
     }
 }
 
-impl Neg for Ball {
+impl<T: Lanes> Neg for Ball<T> {
     type Output = Self;
     #[inline(always)]
     fn neg(self) -> Self {
@@ -103,7 +135,7 @@ impl Neg for Ball {
         }
     }
 }
-impl Add for Ball {
+impl<T: Lanes> Add for Ball<T> {
     type Output = Self;
     #[inline(always)]
     fn add(self, b: Self) -> Self {
@@ -116,14 +148,14 @@ impl Add for Ball {
         )
     }
 }
-impl Sub for Ball {
+impl<T: Lanes> Sub for Ball<T> {
     type Output = Self;
     #[inline(always)]
     fn sub(self, b: Self) -> Self {
         self + -b
     }
 }
-impl Mul for Ball {
+impl<T: Lanes> Mul for Ball<T> {
     type Output = Self;
     #[inline(always)]
     fn mul(self, b: Self) -> Self {

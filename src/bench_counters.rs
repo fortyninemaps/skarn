@@ -2,6 +2,7 @@
 use std::cell::Cell;
 
 thread_local! {
+    static VECTOR: Cell<u64> = const { Cell::new(0) };
     static LOCAL: Cell<u64> = const { Cell::new(0) };
     static COUNTS: Cell<[u64; 5]> = const { Cell::new([0; 5]) };
 }
@@ -34,4 +35,13 @@ pub(crate) fn local() {
 /// Short-arc solves that passed the accuracy checks.
 pub fn take_local() -> u64 {
     LOCAL.replace(0)
+}
+
+pub(crate) fn vector() {
+    VECTOR.set(VECTOR.get() + 1);
+}
+
+/// Individual edges accepted by the vector solver.
+pub fn take_vector() -> u64 {
+    VECTOR.replace(0)
 }

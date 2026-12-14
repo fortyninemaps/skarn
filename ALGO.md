@@ -360,6 +360,30 @@ A stored track, buffer vertex or area integral still uses the general
 line or edge calculation. A failed check restarts from the original
 inputs. The distance and direction of a combined inverse must pass together.
 
+#### Several edges at once
+
+For `length` and `perimeter`, the [internal edge solver](src/geodesic/local/batch.rs)
+reads up to four edges at a time. On x86-64 with AVX2 and FMA, two eligible
+edges use two binary64 lanes. Three or four use four lanes, repeating the
+third input at its own output index if needed. Single edges and other CPUs
+use the scalar solver. Ring validation still precedes measurement, and every
+ring contributes its closing edge.
+
+The scalar and [packed](src/numeric/lanes.rs) calculations use the same
+compensated arithmetic. Each lane retains its own angle reduction, series
+degree, quadrature order, residual and rounding budget. When orders differ,
+evaluate each required order once across the group and select the matching
+result for each lane. A failed arithmetic guard marks that lane with NaN.
+Conversion to a scalar interval requires finite leading limb, correction
+and error radius. Each accepted interval must also pass the usual length
+test after scaling to metres.
+
+For any missing result, run the scalar edge solver from the original
+endpoints. Consume results and report errors in input order, keeping the
+same compensated sum across all groups and ring boundaries. The
+[edge benchmarks](benchmarks/results/edges/README.md) count accepted
+edges separately from scalar fallbacks.
+
 #### Arithmetic and angles
 
 A [ball](src/numeric/ball.rs) stores a normalised double-double centre

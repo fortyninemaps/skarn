@@ -113,6 +113,15 @@ def primary(scale, name, pair, distance, bearing, perimeter, area, ring, other,
     yield case("reversed", ring, expected=len(ring))
 
 
+def chains(x, y, n):
+    path = tuple((x + i / (n-1), y + (i % 2) / (2*n)) for i in range(n))
+    # Two opposed chains with the same number of vertices on each.
+    m = n//2
+    polygon = tuple((x + i/(m-1), y) for i in range(m)) + tuple(
+        (x + i/(m-1), y + 1) for i in reversed(range(m)))
+    return path, polygon
+
+
 def cases():
     x, y = -123.0, 49.0
     for scale, name, d, *reference in LOCAL:
@@ -213,11 +222,7 @@ def cases():
 
     # Vertex and sampling sweeps keep extent fixed.
     for n in (4, 16, 64):
-        path = tuple((x + i / (n-1), y + (i % 2) / (2*n)) for i in range(n))
-        # Two opposed chains with the same number of vertices on each.
-        m = n//2
-        polygon = tuple((x + i/(m-1), y) for i in range(m)) + tuple(
-            (x + i/(m-1), y + 1) for i in reversed(range(m)))
+        path, polygon = chains(x, y, n)
         for op in ("length", "validate", "area", "contains"):
             yield Case("normal", f"n{n}", op, path if op == "length" else polygon,
                        ((x + .45, y + .5),) if op == "contains" else (),
@@ -228,3 +233,20 @@ def cases():
     for n in (3, 5):
         bend = tuple((x + i/8, y + (i % 2)/16) for i in range(n))
         yield Case("normal", f"bend{n}", "buffer_line", bend, params=(1000, 16), expected=1)
+
+
+def edge_cases():
+    """Extra vertex counts for edge throughput, separate from the fixed matrix."""
+    for case in cases():
+        if case.op in ("length", "perimeter"):
+            yield case
+    for n in (4, 16, 64, 256, 1024):
+        path, polygon = chains(-123., 49., n)
+        if n > 64:
+            yield Case("normal", f"n{n}", "length", path)
+        yield Case("normal", f"n{n}", "perimeter", polygon)
+    yield Case("normal", "single", "length", ((-123., 49.), (-122.99, 49.01)))
+    # Short, long, and short edges in one group, then two short edges.
+    yield Case("large", "mixed", "length", (
+        (0., 0.), (0., 1.), (90., 1.), (90., 1.001), (91., 1.001),
+        (91., 1.002), (91., 2.)))

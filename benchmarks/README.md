@@ -2,7 +2,7 @@
 
 [Python results for all three versions](results/progress/README.md) · [Comparison CSV](results/progress/python.csv)
 
-[Point queries](results/points/README.md) · [First optimisation pass](results/optimised/README.md) · [Original run](results/README.md)
+[Vectorised edges](results/edges/README.md) · [Point queries](results/points/README.md) · [First optimisation pass](results/optimised/README.md) · [Original run](results/README.md)
 
 The suite runs the same cases through Skarn's public Rust API and through
 release Python wheels. The comparison uses Skarn at `0f68fe8`, which depends
@@ -44,6 +44,17 @@ Both options keep the GeographicLib-backed baseline in the same run.
 
 ```sh
 python benchmarks/run.py --with-previous --cpu 1 --samples 9 --target-ms 8
+```
+
+To measure [vectorised edges](results/edges/README.md), `--with-scalar`
+adds the last scalar implementation at `673697d`. The optional `--edges`
+suite selects the original length and perimeter cases, extends the
+vertex sweep through 1,024 vertices for both operations, and includes
+a single edge and a path with mixed eligibility. The fixed matrix remains
+unchanged.
+
+```sh
+python benchmarks/run.py --edges --with-scalar --cpu 1 --samples 11 --target-ms 12
 ```
 
 Select an available logical CPU or omit `--cpu` to let the OS schedule
@@ -164,7 +175,9 @@ second, median absolute deviation as a percentage of
 the median, calls per batch and space-separated raw batch times in
 nanoseconds. Rust rows also contain allocation counts and bytes. For Skarn,
 `solves` counts all first attempts. The `local` subset succeeded with a
-compensated centre and a binary64 error radius on a short arc. The other
-solves start the general calculation with binary64 interval endpoints.
+compensated centre and a binary64 error radius on a short arc. Within
+that subset, `vector` counts edges resolved by the packed solver. It
+excludes padding and edges returned to scalar evaluation. Solves
+outside `local` start the general calculation with binary64 interval endpoints.
 `double`, `wide` and `extended` count retries with double-double, 128-bit
 and 256-bit interval endpoints. A local success never counts as a retry.

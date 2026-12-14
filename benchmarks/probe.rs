@@ -38,7 +38,7 @@ unsafe impl GlobalAlloc for Allocator {
     }
 }
 
-pub fn take() -> [u64; 8] {
+pub fn take() -> [u64; 9] {
     #[cfg(legacy)]
     let tiers = [0; 5];
     #[cfg(not(legacy))]
@@ -48,6 +48,10 @@ pub fn take() -> [u64; 8] {
     let local = skarn::bench_counters::take_local();
     #[cfg(not(local_counter))]
     let local = 0;
+    #[cfg(vector_counter)]
+    let vector = skarn::bench_counters::take_vector();
+    #[cfg(not(vector_counter))]
+    let vector = 0;
     [
         CALLS.swap(0, Relaxed),
         BYTES.swap(0, Relaxed),
@@ -57,5 +61,6 @@ pub fn take() -> [u64; 8] {
         extended,
         retried,
         local,
+        vector,
     ]
 }

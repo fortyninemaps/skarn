@@ -101,12 +101,14 @@ def comparison(case, row, baseline="legacy"):
 def diagnostics(data, current):
     if not data:
         return {}
-    calls, size, solves, double, wide, extended, retried, local = data
+    calls, size, solves, double, wide, extended, retried, local, vector = data
     counts = {"allocations": calls, "bytes": size}
     if current:
-        if not (double <= retried <= solves - local and extended <= wide <= retried):
+        if not (0 <= vector <= local and double <= retried <= solves - local
+                and extended <= wide <= retried):
             raise ValueError(f"inconsistent retry counts {data}")
-        counts.update(solves=solves, local=local, double=double, wide=wide, extended=extended,
+        counts.update(solves=solves, local=local, vector=vector, double=double,
+                      wide=wide, extended=extended,
                       retried=retried, retry_pct=round(100 * retried / solves, 3) if solves else "")
     return counts
 

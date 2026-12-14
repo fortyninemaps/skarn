@@ -417,11 +417,11 @@ impl Spheroid {
         let boundary = self.prepare(surface.into())?;
         // Only the measurement needs metre-valued lengths. Include the
         // final scaling and any subnormal rounding in their error tests.
-        crate::line_string::sum_lengths(
+        self.sum_edges(
             boundary
                 .as_slice()
                 .iter()
-                .map(|e| self.edge_length(e.segment.start, e.segment.end)),
+                .map(|edge| (edge.segment.start, edge.segment.end)),
         )
     }
 

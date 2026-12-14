@@ -50,10 +50,7 @@ impl Spheroid {
     /// Sum the shortest geodesic lengths of consecutive edges in metres.
     /// An edge without a unique shortest path returns [Error::AmbiguousSegment].
     pub fn length(&self, line: &LineString) -> Result<f64, Error> {
-        sum_lengths(
-            line.windows(2)
-                .map(|pair| self.edge_length(pair[0], pair[1])),
-        )
+        self.sum_edges(line.windows(2).map(|pair| (pair[0], pair[1])))
     }
 }
 

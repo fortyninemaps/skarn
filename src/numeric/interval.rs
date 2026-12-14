@@ -48,7 +48,8 @@ fn directed(value: f64, residual: f64, product: f64, up: bool) -> f64 {
 }
 
 /// Error-free transform for finite sums with no overflow.
-pub(crate) fn two_sum(a: f64, b: f64) -> (f64, f64) {
+#[inline(always)]
+pub(crate) fn two_sum<T: super::lanes::Lanes>(a: T, b: T) -> (T, T) {
     let s = a + b;
     let b_high = s - a;
     (s, (a - (s - b_high)) + (b - b_high))

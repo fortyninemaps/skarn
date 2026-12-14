@@ -5,6 +5,7 @@ mod angle;
 pub(crate) mod ball;
 mod double;
 mod interval;
+pub(crate) mod lanes;
 
 use crate::Error;
 pub(crate) use angle::{Angle, Degrees, atan2, atan2_degrees, longitude_delta};

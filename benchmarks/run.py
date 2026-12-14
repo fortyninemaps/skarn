@@ -14,7 +14,7 @@ import sys
 import tempfile
 import zipfile
 
-from cases import cases
+from cases import cases, edge_cases
 from report import Measurement, report
 
 HERE = Path(__file__).resolve().parent
@@ -22,6 +22,7 @@ ROOT = HERE.parent
 TARGET = Path(os.environ.get("CARGO_TARGET_DIR", ROOT / "target")).resolve() / "benchmarks"
 LEGACY = "0f68fe81c1b577d78ee265010301dce92ba69148"
 INITIAL = "545b9d63d1becec23210b35cce014aef6df91fa1"
+SCALAR = "673697d2e6bd39b37f4e19e4bfe0c54bb6782705"
 PREVIOUS = "079121270361185ccc931be4450f6b221acd7e4e"
 
 
@@ -65,8 +66,10 @@ def build(side, tmp, native):
     # Only the untimed pass links the counting allocator and precision counters.
     if side != "legacy":
         run(*cargo, "--features", "bench-counters")
-    if side == "current":
+    if side == "current" or (side == "initial" and native == SCALAR):
         rustc += ["--cfg", "local_counter"]
+    if side == "current":
+        rustc += ["--cfg", "vector_counter"]
     run(*rustc, "--cfg", "probe", "-o", base / "probe")
     return {
         "rust": ([base / "timer"], env),
@@ -141,6 +144,7 @@ def metadata(selected, options):
         "pinned_cpu": options.cpu,
         "os": platform.platform(),
         "rustc": version("rustc", "-V"),
+        **({"rustflags": os.environ["RUSTFLAGS"]} if os.environ.get("RUSTFLAGS") else {}),
         "python": platform.python_version(),
         "maturin": version("maturin", "--version"),
         "samples": options.samples,
@@ -157,6 +161,10 @@ def main():
                           help="also measure the original native implementation at 545b9d6")
     versions.add_argument("--with-previous", action="store_const", dest="native", const=PREVIOUS,
                           help="also measure the native solver before the short-arc work at 0791212")
+    versions.add_argument("--with-scalar", action="store_const", dest="native", const=SCALAR,
+                          help="also measure the scalar edge solver at 673697d")
+    parser.add_argument("--edges", action="store_true",
+                        help="select length and perimeter including the extended vertex sweep")
     parser.add_argument("--filter", default="", help="regular expression on operation/name")
     parser.add_argument("--samples", type=int, default=7, help="timed batches per case")
     parser.add_argument("--target-ms", type=int, default=8, help="minimum calibration time")
@@ -168,7 +176,8 @@ def main():
     if options.cpu is not None and (not hasattr(os, "sched_getaffinity")
                                     or options.cpu not in os.sched_getaffinity(0)):
         parser.error("CPU unavailable on this host")
-    selected = [c for c in cases() if re.search(options.filter, c.key)]
+    corpus = edge_cases() if options.edges else cases()
+    selected = [c for c in corpus if re.search(options.filter, c.key)]
     if not selected or len({c.key for c in selected}) != len(selected):
         parser.error("no matching inputs or duplicate benchmark keys")
     if options.check:
