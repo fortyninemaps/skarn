@@ -1,0 +1,499 @@
+{
+  "regional": {
+    "winding": {
+      "count": 12,
+      "max_relative": 6.554045957386932e-17
+    },
+    "sweep": {
+      "samples": [
+        {
+          "max_step_deg": 0.002,
+          "aspect": 1.0,
+          "accepted": 14,
+          "count": 24
+        },
+        {
+          "max_step_deg": 0.002,
+          "aspect": 0.01,
+          "accepted": 0,
+          "count": 24
+        },
+        {
+          "max_step_deg": 0.002,
+          "aspect": 0.0001,
+          "accepted": 0,
+          "count": 24
+        },
+        {
+          "max_step_deg": 0.002,
+          "aspect": 1e-06,
+          "accepted": 0,
+          "count": 24
+        },
+        {
+          "max_step_deg": 0.002,
+          "aspect": 1e-08,
+          "accepted": 0,
+          "count": 24
+        },
+        {
+          "max_step_deg": 2.0,
+          "aspect": 1.0,
+          "accepted": 24,
+          "count": 24
+        },
+        {
+          "max_step_deg": 2.0,
+          "aspect": 0.01,
+          "accepted": 24,
+          "count": 24
+        },
+        {
+          "max_step_deg": 2.0,
+          "aspect": 0.0001,
+          "accepted": 1,
+          "count": 24
+        },
+        {
+          "max_step_deg": 2.0,
+          "aspect": 1e-06,
+          "accepted": 0,
+          "count": 24
+        },
+        {
+          "max_step_deg": 2.0,
+          "aspect": 1e-08,
+          "accepted": 0,
+          "count": 24
+        }
+      ],
+      "max_relative": 4.0525852800161197e-16
+    }
+  },
+  "uniform": {
+    "winding": {
+      "count": 12,
+      "max_relative": 6.554045957386932e-17
+    },
+    "sweep": {
+      "samples": [
+        {
+          "max_step_deg": 0.002,
+          "aspect": 1.0,
+          "accepted": 14,
+          "count": 24
+        },
+        {
+          "max_step_deg": 0.002,
+          "aspect": 0.01,
+          "accepted": 0,
+          "count": 24
+        },
+        {
+          "max_step_deg": 0.002,
+          "aspect": 0.0001,
+          "accepted": 0,
+          "count": 24
+        },
+        {
+          "max_step_deg": 0.002,
+          "aspect": 1e-06,
+          "accepted": 0,
+          "count": 24
+        },
+        {
+          "max_step_deg": 0.002,
+          "aspect": 1e-08,
+          "accepted": 0,
+          "count": 24
+        },
+        {
+          "max_step_deg": 2.0,
+          "aspect": 1.0,
+          "accepted": 24,
+          "count": 24
+        },
+        {
+          "max_step_deg": 2.0,
+          "aspect": 0.01,
+          "accepted": 24,
+          "count": 24
+        },
+        {
+          "max_step_deg": 2.0,
+          "aspect": 0.0001,
+          "accepted": 1,
+          "count": 24
+        },
+        {
+          "max_step_deg": 2.0,
+          "aspect": 1e-06,
+          "accepted": 0,
+          "count": 24
+        },
+        {
+          "max_step_deg": 2.0,
+          "aspect": 1e-08,
+          "accepted": 0,
+          "count": 24
+        }
+      ],
+      "max_relative": 4.0525852800161197e-16
+    }
+  },
+  "refined": {
+    "winding": {
+      "count": 12,
+      "max_relative": 6.554045957386932e-17
+    },
+    "sweep": {
+      "samples": [
+        {
+          "max_step_deg": 0.002,
+          "aspect": 1.0,
+          "accepted": 24,
+          "count": 24
+        },
+        {
+          "max_step_deg": 0.002,
+          "aspect": 0.01,
+          "accepted": 0,
+          "count": 24
+        },
+        {
+          "max_step_deg": 0.002,
+          "aspect": 0.0001,
+          "accepted": 0,
+          "count": 24
+        },
+        {
+          "max_step_deg": 0.002,
+          "aspect": 1e-06,
+          "accepted": 0,
+          "count": 24
+        },
+        {
+          "max_step_deg": 0.002,
+          "aspect": 1e-08,
+          "accepted": 0,
+          "count": 24
+        },
+        {
+          "max_step_deg": 2.0,
+          "aspect": 1.0,
+          "accepted": 24,
+          "count": 24
+        },
+        {
+          "max_step_deg": 2.0,
+          "aspect": 0.01,
+          "accepted": 24,
+          "count": 24
+        },
+        {
+          "max_step_deg": 2.0,
+          "aspect": 0.0001,
+          "accepted": 4,
+          "count": 24
+        },
+        {
+          "max_step_deg": 2.0,
+          "aspect": 1e-06,
+          "accepted": 0,
+          "count": 24
+        },
+        {
+          "max_step_deg": 2.0,
+          "aspect": 1e-08,
+          "accepted": 0,
+          "count": 24
+        }
+      ],
+      "max_relative": 1.5288522910434123e-16
+    }
+  },
+  "moments": {
+    "winding": {
+      "count": 12,
+      "max_relative": 6.554045957386932e-17
+    },
+    "sweep": {
+      "samples": [
+        {
+          "max_step_deg": 0.002,
+          "aspect": 1.0,
+          "accepted": 0,
+          "count": 24
+        },
+        {
+          "max_step_deg": 0.002,
+          "aspect": 0.01,
+          "accepted": 0,
+          "count": 24
+        },
+        {
+          "max_step_deg": 0.002,
+          "aspect": 0.0001,
+          "accepted": 0,
+          "count": 24
+        },
+        {
+          "max_step_deg": 0.002,
+          "aspect": 1e-06,
+          "accepted": 0,
+          "count": 24
+        },
+        {
+          "max_step_deg": 0.002,
+          "aspect": 1e-08,
+          "accepted": 0,
+          "count": 24
+        },
+        {
+          "max_step_deg": 2.0,
+          "aspect": 1.0,
+          "accepted": 24,
+          "count": 24
+        },
+        {
+          "max_step_deg": 2.0,
+          "aspect": 0.01,
+          "accepted": 22,
+          "count": 24
+        },
+        {
+          "max_step_deg": 2.0,
+          "aspect": 0.0001,
+          "accepted": 0,
+          "count": 24
+        },
+        {
+          "max_step_deg": 2.0,
+          "aspect": 1e-06,
+          "accepted": 0,
+          "count": 24
+        },
+        {
+          "max_step_deg": 2.0,
+          "aspect": 1e-08,
+          "accepted": 0,
+          "count": 24
+        }
+      ],
+      "max_relative": 1.6196246564181094e-16
+    }
+  },
+  "projected": {
+    "winding": {
+      "count": 12,
+      "max_relative": 6.554045957386932e-17
+    },
+    "sweep": {
+      "samples": [
+        {
+          "max_step_deg": 0.002,
+          "aspect": 1.0,
+          "accepted": 24,
+          "count": 24
+        },
+        {
+          "max_step_deg": 0.002,
+          "aspect": 0.01,
+          "accepted": 0,
+          "count": 24
+        },
+        {
+          "max_step_deg": 0.002,
+          "aspect": 0.0001,
+          "accepted": 0,
+          "count": 24
+        },
+        {
+          "max_step_deg": 0.002,
+          "aspect": 1e-06,
+          "accepted": 0,
+          "count": 24
+        },
+        {
+          "max_step_deg": 0.002,
+          "aspect": 1e-08,
+          "accepted": 0,
+          "count": 24
+        },
+        {
+          "max_step_deg": 2.0,
+          "aspect": 1.0,
+          "accepted": 24,
+          "count": 24
+        },
+        {
+          "max_step_deg": 2.0,
+          "aspect": 0.01,
+          "accepted": 24,
+          "count": 24
+        },
+        {
+          "max_step_deg": 2.0,
+          "aspect": 0.0001,
+          "accepted": 21,
+          "count": 24
+        },
+        {
+          "max_step_deg": 2.0,
+          "aspect": 1e-06,
+          "accepted": 0,
+          "count": 24
+        },
+        {
+          "max_step_deg": 2.0,
+          "aspect": 1e-08,
+          "accepted": 0,
+          "count": 24
+        }
+      ],
+      "max_relative": 1.5288522910434123e-16
+    }
+  },
+  "scaled": {
+    "winding": {
+      "count": 12,
+      "max_relative": 6.554045957386932e-17
+    },
+    "sweep": {
+      "samples": [
+        {
+          "max_step_deg": 0.002,
+          "aspect": 1.0,
+          "accepted": 11,
+          "count": 24
+        },
+        {
+          "max_step_deg": 0.002,
+          "aspect": 0.01,
+          "accepted": 0,
+          "count": 24
+        },
+        {
+          "max_step_deg": 0.002,
+          "aspect": 0.0001,
+          "accepted": 0,
+          "count": 24
+        },
+        {
+          "max_step_deg": 0.002,
+          "aspect": 1e-06,
+          "accepted": 0,
+          "count": 24
+        },
+        {
+          "max_step_deg": 0.002,
+          "aspect": 1e-08,
+          "accepted": 0,
+          "count": 24
+        },
+        {
+          "max_step_deg": 2.0,
+          "aspect": 1.0,
+          "accepted": 24,
+          "count": 24
+        },
+        {
+          "max_step_deg": 2.0,
+          "aspect": 0.01,
+          "accepted": 24,
+          "count": 24
+        },
+        {
+          "max_step_deg": 2.0,
+          "aspect": 0.0001,
+          "accepted": 21,
+          "count": 24
+        },
+        {
+          "max_step_deg": 2.0,
+          "aspect": 1e-06,
+          "accepted": 0,
+          "count": 24
+        },
+        {
+          "max_step_deg": 2.0,
+          "aspect": 1e-08,
+          "accepted": 0,
+          "count": 24
+        }
+      ],
+      "max_relative": 1.454461330766031e-16
+    }
+  },
+  "stable": {
+    "winding": {
+      "count": 12,
+      "max_relative": 6.554045957386932e-17
+    },
+    "sweep": {
+      "samples": [
+        {
+          "max_step_deg": 0.002,
+          "aspect": 1.0,
+          "accepted": 24,
+          "count": 24
+        },
+        {
+          "max_step_deg": 0.002,
+          "aspect": 0.01,
+          "accepted": 15,
+          "count": 24
+        },
+        {
+          "max_step_deg": 0.002,
+          "aspect": 0.0001,
+          "accepted": 3,
+          "count": 24
+        },
+        {
+          "max_step_deg": 0.002,
+          "aspect": 1e-06,
+          "accepted": 0,
+          "count": 24
+        },
+        {
+          "max_step_deg": 0.002,
+          "aspect": 1e-08,
+          "accepted": 0,
+          "count": 24
+        },
+        {
+          "max_step_deg": 2.0,
+          "aspect": 1.0,
+          "accepted": 24,
+          "count": 24
+        },
+        {
+          "max_step_deg": 2.0,
+          "aspect": 0.01,
+          "accepted": 24,
+          "count": 24
+        },
+        {
+          "max_step_deg": 2.0,
+          "aspect": 0.0001,
+          "accepted": 24,
+          "count": 24
+        },
+        {
+          "max_step_deg": 2.0,
+          "aspect": 1e-06,
+          "accepted": 2,
+          "count": 24
+        },
+        {
+          "max_step_deg": 2.0,
+          "aspect": 1e-08,
+          "accepted": 0,
+          "count": 24
+        }
+      ],
+      "max_relative": 4.498120950397824e-16
+    }
+  }
+}

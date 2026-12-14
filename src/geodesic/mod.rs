@@ -15,6 +15,7 @@ use crate::segment::Track;
 use crate::{Error, Point, Spheroid};
 pub(crate) use area::Anchor;
 use inverse::Shortest;
+pub(crate) use local::area::ShortArea;
 pub(crate) use series::Model;
 use std::sync::OnceLock;
 

@@ -1,0 +1,1894 @@
+{
+  "fixed": {
+    "guard": {
+      "ok": 183,
+      "different_rounding": 0,
+      "expected_error": 4
+    },
+    "short": {
+      "ok": 183,
+      "different_rounding": 0,
+      "expected_error": 4
+    },
+    "regional": {
+      "ok": 183,
+      "different_rounding": 2,
+      "expected_error": 4
+    },
+    "uniform": {
+      "ok": 183,
+      "different_rounding": 2,
+      "expected_error": 4
+    },
+    "refined": {
+      "ok": 183,
+      "different_rounding": 2,
+      "expected_error": 4
+    },
+    "moments": {
+      "ok": 183,
+      "different_rounding": 1,
+      "expected_error": 4
+    },
+    "projected": {
+      "ok": 183,
+      "different_rounding": 2,
+      "expected_error": 4
+    },
+    "scaled": {
+      "ok": 183,
+      "different_rounding": 1,
+      "expected_error": 4
+    },
+    "stable": {
+      "ok": 183,
+      "different_rounding": 0,
+      "expected_error": 4
+    }
+  },
+  "base_precision": {
+    "metres": [],
+    "regional": [
+      53,
+      100
+    ],
+    "antipodal": [
+      53
+    ],
+    "n64": [
+      53,
+      100
+    ],
+    "skew": [
+      53,
+      100
+    ],
+    "regional_oblate": [
+      53,
+      100
+    ],
+    "skew_oblate": [
+      53,
+      100
+    ],
+    "regional_prolate": [
+      53,
+      100
+    ],
+    "skew_prolate": [
+      53,
+      100
+    ],
+    "span_10m": [],
+    "span_100m": [
+      53,
+      100
+    ],
+    "span_1km": [
+      53,
+      100
+    ],
+    "span_10km": [
+      53,
+      100
+    ],
+    "span_100km": [
+      53,
+      100
+    ],
+    "dense64": [
+      53,
+      100
+    ],
+    "dense256": [
+      53,
+      100,
+      128
+    ],
+    "mixed": [
+      53,
+      100
+    ],
+    "dateline": [
+      53,
+      100
+    ],
+    "hole": [
+      53,
+      100
+    ],
+    "narrow": [
+      53,
+      100,
+      128,
+      256
+    ],
+    "smooth64": [
+      53,
+      100,
+      128
+    ],
+    "mixed_long": [
+      53,
+      100
+    ],
+    "thin": [
+      53,
+      100
+    ],
+    "polar": [
+      53,
+      100
+    ]
+  },
+  "regional": {
+    "rings": {
+      "metres": {
+        "area": 121.25680016084914,
+        "fast_evaluations": 0,
+        "passes": [],
+        "relative_error": 3.107642613617261e-18,
+        "reference": "[121.2568001608491382154888 +/- 4.75e-23]"
+      },
+      "regional": {
+        "area": 31894470305.270565,
+        "fast_evaluations": 2,
+        "passes": [
+          "100 true",
+          "accepted"
+        ],
+        "relative_error": 2.6065911443014214e-18,
+        "reference": "[31894470305.27056494982314 +/- 5.26e-16]"
+      },
+      "antipodal": {
+        "area": 119130346392474.12,
+        "fast_evaluations": 0,
+        "passes": [
+          "53 false"
+        ]
+      },
+      "n64": {
+        "area": 8056245281.209396,
+        "fast_evaluations": 4,
+        "passes": [
+          "100 true",
+          "accepted"
+        ],
+        "relative_error": 5.801827606590021e-17,
+        "reference": "[8056245281.209395894895225 +/- 2.80e-16]"
+      },
+      "skew": {
+        "area": 50032902621.99811,
+        "fast_evaluations": 4,
+        "passes": [
+          "100 true",
+          "accepted"
+        ],
+        "relative_error": 6.678457652717841e-17,
+        "reference": "[50032902621.99811125158246 +/- 4.04e-15]"
+      },
+      "regional_oblate": {
+        "area": 32068961051.692413,
+        "fast_evaluations": 2,
+        "passes": [
+          "100 true",
+          "accepted"
+        ],
+        "relative_error": 4.043784402506977e-17,
+        "reference": "[32068961051.69241203327848 +/- 5.46e-17]"
+      },
+      "skew_oblate": {
+        "area": 48860316904.063,
+        "fast_evaluations": 4,
+        "passes": [
+          "100 true",
+          "accepted"
+        ],
+        "relative_error": 9.151184186632866e-17,
+        "reference": "[48860316904.06299906874147 +/- 1.57e-15]"
+      },
+      "regional_prolate": {
+        "area": 31627680640.156284,
+        "fast_evaluations": 2,
+        "passes": [
+          "100 true",
+          "accepted"
+        ],
+        "relative_error": 2.452929906302287e-17,
+        "reference": "[31627680640.15628355647055 +/- 3.54e-15]"
+      },
+      "skew_prolate": {
+        "area": 51666976522.094154,
+        "fast_evaluations": 4,
+        "passes": [
+          "100 true",
+          "accepted"
+        ],
+        "relative_error": 2.9968571170815216e-17,
+        "reference": "[51666976522.09415590629562 +/- 6.67e-16]"
+      },
+      "span_10m": {
+        "area": 126.45769847166564,
+        "fast_evaluations": 0,
+        "passes": [],
+        "relative_error": 2.5410323929085995e-17,
+        "reference": "[126.4576984716656401434146 +/- 4.65e-23]"
+      },
+      "span_100m": {
+        "area": 12645.710021002234,
+        "fast_evaluations": 4,
+        "passes": [
+          "100 true",
+          "accepted"
+        ],
+        "relative_error": 4.027483979784433e-17,
+        "reference": "[12645.71002100223500745925 +/- 1.48e-21]"
+      },
+      "span_1km": {
+        "area": 1264511.165864408,
+        "fast_evaluations": 4,
+        "passes": [
+          "100 true",
+          "accepted"
+        ],
+        "relative_error": 7.268508243825047e-17,
+        "reference": "[1264511.165864407924293736 +/- 3.51e-19]"
+      },
+      "span_10km": {
+        "area": 126391180.65793866,
+        "fast_evaluations": 4,
+        "passes": [
+          "100 true",
+          "accepted"
+        ],
+        "relative_error": 1.1574527039303975e-17,
+        "reference": "[126391180.6579386577282135 +/- 4.63e-17]"
+      },
+      "span_100km": {
+        "area": 12578170005.345705,
+        "fast_evaluations": 4,
+        "passes": [
+          "100 true",
+          "accepted"
+        ],
+        "relative_error": 7.19507884141232e-17,
+        "reference": "[12578170005.34570593735788 +/- 1.51e-15]"
+      },
+      "dense64": {
+        "area": 102093.59906542762,
+        "fast_evaluations": 64,
+        "passes": [
+          "100 true",
+          "accepted"
+        ],
+        "relative_error": 1.971403788161066e-17,
+        "reference": "[102093.5990654276227242355 +/- 3.10e-20]"
+      },
+      "dense256": {
+        "area": 3680910.650262439,
+        "fast_evaluations": 256,
+        "passes": [
+          "100 true",
+          "accepted"
+        ],
+        "relative_error": 2.2955467035211494e-17,
+        "reference": "[3680910.650262439073316764 +/- 3.69e-19]"
+      },
+      "mixed": {
+        "area": 1540021.582550873,
+        "fast_evaluations": 66,
+        "passes": [
+          "100 true",
+          "accepted"
+        ],
+        "relative_error": 9.798536890442483e-17,
+        "reference": "[1540021.582550872897703952 +/- 1.89e-19]"
+      },
+      "dateline": {
+        "area": 123935.13629422683,
+        "fast_evaluations": 64,
+        "passes": [
+          "100 true",
+          "accepted"
+        ],
+        "relative_error": 4.4659533965709256e-17,
+        "reference": "[123935.1362942268259888161 +/- 1.98e-20]"
+      },
+      "hole": {
+        "area": 76634.15279211535,
+        "fast_evaluations": 104,
+        "passes": [
+          "100 true",
+          "accepted"
+        ],
+        "relative_error": 5.865905195709493e-17,
+        "reference": "[76634.15279211534203330298 +/- 4.83e-21]"
+      },
+      "narrow": {
+        "area": 0.10209362608180593,
+        "fast_evaluations": 128,
+        "passes": [
+          "100 true",
+          "100 false",
+          "128 false",
+          "256 false"
+        ],
+        "relative_error": 2.5289854480542762e-17,
+        "reference": "[0.1020936260818059273240994 +/- 4.29e-26]"
+      },
+      "smooth64": {
+        "area": 25522396255.00536,
+        "fast_evaluations": 64,
+        "passes": [
+          "100 true",
+          "accepted"
+        ],
+        "relative_error": 6.973366805833741e-17,
+        "reference": "[25522396255.00535786988789 +/- 4.63e-15]"
+      },
+      "mixed_long": {
+        "area": 69639048419.20082,
+        "fast_evaluations": 32,
+        "passes": [
+          "100 true",
+          "accepted"
+        ],
+        "relative_error": 1.0417151153667004e-16,
+        "reference": "[69639048419.20081366844663 +/- 3.31e-15]"
+      },
+      "thin": {
+        "area": 2.4651821026815064,
+        "fast_evaluations": 4,
+        "passes": [
+          "100 true",
+          "100 false"
+        ],
+        "relative_error": 7.803410522624729e-17,
+        "reference": "[2.465182102681506585450880 +/- 4.27e-25]"
+      },
+      "polar": {
+        "area": 16219724231.324032,
+        "fast_evaluations": 0,
+        "passes": [
+          "53 false",
+          "100 false"
+        ],
+        "relative_error": 4.788320976363914e-17,
+        "reference": "[16219724231.32403260648644 +/- 2.06e-15]"
+      }
+    },
+    "bounds": {
+      "direct": {
+        "edges": 1002,
+        "max_radius_used": 0.07895235678545631,
+        "max_centre_error_m2": 1.793085040047209e-14
+      },
+      "regional": {
+        "edges": 2198,
+        "max_radius_used": 0.7198441834008898,
+        "max_centre_error_m2": 8.669696961855909e-08
+      },
+      "skipped": 0
+    }
+  },
+  "uniform": {
+    "rings": {
+      "metres": {
+        "area": 121.25680016084914,
+        "fast_evaluations": 0,
+        "passes": [],
+        "relative_error": 3.107642613617261e-18,
+        "reference": "[121.2568001608491382154888 +/- 4.75e-23]"
+      },
+      "regional": {
+        "area": 31894470305.270565,
+        "fast_evaluations": 2,
+        "passes": [
+          "100 true",
+          "accepted"
+        ],
+        "relative_error": 2.6065911443014214e-18,
+        "reference": "[31894470305.27056494982314 +/- 5.26e-16]"
+      },
+      "antipodal": {
+        "area": 119130346392474.12,
+        "fast_evaluations": 0,
+        "passes": [
+          "53 false"
+        ]
+      },
+      "n64": {
+        "area": 8056245281.209396,
+        "fast_evaluations": 4,
+        "passes": [
+          "100 true",
+          "accepted"
+        ],
+        "relative_error": 5.801827606590021e-17,
+        "reference": "[8056245281.209395894895225 +/- 2.80e-16]"
+      },
+      "skew": {
+        "area": 50032902621.99811,
+        "fast_evaluations": 4,
+        "passes": [
+          "100 true",
+          "accepted"
+        ],
+        "relative_error": 6.678457652717841e-17,
+        "reference": "[50032902621.99811125158246 +/- 4.04e-15]"
+      },
+      "regional_oblate": {
+        "area": 32068961051.692413,
+        "fast_evaluations": 2,
+        "passes": [
+          "100 true",
+          "accepted"
+        ],
+        "relative_error": 4.043784402506977e-17,
+        "reference": "[32068961051.69241203327848 +/- 5.46e-17]"
+      },
+      "skew_oblate": {
+        "area": 48860316904.063,
+        "fast_evaluations": 4,
+        "passes": [
+          "100 true",
+          "accepted"
+        ],
+        "relative_error": 9.151184186632866e-17,
+        "reference": "[48860316904.06299906874147 +/- 1.57e-15]"
+      },
+      "regional_prolate": {
+        "area": 31627680640.156284,
+        "fast_evaluations": 2,
+        "passes": [
+          "100 true",
+          "accepted"
+        ],
+        "relative_error": 2.452929906302287e-17,
+        "reference": "[31627680640.15628355647055 +/- 3.54e-15]"
+      },
+      "skew_prolate": {
+        "area": 51666976522.094154,
+        "fast_evaluations": 4,
+        "passes": [
+          "100 true",
+          "accepted"
+        ],
+        "relative_error": 2.9968571170815216e-17,
+        "reference": "[51666976522.09415590629562 +/- 6.67e-16]"
+      },
+      "span_10m": {
+        "area": 126.45769847166564,
+        "fast_evaluations": 0,
+        "passes": [],
+        "relative_error": 2.5410323929085995e-17,
+        "reference": "[126.4576984716656401434146 +/- 4.65e-23]"
+      },
+      "span_100m": {
+        "area": 12645.710021002234,
+        "fast_evaluations": 4,
+        "passes": [
+          "100 true",
+          "accepted"
+        ],
+        "relative_error": 4.027483979784433e-17,
+        "reference": "[12645.71002100223500745925 +/- 1.48e-21]"
+      },
+      "span_1km": {
+        "area": 1264511.165864408,
+        "fast_evaluations": 4,
+        "passes": [
+          "100 true",
+          "accepted"
+        ],
+        "relative_error": 7.268508243825047e-17,
+        "reference": "[1264511.165864407924293736 +/- 3.51e-19]"
+      },
+      "span_10km": {
+        "area": 126391180.65793866,
+        "fast_evaluations": 4,
+        "passes": [
+          "100 true",
+          "accepted"
+        ],
+        "relative_error": 1.1574527039303975e-17,
+        "reference": "[126391180.6579386577282135 +/- 4.63e-17]"
+      },
+      "span_100km": {
+        "area": 12578170005.345705,
+        "fast_evaluations": 4,
+        "passes": [
+          "100 true",
+          "accepted"
+        ],
+        "relative_error": 7.19507884141232e-17,
+        "reference": "[12578170005.34570593735788 +/- 1.51e-15]"
+      },
+      "dense64": {
+        "area": 102093.59906542762,
+        "fast_evaluations": 64,
+        "passes": [
+          "100 true",
+          "accepted"
+        ],
+        "relative_error": 1.971403788161066e-17,
+        "reference": "[102093.5990654276227242355 +/- 3.10e-20]"
+      },
+      "dense256": {
+        "area": 3680910.650262439,
+        "fast_evaluations": 256,
+        "passes": [
+          "100 true",
+          "accepted"
+        ],
+        "relative_error": 2.2955467035211494e-17,
+        "reference": "[3680910.650262439073316764 +/- 3.69e-19]"
+      },
+      "mixed": {
+        "area": 1540021.582550873,
+        "fast_evaluations": 66,
+        "passes": [
+          "100 true",
+          "accepted"
+        ],
+        "relative_error": 9.798536890442483e-17,
+        "reference": "[1540021.582550872897703952 +/- 1.89e-19]"
+      },
+      "dateline": {
+        "area": 123935.13629422683,
+        "fast_evaluations": 64,
+        "passes": [
+          "100 true",
+          "accepted"
+        ],
+        "relative_error": 4.4659533965709256e-17,
+        "reference": "[123935.1362942268259888161 +/- 1.98e-20]"
+      },
+      "hole": {
+        "area": 76634.15279211535,
+        "fast_evaluations": 104,
+        "passes": [
+          "100 true",
+          "accepted"
+        ],
+        "relative_error": 5.865905195709493e-17,
+        "reference": "[76634.15279211534203330298 +/- 4.83e-21]"
+      },
+      "narrow": {
+        "area": 0.10209362608180593,
+        "fast_evaluations": 128,
+        "passes": [
+          "100 true",
+          "100 false",
+          "128 false",
+          "256 false"
+        ],
+        "relative_error": 2.5289854480542762e-17,
+        "reference": "[0.1020936260818059273240994 +/- 4.29e-26]"
+      },
+      "smooth64": {
+        "area": 25522396255.00536,
+        "fast_evaluations": 64,
+        "passes": [
+          "100 true",
+          "accepted"
+        ],
+        "relative_error": 6.973366805833741e-17,
+        "reference": "[25522396255.00535786988789 +/- 4.63e-15]"
+      },
+      "mixed_long": {
+        "area": 69639048419.20082,
+        "fast_evaluations": 32,
+        "passes": [
+          "100 true",
+          "accepted"
+        ],
+        "relative_error": 1.0417151153667004e-16,
+        "reference": "[69639048419.20081366844663 +/- 3.31e-15]"
+      },
+      "thin": {
+        "area": 2.4651821026815064,
+        "fast_evaluations": 4,
+        "passes": [
+          "100 true",
+          "100 false"
+        ],
+        "relative_error": 7.803410522624729e-17,
+        "reference": "[2.465182102681506585450880 +/- 4.27e-25]"
+      },
+      "polar": {
+        "area": 16219724231.324032,
+        "fast_evaluations": 0,
+        "passes": [
+          "53 false",
+          "100 false"
+        ],
+        "relative_error": 4.788320976363914e-17,
+        "reference": "[16219724231.32403260648644 +/- 2.06e-15]"
+      }
+    },
+    "bounds": {
+      "direct": {
+        "edges": 1002,
+        "max_radius_used": 0.07895235678545631,
+        "max_centre_error_m2": 1.793085040047209e-14
+      },
+      "regional": {
+        "edges": 2198,
+        "max_radius_used": 0.7198446207431275,
+        "max_centre_error_m2": 8.669696965542184e-08
+      },
+      "skipped": 0
+    }
+  },
+  "refined": {
+    "rings": {
+      "metres": {
+        "area": 121.25680016084914,
+        "fast_evaluations": 0,
+        "passes": [],
+        "relative_error": 3.107642613617261e-18,
+        "reference": "[121.2568001608491382154888 +/- 4.75e-23]"
+      },
+      "regional": {
+        "area": 31894470305.270565,
+        "fast_evaluations": 2,
+        "passes": [
+          "100 true",
+          "accepted"
+        ],
+        "relative_error": 2.6065911443014214e-18,
+        "reference": "[31894470305.27056494982314 +/- 5.26e-16]"
+      },
+      "antipodal": {
+        "area": 119130346392474.12,
+        "fast_evaluations": 0,
+        "passes": [
+          "53 false"
+        ]
+      },
+      "n64": {
+        "area": 8056245281.209396,
+        "fast_evaluations": 4,
+        "passes": [
+          "100 true",
+          "accepted"
+        ],
+        "relative_error": 5.801827606590021e-17,
+        "reference": "[8056245281.209395894895225 +/- 2.80e-16]"
+      },
+      "skew": {
+        "area": 50032902621.99811,
+        "fast_evaluations": 4,
+        "passes": [
+          "100 true",
+          "accepted"
+        ],
+        "relative_error": 6.678457652717841e-17,
+        "reference": "[50032902621.99811125158246 +/- 4.04e-15]"
+      },
+      "regional_oblate": {
+        "area": 32068961051.692413,
+        "fast_evaluations": 2,
+        "passes": [
+          "100 true",
+          "accepted"
+        ],
+        "relative_error": 4.043784402506977e-17,
+        "reference": "[32068961051.69241203327848 +/- 5.46e-17]"
+      },
+      "skew_oblate": {
+        "area": 48860316904.062996,
+        "fast_evaluations": 4,
+        "passes": [
+          "100 true",
+          "accepted"
+        ],
+        "relative_error": 6.463521191210426e-17,
+        "reference": "[48860316904.06299906874147 +/- 1.57e-15]"
+      },
+      "regional_prolate": {
+        "area": 31627680640.156284,
+        "fast_evaluations": 2,
+        "passes": [
+          "100 true",
+          "accepted"
+        ],
+        "relative_error": 2.452929906302287e-17,
+        "reference": "[31627680640.15628355647055 +/- 3.54e-15]"
+      },
+      "skew_prolate": {
+        "area": 51666976522.094154,
+        "fast_evaluations": 4,
+        "passes": [
+          "100 true",
+          "accepted"
+        ],
+        "relative_error": 2.9968571170815216e-17,
+        "reference": "[51666976522.09415590629562 +/- 6.67e-16]"
+      },
+      "span_10m": {
+        "area": 126.45769847166564,
+        "fast_evaluations": 0,
+        "passes": [],
+        "relative_error": 2.5410323929085995e-17,
+        "reference": "[126.4576984716656401434146 +/- 4.65e-23]"
+      },
+      "span_100m": {
+        "area": 12645.710021002234,
+        "fast_evaluations": 4,
+        "passes": [
+          "100 true",
+          "accepted"
+        ],
+        "relative_error": 4.027483979784433e-17,
+        "reference": "[12645.71002100223500745925 +/- 1.48e-21]"
+      },
+      "span_1km": {
+        "area": 1264511.165864408,
+        "fast_evaluations": 4,
+        "passes": [
+          "100 true",
+          "accepted"
+        ],
+        "relative_error": 7.268508243825047e-17,
+        "reference": "[1264511.165864407924293736 +/- 3.51e-19]"
+      },
+      "span_10km": {
+        "area": 126391180.65793866,
+        "fast_evaluations": 4,
+        "passes": [
+          "100 true",
+          "accepted"
+        ],
+        "relative_error": 1.1574527039303975e-17,
+        "reference": "[126391180.6579386577282135 +/- 4.63e-17]"
+      },
+      "span_100km": {
+        "area": 12578170005.345705,
+        "fast_evaluations": 4,
+        "passes": [
+          "100 true",
+          "accepted"
+        ],
+        "relative_error": 7.19507884141232e-17,
+        "reference": "[12578170005.34570593735788 +/- 1.51e-15]"
+      },
+      "dense64": {
+        "area": 102093.59906542762,
+        "fast_evaluations": 64,
+        "passes": [
+          "100 true",
+          "accepted"
+        ],
+        "relative_error": 1.971403788161066e-17,
+        "reference": "[102093.5990654276227242355 +/- 3.10e-20]"
+      },
+      "dense256": {
+        "area": 3680910.650262439,
+        "fast_evaluations": 256,
+        "passes": [
+          "100 true",
+          "accepted"
+        ],
+        "relative_error": 2.2955467035211494e-17,
+        "reference": "[3680910.650262439073316764 +/- 3.69e-19]"
+      },
+      "mixed": {
+        "area": 1540021.5825508728,
+        "fast_evaluations": 66,
+        "passes": [
+          "100 true",
+          "accepted"
+        ],
+        "relative_error": 5.3201241914503946e-17,
+        "reference": "[1540021.582550872897703952 +/- 1.89e-19]"
+      },
+      "dateline": {
+        "area": 123935.13629422683,
+        "fast_evaluations": 64,
+        "passes": [
+          "100 true",
+          "accepted"
+        ],
+        "relative_error": 4.4659533965709256e-17,
+        "reference": "[123935.1362942268259888161 +/- 1.98e-20]"
+      },
+      "hole": {
+        "area": 76634.15279211535,
+        "fast_evaluations": 104,
+        "passes": [
+          "100 true",
+          "accepted"
+        ],
+        "relative_error": 5.865905195709493e-17,
+        "reference": "[76634.15279211534203330298 +/- 4.83e-21]"
+      },
+      "narrow": {
+        "area": 0.10209362608180593,
+        "fast_evaluations": 128,
+        "passes": [
+          "100 true",
+          "100 false",
+          "128 false",
+          "256 false"
+        ],
+        "relative_error": 2.5289854480542762e-17,
+        "reference": "[0.1020936260818059273240994 +/- 4.29e-26]"
+      },
+      "smooth64": {
+        "area": 25522396255.00536,
+        "fast_evaluations": 64,
+        "passes": [
+          "100 true",
+          "accepted"
+        ],
+        "relative_error": 6.973366805833741e-17,
+        "reference": "[25522396255.00535786988789 +/- 4.63e-15]"
+      },
+      "mixed_long": {
+        "area": 69639048419.20082,
+        "fast_evaluations": 32,
+        "passes": [
+          "100 true",
+          "accepted"
+        ],
+        "relative_error": 1.0417151153667004e-16,
+        "reference": "[69639048419.20081366844663 +/- 3.31e-15]"
+      },
+      "thin": {
+        "area": 2.4651821026815064,
+        "fast_evaluations": 4,
+        "passes": [
+          "100 true",
+          "100 false"
+        ],
+        "relative_error": 7.803410522624729e-17,
+        "reference": "[2.465182102681506585450880 +/- 4.27e-25]"
+      },
+      "polar": {
+        "area": 16219724231.324032,
+        "fast_evaluations": 0,
+        "passes": [
+          "53 false",
+          "100 false"
+        ],
+        "relative_error": 4.788320976363914e-17,
+        "reference": "[16219724231.32403260648644 +/- 2.06e-15]"
+      }
+    },
+    "bounds": {
+      "direct": {
+        "edges": 1002,
+        "max_radius_used": 0.07895235678545631,
+        "max_centre_error_m2": 1.793085040047209e-14
+      },
+      "regional": {
+        "edges": 2198,
+        "max_radius_used": 0.07687933407017554,
+        "max_centre_error_m2": 1.7172534073327197e-08
+      },
+      "skipped": 0
+    }
+  },
+  "moments": {
+    "rings": {
+      "metres": {
+        "area": 121.25680016084914,
+        "fast_evaluations": 0,
+        "passes": [],
+        "relative_error": 3.107642613617261e-18,
+        "reference": "[121.2568001608491382154888 +/- 4.75e-23]"
+      },
+      "regional": {
+        "area": 31894470305.270565,
+        "fast_evaluations": 2,
+        "passes": [
+          "100 true",
+          "accepted"
+        ],
+        "relative_error": 2.6065911443014214e-18,
+        "reference": "[31894470305.27056494982314 +/- 5.26e-16]"
+      },
+      "antipodal": {
+        "area": 119130346392474.12,
+        "fast_evaluations": 0,
+        "passes": [
+          "53 false"
+        ]
+      },
+      "n64": {
+        "area": 8056245281.209396,
+        "fast_evaluations": 4,
+        "passes": [
+          "100 true",
+          "accepted"
+        ],
+        "relative_error": 5.801827606590021e-17,
+        "reference": "[8056245281.209395894895225 +/- 2.80e-16]"
+      },
+      "skew": {
+        "area": 50032902621.99811,
+        "fast_evaluations": 4,
+        "passes": [
+          "100 true",
+          "accepted"
+        ],
+        "relative_error": 6.678457652717841e-17,
+        "reference": "[50032902621.99811125158246 +/- 4.04e-15]"
+      },
+      "regional_oblate": {
+        "area": 32068961051.692413,
+        "fast_evaluations": 2,
+        "passes": [
+          "100 true",
+          "accepted"
+        ],
+        "relative_error": 4.043784402506977e-17,
+        "reference": "[32068961051.69241203327848 +/- 5.46e-17]"
+      },
+      "skew_oblate": {
+        "area": 48860316904.063,
+        "fast_evaluations": 4,
+        "passes": [
+          "100 true",
+          "accepted"
+        ],
+        "relative_error": 9.151184186632866e-17,
+        "reference": "[48860316904.06299906874147 +/- 1.57e-15]"
+      },
+      "regional_prolate": {
+        "area": 31627680640.156284,
+        "fast_evaluations": 2,
+        "passes": [
+          "100 true",
+          "accepted"
+        ],
+        "relative_error": 2.452929906302287e-17,
+        "reference": "[31627680640.15628355647055 +/- 3.54e-15]"
+      },
+      "skew_prolate": {
+        "area": 51666976522.094154,
+        "fast_evaluations": 4,
+        "passes": [
+          "100 true",
+          "accepted"
+        ],
+        "relative_error": 2.9968571170815216e-17,
+        "reference": "[51666976522.09415590629562 +/- 6.67e-16]"
+      },
+      "span_10m": {
+        "area": 126.45769847166564,
+        "fast_evaluations": 0,
+        "passes": [],
+        "relative_error": 2.5410323929085995e-17,
+        "reference": "[126.4576984716656401434146 +/- 4.65e-23]"
+      },
+      "span_100m": {
+        "area": 12645.710021002234,
+        "fast_evaluations": 4,
+        "passes": [
+          "100 true",
+          "100 false"
+        ],
+        "relative_error": 4.027483979784433e-17,
+        "reference": "[12645.71002100223500745925 +/- 1.48e-21]"
+      },
+      "span_1km": {
+        "area": 1264511.165864408,
+        "fast_evaluations": 4,
+        "passes": [
+          "100 true",
+          "100 false"
+        ],
+        "relative_error": 7.268508243825047e-17,
+        "reference": "[1264511.165864407924293736 +/- 3.51e-19]"
+      },
+      "span_10km": {
+        "area": 126391180.65793866,
+        "fast_evaluations": 4,
+        "passes": [
+          "100 true",
+          "accepted"
+        ],
+        "relative_error": 1.1574527039303975e-17,
+        "reference": "[126391180.6579386577282135 +/- 4.63e-17]"
+      },
+      "span_100km": {
+        "area": 12578170005.345707,
+        "fast_evaluations": 4,
+        "passes": [
+          "100 true",
+          "accepted"
+        ],
+        "relative_error": 7.968880876113196e-17,
+        "reference": "[12578170005.34570593735788 +/- 1.51e-15]"
+      },
+      "dense64": {
+        "area": 102093.59906542762,
+        "fast_evaluations": 64,
+        "passes": [
+          "100 true",
+          "accepted"
+        ],
+        "relative_error": 1.971403788161066e-17,
+        "reference": "[102093.5990654276227242355 +/- 3.10e-20]"
+      },
+      "dense256": {
+        "area": 3680910.650262439,
+        "fast_evaluations": 256,
+        "passes": [
+          "100 true",
+          "accepted"
+        ],
+        "relative_error": 2.2955467035211494e-17,
+        "reference": "[3680910.650262439073316764 +/- 3.69e-19]"
+      },
+      "mixed": {
+        "area": 1540021.5825508728,
+        "fast_evaluations": 66,
+        "passes": [
+          "100 true",
+          "100 false"
+        ],
+        "relative_error": 5.3201241914503946e-17,
+        "reference": "[1540021.582550872897703952 +/- 1.89e-19]"
+      },
+      "dateline": {
+        "area": 123935.13629422683,
+        "fast_evaluations": 64,
+        "passes": [
+          "100 true",
+          "accepted"
+        ],
+        "relative_error": 4.4659533965709256e-17,
+        "reference": "[123935.1362942268259888161 +/- 1.98e-20]"
+      },
+      "hole": {
+        "area": 76634.15279211535,
+        "fast_evaluations": 104,
+        "passes": [
+          "100 true",
+          "accepted"
+        ],
+        "relative_error": 5.865905195709493e-17,
+        "reference": "[76634.15279211534203330298 +/- 4.83e-21]"
+      },
+      "narrow": {
+        "area": 0.10209362608180593,
+        "fast_evaluations": 128,
+        "passes": [
+          "100 true",
+          "100 false",
+          "128 false",
+          "256 false"
+        ],
+        "relative_error": 2.5289854480542762e-17,
+        "reference": "[0.1020936260818059273240994 +/- 4.29e-26]"
+      },
+      "smooth64": {
+        "area": 25522396255.005356,
+        "fast_evaluations": 64,
+        "passes": [
+          "100 true",
+          "accepted"
+        ],
+        "relative_error": 7.973103061300603e-17,
+        "reference": "[25522396255.00535786988789 +/- 4.63e-15]"
+      },
+      "mixed_long": {
+        "area": 69639048419.20082,
+        "fast_evaluations": 32,
+        "passes": [
+          "100 true",
+          "accepted"
+        ],
+        "relative_error": 1.0417151153667004e-16,
+        "reference": "[69639048419.20081366844663 +/- 3.31e-15]"
+      },
+      "thin": {
+        "area": 2.4651821026815064,
+        "fast_evaluations": 4,
+        "passes": [
+          "100 true",
+          "100 false"
+        ],
+        "relative_error": 7.803410522624729e-17,
+        "reference": "[2.465182102681506585450880 +/- 4.27e-25]"
+      },
+      "polar": {
+        "area": 16219724231.324032,
+        "fast_evaluations": 0,
+        "passes": [
+          "53 false",
+          "100 false"
+        ],
+        "relative_error": 4.788320976363914e-17,
+        "reference": "[16219724231.32403260648644 +/- 2.06e-15]"
+      }
+    },
+    "bounds": {
+      "direct": {
+        "edges": 1002,
+        "max_radius_used": 0.07895235678545631,
+        "max_centre_error_m2": 1.793085040047209e-14
+      },
+      "regional": {
+        "edges": 2198,
+        "max_radius_used": 0.03488607302229974,
+        "max_centre_error_m2": 2.8347335217669736e-08
+      },
+      "skipped": 0
+    }
+  },
+  "projected": {
+    "rings": {
+      "metres": {
+        "area": 121.25680016084914,
+        "fast_evaluations": 0,
+        "passes": [],
+        "relative_error": 3.107642613617261e-18,
+        "reference": "[121.2568001608491382154888 +/- 4.75e-23]"
+      },
+      "regional": {
+        "area": 31894470305.270565,
+        "fast_evaluations": 2,
+        "passes": [
+          "100 true",
+          "accepted"
+        ],
+        "relative_error": 2.6065911443014214e-18,
+        "reference": "[31894470305.27056494982314 +/- 5.26e-16]"
+      },
+      "antipodal": {
+        "area": 119130346392474.12,
+        "fast_evaluations": 0,
+        "passes": [
+          "53 false"
+        ]
+      },
+      "n64": {
+        "area": 8056245281.209396,
+        "fast_evaluations": 4,
+        "passes": [
+          "100 true",
+          "accepted"
+        ],
+        "relative_error": 5.801827606590021e-17,
+        "reference": "[8056245281.209395894895225 +/- 2.80e-16]"
+      },
+      "skew": {
+        "area": 50032902621.99811,
+        "fast_evaluations": 4,
+        "passes": [
+          "100 true",
+          "accepted"
+        ],
+        "relative_error": 6.678457652717841e-17,
+        "reference": "[50032902621.99811125158246 +/- 4.04e-15]"
+      },
+      "regional_oblate": {
+        "area": 32068961051.692413,
+        "fast_evaluations": 2,
+        "passes": [
+          "100 true",
+          "accepted"
+        ],
+        "relative_error": 4.043784402506977e-17,
+        "reference": "[32068961051.69241203327848 +/- 5.46e-17]"
+      },
+      "skew_oblate": {
+        "area": 48860316904.062996,
+        "fast_evaluations": 4,
+        "passes": [
+          "100 true",
+          "accepted"
+        ],
+        "relative_error": 6.463521191210426e-17,
+        "reference": "[48860316904.06299906874147 +/- 1.57e-15]"
+      },
+      "regional_prolate": {
+        "area": 31627680640.156284,
+        "fast_evaluations": 2,
+        "passes": [
+          "100 true",
+          "accepted"
+        ],
+        "relative_error": 2.452929906302287e-17,
+        "reference": "[31627680640.15628355647055 +/- 3.54e-15]"
+      },
+      "skew_prolate": {
+        "area": 51666976522.094154,
+        "fast_evaluations": 4,
+        "passes": [
+          "100 true",
+          "accepted"
+        ],
+        "relative_error": 2.9968571170815216e-17,
+        "reference": "[51666976522.09415590629562 +/- 6.67e-16]"
+      },
+      "span_10m": {
+        "area": 126.45769847166564,
+        "fast_evaluations": 0,
+        "passes": [],
+        "relative_error": 2.5410323929085995e-17,
+        "reference": "[126.4576984716656401434146 +/- 4.65e-23]"
+      },
+      "span_100m": {
+        "area": 12645.710021002234,
+        "fast_evaluations": 4,
+        "passes": [
+          "100 true",
+          "accepted"
+        ],
+        "relative_error": 4.027483979784433e-17,
+        "reference": "[12645.71002100223500745925 +/- 1.48e-21]"
+      },
+      "span_1km": {
+        "area": 1264511.165864408,
+        "fast_evaluations": 4,
+        "passes": [
+          "100 true",
+          "accepted"
+        ],
+        "relative_error": 7.268508243825047e-17,
+        "reference": "[1264511.165864407924293736 +/- 3.51e-19]"
+      },
+      "span_10km": {
+        "area": 126391180.65793866,
+        "fast_evaluations": 4,
+        "passes": [
+          "100 true",
+          "accepted"
+        ],
+        "relative_error": 1.1574527039303975e-17,
+        "reference": "[126391180.6579386577282135 +/- 4.63e-17]"
+      },
+      "span_100km": {
+        "area": 12578170005.345705,
+        "fast_evaluations": 4,
+        "passes": [
+          "100 true",
+          "accepted"
+        ],
+        "relative_error": 7.19507884141232e-17,
+        "reference": "[12578170005.34570593735788 +/- 1.51e-15]"
+      },
+      "dense64": {
+        "area": 102093.59906542762,
+        "fast_evaluations": 64,
+        "passes": [
+          "100 true",
+          "accepted"
+        ],
+        "relative_error": 1.971403788161066e-17,
+        "reference": "[102093.5990654276227242355 +/- 3.10e-20]"
+      },
+      "dense256": {
+        "area": 3680910.650262439,
+        "fast_evaluations": 256,
+        "passes": [
+          "100 true",
+          "accepted"
+        ],
+        "relative_error": 2.2955467035211494e-17,
+        "reference": "[3680910.650262439073316764 +/- 3.69e-19]"
+      },
+      "mixed": {
+        "area": 1540021.5825508728,
+        "fast_evaluations": 66,
+        "passes": [
+          "100 true",
+          "accepted"
+        ],
+        "relative_error": 5.3201241914503946e-17,
+        "reference": "[1540021.582550872897703952 +/- 1.89e-19]"
+      },
+      "dateline": {
+        "area": 123935.13629422683,
+        "fast_evaluations": 64,
+        "passes": [
+          "100 true",
+          "accepted"
+        ],
+        "relative_error": 4.4659533965709256e-17,
+        "reference": "[123935.1362942268259888161 +/- 1.98e-20]"
+      },
+      "hole": {
+        "area": 76634.15279211535,
+        "fast_evaluations": 104,
+        "passes": [
+          "100 true",
+          "accepted"
+        ],
+        "relative_error": 5.865905195709493e-17,
+        "reference": "[76634.15279211534203330298 +/- 4.83e-21]"
+      },
+      "narrow": {
+        "area": 0.10209362608180593,
+        "fast_evaluations": 128,
+        "passes": [
+          "100 true",
+          "100 false",
+          "128 false",
+          "256 false"
+        ],
+        "relative_error": 2.5289854480542762e-17,
+        "reference": "[0.1020936260818059273240994 +/- 4.29e-26]"
+      },
+      "smooth64": {
+        "area": 25522396255.00536,
+        "fast_evaluations": 64,
+        "passes": [
+          "100 true",
+          "accepted"
+        ],
+        "relative_error": 6.973366805833741e-17,
+        "reference": "[25522396255.00535786988789 +/- 4.63e-15]"
+      },
+      "mixed_long": {
+        "area": 69639048419.20082,
+        "fast_evaluations": 32,
+        "passes": [
+          "100 true",
+          "accepted"
+        ],
+        "relative_error": 1.0417151153667004e-16,
+        "reference": "[69639048419.20081366844663 +/- 3.31e-15]"
+      },
+      "thin": {
+        "area": 2.4651821026815064,
+        "fast_evaluations": 4,
+        "passes": [
+          "100 true",
+          "100 false"
+        ],
+        "relative_error": 7.803410522624729e-17,
+        "reference": "[2.465182102681506585450880 +/- 4.27e-25]"
+      },
+      "polar": {
+        "area": 16219724231.324032,
+        "fast_evaluations": 0,
+        "passes": [
+          "53 false",
+          "100 false"
+        ],
+        "relative_error": 4.788320976363914e-17,
+        "reference": "[16219724231.32403260648644 +/- 2.06e-15]"
+      }
+    },
+    "bounds": {
+      "direct": {
+        "edges": 1002,
+        "max_radius_used": 0.07895235678545631,
+        "max_centre_error_m2": 1.793085040047209e-14
+      },
+      "regional": {
+        "edges": 2198,
+        "max_radius_used": 0.3154688210270488,
+        "max_centre_error_m2": 2.559685220994344e-09
+      },
+      "skipped": 0
+    }
+  },
+  "scaled": {
+    "rings": {
+      "metres": {
+        "area": 121.25680016084914,
+        "fast_evaluations": 0,
+        "passes": [],
+        "relative_error": 3.107642613617261e-18,
+        "reference": "[121.2568001608491382154888 +/- 4.75e-23]"
+      },
+      "regional": {
+        "area": 31894470305.270565,
+        "fast_evaluations": 2,
+        "passes": [
+          "100 true",
+          "accepted"
+        ],
+        "relative_error": 2.6065911443014214e-18,
+        "reference": "[31894470305.27056494982314 +/- 5.26e-16]"
+      },
+      "antipodal": {
+        "area": 119130346392474.12,
+        "fast_evaluations": 0,
+        "passes": [
+          "53 false"
+        ]
+      },
+      "n64": {
+        "area": 8056245281.209396,
+        "fast_evaluations": 4,
+        "passes": [
+          "100 true",
+          "accepted"
+        ],
+        "relative_error": 5.801827606590021e-17,
+        "reference": "[8056245281.209395894895225 +/- 2.80e-16]"
+      },
+      "skew": {
+        "area": 50032902621.99811,
+        "fast_evaluations": 4,
+        "passes": [
+          "100 true",
+          "accepted"
+        ],
+        "relative_error": 6.678457652717841e-17,
+        "reference": "[50032902621.99811125158246 +/- 4.04e-15]"
+      },
+      "regional_oblate": {
+        "area": 32068961051.692413,
+        "fast_evaluations": 2,
+        "passes": [
+          "100 true",
+          "accepted"
+        ],
+        "relative_error": 4.043784402506977e-17,
+        "reference": "[32068961051.69241203327848 +/- 5.46e-17]"
+      },
+      "skew_oblate": {
+        "area": 48860316904.062996,
+        "fast_evaluations": 4,
+        "passes": [
+          "100 true",
+          "accepted"
+        ],
+        "relative_error": 6.463521191210426e-17,
+        "reference": "[48860316904.06299906874147 +/- 1.57e-15]"
+      },
+      "regional_prolate": {
+        "area": 31627680640.156284,
+        "fast_evaluations": 2,
+        "passes": [
+          "100 true",
+          "accepted"
+        ],
+        "relative_error": 2.452929906302287e-17,
+        "reference": "[31627680640.15628355647055 +/- 3.54e-15]"
+      },
+      "skew_prolate": {
+        "area": 51666976522.094154,
+        "fast_evaluations": 4,
+        "passes": [
+          "100 true",
+          "accepted"
+        ],
+        "relative_error": 2.9968571170815216e-17,
+        "reference": "[51666976522.09415590629562 +/- 6.67e-16]"
+      },
+      "span_10m": {
+        "area": 126.45769847166564,
+        "fast_evaluations": 0,
+        "passes": [],
+        "relative_error": 2.5410323929085995e-17,
+        "reference": "[126.4576984716656401434146 +/- 4.65e-23]"
+      },
+      "span_100m": {
+        "area": 12645.710021002234,
+        "fast_evaluations": 4,
+        "passes": [
+          "100 true",
+          "accepted"
+        ],
+        "relative_error": 4.027483979784433e-17,
+        "reference": "[12645.71002100223500745925 +/- 1.48e-21]"
+      },
+      "span_1km": {
+        "area": 1264511.165864408,
+        "fast_evaluations": 4,
+        "passes": [
+          "100 true",
+          "accepted"
+        ],
+        "relative_error": 7.268508243825047e-17,
+        "reference": "[1264511.165864407924293736 +/- 3.51e-19]"
+      },
+      "span_10km": {
+        "area": 126391180.65793866,
+        "fast_evaluations": 4,
+        "passes": [
+          "100 true",
+          "accepted"
+        ],
+        "relative_error": 1.1574527039303975e-17,
+        "reference": "[126391180.6579386577282135 +/- 4.63e-17]"
+      },
+      "span_100km": {
+        "area": 12578170005.345705,
+        "fast_evaluations": 4,
+        "passes": [
+          "100 true",
+          "accepted"
+        ],
+        "relative_error": 7.19507884141232e-17,
+        "reference": "[12578170005.34570593735788 +/- 1.51e-15]"
+      },
+      "dense64": {
+        "area": 102093.59906542762,
+        "fast_evaluations": 64,
+        "passes": [
+          "100 true",
+          "accepted"
+        ],
+        "relative_error": 1.971403788161066e-17,
+        "reference": "[102093.5990654276227242355 +/- 3.10e-20]"
+      },
+      "dense256": {
+        "area": 3680910.650262439,
+        "fast_evaluations": 256,
+        "passes": [
+          "100 true",
+          "accepted"
+        ],
+        "relative_error": 2.2955467035211494e-17,
+        "reference": "[3680910.650262439073316764 +/- 3.69e-19]"
+      },
+      "mixed": {
+        "area": 1540021.5825508728,
+        "fast_evaluations": 66,
+        "passes": [
+          "100 true",
+          "accepted"
+        ],
+        "relative_error": 5.3201241914503946e-17,
+        "reference": "[1540021.582550872897703952 +/- 1.89e-19]"
+      },
+      "dateline": {
+        "area": 123935.13629422683,
+        "fast_evaluations": 64,
+        "passes": [
+          "100 true",
+          "accepted"
+        ],
+        "relative_error": 4.4659533965709256e-17,
+        "reference": "[123935.1362942268259888161 +/- 1.98e-20]"
+      },
+      "hole": {
+        "area": 76634.15279211535,
+        "fast_evaluations": 104,
+        "passes": [
+          "100 true",
+          "accepted"
+        ],
+        "relative_error": 5.865905195709493e-17,
+        "reference": "[76634.15279211534203330298 +/- 4.83e-21]"
+      },
+      "narrow": {
+        "area": 0.10209362608180593,
+        "fast_evaluations": 128,
+        "passes": [
+          "100 true",
+          "100 false",
+          "128 false",
+          "256 false"
+        ],
+        "relative_error": 2.5289854480542762e-17,
+        "reference": "[0.1020936260818059273240994 +/- 4.29e-26]"
+      },
+      "smooth64": {
+        "area": 25522396255.00536,
+        "fast_evaluations": 64,
+        "passes": [
+          "100 true",
+          "accepted"
+        ],
+        "relative_error": 6.973366805833741e-17,
+        "reference": "[25522396255.00535786988789 +/- 4.63e-15]"
+      },
+      "mixed_long": {
+        "area": 69639048419.20082,
+        "fast_evaluations": 32,
+        "passes": [
+          "100 true",
+          "accepted"
+        ],
+        "relative_error": 1.0417151153667004e-16,
+        "reference": "[69639048419.20081366844663 +/- 3.31e-15]"
+      },
+      "thin": {
+        "area": 2.4651821026815064,
+        "fast_evaluations": 4,
+        "passes": [
+          "100 true",
+          "100 false"
+        ],
+        "relative_error": 7.803410522624729e-17,
+        "reference": "[2.465182102681506585450880 +/- 4.27e-25]"
+      },
+      "polar": {
+        "area": 16219724231.324032,
+        "fast_evaluations": 0,
+        "passes": [
+          "53 false",
+          "100 false"
+        ],
+        "relative_error": 4.788320976363914e-17,
+        "reference": "[16219724231.32403260648644 +/- 2.06e-15]"
+      }
+    },
+    "bounds": {
+      "direct": {
+        "edges": 1002,
+        "max_radius_used": 0.07895235678545631,
+        "max_centre_error_m2": 1.793085040047209e-14
+      },
+      "regional": {
+        "edges": 2198,
+        "max_radius_used": 0.2615580299815544,
+        "max_centre_error_m2": 2.559675732074392e-09
+      },
+      "skipped": 0
+    }
+  },
+  "stable": {
+    "rings": {
+      "metres": {
+        "area": 121.25680016084914,
+        "fast_evaluations": 0,
+        "passes": [],
+        "relative_error": 3.107642613617261e-18,
+        "reference": "[121.2568001608491382154888 +/- 4.75e-23]"
+      },
+      "regional": {
+        "area": 31894470305.270565,
+        "fast_evaluations": 2,
+        "passes": [
+          "100 true",
+          "accepted"
+        ],
+        "relative_error": 2.6065911443014214e-18,
+        "reference": "[31894470305.27056494982314 +/- 5.26e-16]"
+      },
+      "antipodal": {
+        "area": 119130346392474.12,
+        "fast_evaluations": 0,
+        "passes": [
+          "53 false"
+        ]
+      },
+      "n64": {
+        "area": 8056245281.209396,
+        "fast_evaluations": 4,
+        "passes": [
+          "100 true",
+          "accepted"
+        ],
+        "relative_error": 5.801827606590021e-17,
+        "reference": "[8056245281.209395894895225 +/- 2.80e-16]"
+      },
+      "skew": {
+        "area": 50032902621.99811,
+        "fast_evaluations": 4,
+        "passes": [
+          "100 true",
+          "accepted"
+        ],
+        "relative_error": 6.678457652717841e-17,
+        "reference": "[50032902621.99811125158246 +/- 4.04e-15]"
+      },
+      "regional_oblate": {
+        "area": 32068961051.692413,
+        "fast_evaluations": 2,
+        "passes": [
+          "100 true",
+          "accepted"
+        ],
+        "relative_error": 4.043784402506977e-17,
+        "reference": "[32068961051.69241203327848 +/- 5.46e-17]"
+      },
+      "skew_oblate": {
+        "area": 48860316904.062996,
+        "fast_evaluations": 4,
+        "passes": [
+          "100 true",
+          "accepted"
+        ],
+        "relative_error": 6.463521191210426e-17,
+        "reference": "[48860316904.06299906874147 +/- 1.57e-15]"
+      },
+      "regional_prolate": {
+        "area": 31627680640.156284,
+        "fast_evaluations": 2,
+        "passes": [
+          "100 true",
+          "accepted"
+        ],
+        "relative_error": 2.452929906302287e-17,
+        "reference": "[31627680640.15628355647055 +/- 3.54e-15]"
+      },
+      "skew_prolate": {
+        "area": 51666976522.094154,
+        "fast_evaluations": 4,
+        "passes": [
+          "100 true",
+          "accepted"
+        ],
+        "relative_error": 2.9968571170815216e-17,
+        "reference": "[51666976522.09415590629562 +/- 6.67e-16]"
+      },
+      "span_10m": {
+        "area": 126.45769847166564,
+        "fast_evaluations": 0,
+        "passes": [],
+        "relative_error": 2.5410323929085995e-17,
+        "reference": "[126.4576984716656401434146 +/- 4.65e-23]"
+      },
+      "span_100m": {
+        "area": 12645.710021002234,
+        "fast_evaluations": 4,
+        "passes": [
+          "100 true",
+          "accepted"
+        ],
+        "relative_error": 4.027483979784433e-17,
+        "reference": "[12645.71002100223500745925 +/- 1.48e-21]"
+      },
+      "span_1km": {
+        "area": 1264511.165864408,
+        "fast_evaluations": 4,
+        "passes": [
+          "100 true",
+          "accepted"
+        ],
+        "relative_error": 7.268508243825047e-17,
+        "reference": "[1264511.165864407924293736 +/- 3.51e-19]"
+      },
+      "span_10km": {
+        "area": 126391180.65793866,
+        "fast_evaluations": 4,
+        "passes": [
+          "100 true",
+          "accepted"
+        ],
+        "relative_error": 1.1574527039303975e-17,
+        "reference": "[126391180.6579386577282135 +/- 4.63e-17]"
+      },
+      "span_100km": {
+        "area": 12578170005.345705,
+        "fast_evaluations": 4,
+        "passes": [
+          "100 true",
+          "accepted"
+        ],
+        "relative_error": 7.19507884141232e-17,
+        "reference": "[12578170005.34570593735788 +/- 1.51e-15]"
+      },
+      "dense64": {
+        "area": 102093.59906542762,
+        "fast_evaluations": 64,
+        "passes": [
+          "100 true",
+          "accepted"
+        ],
+        "relative_error": 1.971403788161066e-17,
+        "reference": "[102093.5990654276227242355 +/- 3.10e-20]"
+      },
+      "dense256": {
+        "area": 3680910.650262439,
+        "fast_evaluations": 256,
+        "passes": [
+          "100 true",
+          "accepted"
+        ],
+        "relative_error": 2.2955467035211494e-17,
+        "reference": "[3680910.650262439073316764 +/- 3.69e-19]"
+      },
+      "mixed": {
+        "area": 1540021.5825508728,
+        "fast_evaluations": 66,
+        "passes": [
+          "100 true",
+          "accepted"
+        ],
+        "relative_error": 5.3201241914503946e-17,
+        "reference": "[1540021.582550872897703952 +/- 1.89e-19]"
+      },
+      "dateline": {
+        "area": 123935.13629422683,
+        "fast_evaluations": 64,
+        "passes": [
+          "100 true",
+          "accepted"
+        ],
+        "relative_error": 4.4659533965709256e-17,
+        "reference": "[123935.1362942268259888161 +/- 1.98e-20]"
+      },
+      "hole": {
+        "area": 76634.15279211535,
+        "fast_evaluations": 104,
+        "passes": [
+          "100 true",
+          "accepted"
+        ],
+        "relative_error": 5.865905195709493e-17,
+        "reference": "[76634.15279211534203330298 +/- 4.83e-21]"
+      },
+      "narrow": {
+        "area": 0.10209362608180593,
+        "fast_evaluations": 128,
+        "passes": [
+          "100 true",
+          "100 false",
+          "128 false",
+          "256 false"
+        ],
+        "relative_error": 2.5289854480542762e-17,
+        "reference": "[0.1020936260818059273240994 +/- 4.29e-26]"
+      },
+      "smooth64": {
+        "area": 25522396255.00536,
+        "fast_evaluations": 64,
+        "passes": [
+          "100 true",
+          "accepted"
+        ],
+        "relative_error": 6.973366805833741e-17,
+        "reference": "[25522396255.00535786988789 +/- 4.63e-15]"
+      },
+      "mixed_long": {
+        "area": 69639048419.20082,
+        "fast_evaluations": 32,
+        "passes": [
+          "100 true",
+          "accepted"
+        ],
+        "relative_error": 1.0417151153667004e-16,
+        "reference": "[69639048419.20081366844663 +/- 3.31e-15]"
+      },
+      "thin": {
+        "area": 2.4651821026815064,
+        "fast_evaluations": 4,
+        "passes": [
+          "100 true",
+          "100 false"
+        ],
+        "relative_error": 7.803410522624729e-17,
+        "reference": "[2.465182102681506585450880 +/- 4.27e-25]"
+      },
+      "polar": {
+        "area": 16219724231.324032,
+        "fast_evaluations": 0,
+        "passes": [
+          "53 false",
+          "100 false"
+        ],
+        "relative_error": 4.788320976363914e-17,
+        "reference": "[16219724231.32403260648644 +/- 2.06e-15]"
+      }
+    },
+    "bounds": {
+      "direct": {
+        "edges": 1002,
+        "max_radius_used": 0.07895235678545631,
+        "max_centre_error_m2": 1.793085040047209e-14
+      },
+      "regional": {
+        "edges": 2198,
+        "max_radius_used": 0.4878437183794676,
+        "max_centre_error_m2": 2.559675734769565e-09
+      },
+      "skipped": 0
+    }
+  }
+}

@@ -43,6 +43,7 @@ fn nearly_parallel_headings_preserve_small_signed_areas() {
 
 #[test]
 fn geodesic_polygons_match_independent_quadrature() {
+    let d = 2_f64.powi(-13);
     // 245-bit FLINT elliptic integrals for longitude, then direct
     // quadrature of H(z) dλ along each arc. See ALGO.md for details.
     let cases = [
@@ -85,6 +86,36 @@ fn geodesic_polygons_match_independent_quadrature() {
                 80_116_316.898_026_57,
             ],
         ),
+        // Two repeated short steps at the latitude limit, longer edges
+        // and a short closing edge across the date line. These and the
+        // winding case below use 384-bit auxiliary-arc quadrature.
+        (
+            ring(&[
+                (180. + d, -60.),
+                (180. + 3. * d, -60.),
+                (180. + 5. * d, -60.),
+                (180. + 7. * d, -60. + 2. * d),
+                (180. + 4. * d, -60. + 10. * d),
+                (180. - 3. * d, -60. + 8. * d),
+                (180. - d, -60. + d),
+            ]),
+            [6392.096305079853, 6243.983175765705, 6498.726580780522],
+        ),
+        // The only short edge completes a full longitude turn.
+        (
+            ring(&[
+                (-180. + d, 49.),
+                (-90., 49.),
+                (0., 49.),
+                (90., 49.),
+                (180. - d, 49.),
+            ]),
+            [
+                45_362_105_337_627.98,
+                44_251_772_042_863.94,
+                46_170_274_329_941.52,
+            ],
+        ),
     ];
     for (r, areas) in cases {
         for (s, expected) in earths().into_iter().zip(areas) {
@@ -100,6 +131,34 @@ fn geodesic_polygons_match_independent_quadrature() {
                 vertices.rotate_left(1);
             }
         }
+    }
+}
+
+#[test]
+fn short_edges_are_recomputed_when_a_hole_exhausts_the_area_budget() {
+    // Only the east-west edges are short. Their individual remainder
+    // bounds exceed the allowance for the difference of the two rings.
+    let rectangle = |inset| {
+        let (x, y) = (-123., 49.);
+        let (east, north) = (x + 2_f64.powi(-12), y + 2_f64.powi(-6));
+        ring(&[
+            (x + inset, y + inset),
+            (east - inset, y + inset),
+            (east - inset, north - inset),
+            (x + inset, north - inset),
+        ])
+    };
+    let outer = rectangle(0.);
+    let inner = rectangle(2_f64.powi(-30));
+    // Subtract before rounding in independent 384-bit quadrature.
+    for (s, expected) in earths().into_iter().zip([
+        0.24049311928190958,
+        0.23885566325458987,
+        0.24153134002917268,
+    ]) {
+        let band = s.difference(&outer, &inner).unwrap();
+        assert_eq!(band.rings().len(), 2);
+        close(s.area(&band).unwrap(), expected);
     }
 }
 

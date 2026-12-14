@@ -1,7 +1,7 @@
 //! Integrate the authalic area form along an auxiliary-sphere arc.
 //! Lengths are in units of a and areas in units of a². See ALGO.md for
 //! the derivation of the regular correction and both remainder bounds.
-use super::{Azimuth, Inverse, Model, Shortest};
+use super::{Azimuth, Inverse, Model, ShortArea, Shortest};
 use crate::numeric::{
     Attempt, Degrees, Endpoint, Failure, Interval as I, Sum, atan2, longitude_delta,
 };
@@ -88,6 +88,23 @@ impl<T: Endpoint> Model<T> {
     }
 
     pub(crate) fn anchored_area(&self, rings: &[Ring], anchor: Anchor) -> Attempt<(I<T>, I<T>)> {
+        // Unshifted short edges can be much larger than their sum. Keep
+        // the low parts of their centres through accumulation. Fixed-point
+        // retries must remove the short rule's geometric remainder.
+        let short = if T::BITS <= 100
+            && self.flattening != 0.
+            && rings
+                .iter()
+                .flat_map(Ring::pairs)
+                .any(|(a, b)| ShortArea::supports(a, b, longitude_delta(a.longitude, b.longitude)))
+        {
+            if T::BITS == 53 {
+                return Err(Failure::Retry("unshifted short edge accumulation"));
+            }
+            Some(ShortArea::new(self.flattening))
+        } else {
+            None
+        };
         let series = self.authalic();
         let h1 = series.h(&I::from(1.))?;
         let total = h1.mul(&I::pi()).times(4.);
@@ -95,6 +112,30 @@ impl<T: Endpoint> Model<T> {
             model: self,
             series,
             h1,
+        };
+        let mut raw = integral.sum(rings, anchor, &total, short.as_ref())?;
+        if short.is_some() && !ShortArea::accepts(&raw) {
+            // Cancellation across rings can exhaust the error budget. Give
+            // the general integral a chance at this precision first.
+            raw = integral.sum(rings, anchor, &total, None)?;
+        }
+        Ok((raw, total))
+    }
+}
+
+impl<T: Endpoint> Integral<'_, T> {
+    fn sum(
+        &self,
+        rings: &[Ring],
+        anchor: Anchor,
+        total: &I<T>,
+        short: Option<&ShortArea>,
+    ) -> Attempt<I<T>> {
+        let edge = |a, b, delta| {
+            if let Some(value) = short.and_then(|rule| rule.edge(a, b, delta)) {
+                return Ok(value);
+            }
+            self.edge(a, b, delta)
         };
         let mut sum = Sum::new();
         let mut turns = 0_i64;
@@ -119,11 +160,11 @@ impl<T: Endpoint> Model<T> {
                     let (_, _, _, count) = parallel.entry(key).or_insert((a, b, delta, 0_i64));
                     *count += 1;
                 } else {
-                    sum.push(&integral.edge(a, b, delta)?);
+                    sum.push(&edge(a, b, delta)?);
                 }
             }
             for (_, (a, b, delta, count)) in parallel {
-                sum.push(&integral.edge(a, b, delta)?.times(count as f64));
+                sum.push(&edge(a, b, delta)?.times(count as f64));
             }
         }
         let sign = match anchor {
@@ -131,11 +172,9 @@ impl<T: Endpoint> Model<T> {
             Anchor::South => -1.,
         };
         sum.push(&total.over(2).times(sign * turns as f64));
-        Ok((sum.finish(), total))
+        Ok(sum.finish())
     }
-}
 
-impl<T: Endpoint> Integral<'_, T> {
     /// The anchor's constant longitude term is accumulated as integer
     /// turns. This is the remaining integral -∫ H(z) dλ.
     fn edge(&self, start: Point, end: Point, delta: Degrees) -> Attempt<I<T>> {
@@ -228,7 +267,56 @@ impl<T: Endpoint> Integral<'_, T> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::numeric::Fixed;
+    use crate::numeric::{Double, Fixed};
+
+    #[test]
+    fn short_edge_limits_apply_to_both_endpoints_and_both_differences() {
+        let short = ShortArea::new(-0.02);
+        let d = ShortArea::MAX_SPAN;
+        let outside = f64::from_bits(d.to_bits() + 1);
+        let beyond = f64::from_bits(60_f64.to_bits() + 1);
+        for (lat, lon, end_lat, eligible) in [
+            (0., d, d, true),
+            (0., outside, d, false),
+            (0., d, outside, false),
+            (60., d, 60., true),
+            (60., d, beyond, false),
+            (-60., d, -beyond, false),
+            (0., 0., d, false), // A meridian has an exact zero contribution.
+        ] {
+            let a = Point::new(0., lat).unwrap();
+            let b = Point::new(lon, end_lat).unwrap();
+            for (start, end) in [(a, b), (b, a)] {
+                let delta = longitude_delta(start.longitude, end.longitude);
+                assert_eq!(short.edge::<Double>(start, end, delta).is_some(), eligible);
+            }
+        }
+    }
+
+    #[test]
+    fn short_edge_encloses_the_general_integral_at_the_chart_limit() {
+        // The leading difference lands exactly on the cutoff. Discarding
+        // the low part in the calculation would exceed the error bound.
+        let a = Point::new(2_f64.powi(-66), 60.).unwrap();
+        let b = Point::new(0.0004, 59.9996).unwrap();
+        for f in [-0.02, 0.02] {
+            let model = Model::<Fixed<256>>::new(f);
+            let series = model.authalic();
+            let general = Integral {
+                model: &model,
+                series,
+                h1: series.h(&I::from(1.)).unwrap(),
+            };
+            let short = ShortArea::new(f);
+            for (start, end) in [(a, b), (b, a)] {
+                let delta = longitude_delta(start.longitude, end.longitude);
+                assert_ne!(delta.low, 0.);
+                let reference = general.edge(start, end, delta).unwrap();
+                let value = short.edge(start, end, delta).unwrap();
+                assert!(value.encloses(&reference));
+            }
+        }
+    }
 
     #[test]
     fn authalic_primitive_matches_the_closed_form_and_is_odd() {

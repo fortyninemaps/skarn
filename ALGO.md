@@ -904,6 +904,39 @@ the full interval across all rings. If the mean error or cancellation
 leaves too little precision, retry with wider arithmetic and then the
 general edge integral. The same side, scaling and rounding checks apply.
 
+### Short edges in larger boundaries
+
+When the centred sum is unavailable or inconclusive on a nonspherical
+body, [choose the formula per edge](src/geodesic/area.rs). The same
+curvature bound applies whenever both endpoint latitudes are within
+±60° and the absolute latitude and wrapped longitude differences are
+each at most 0.0004°. The diagonal stays below 10⁻⁵ radians even after
+allowing for rounding in these screens. Use both parts of the longitude
+difference in the integral. Meridians still contribute zero.
+
+The eligible edges need not form a closed path. Use the same equatorial
+origin as the general integral on every edge. With geodetic sine
+`u = sin φ`, `c = 1 − f` and `q = f(2 − f) u²`, integrate the density
+`c²/(1 − q)²` from zero to u by expanding in powers of the latitude sine.
+The [unshifted primitive](src/geodesic/local/area.rs) is
+
+```text
+H(u) = c² u Σ_{k≥0} [(k+1)/(2k+1)] qᵏ.
+```
+
+Since `|q| < 0.03031`, truncating after degree 14 in q leaves less
+than `0.03031¹⁵/(1 − 0.03031) < 10⁻²²` inside the sum. Carry this bound,
+the curvature remainder and rounding errors into the common directed
+sum. Both methods share the integer longitude turns and polar anchor.
+
+If any edge qualifies, go directly to the 100-bit tier to retain the
+low parts of the unshifted terms through cancellation. Require the
+complete sum including holes to meet the same 12-epsilon screen as
+the centred rule. On failure recompute every edge with the general
+integral at this tier. All fixed-point retries use the general integral.
+The [regional area experiments](experiments/regional/README.md) explore
+extending the shortcut to longer edges.
+
 ### Selecting the area
 
 The [area decision](src/area.rs) adds every directed edge and hole

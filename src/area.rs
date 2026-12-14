@@ -1,6 +1,6 @@
 //! Decide the side before rounding a directed sum. An inconclusive sign
 //! requires a replay of all boundaries, including holes.
-use crate::geodesic::{Anchor, Model, Problem};
+use crate::geodesic::{Anchor, Model, Problem, ShortArea};
 use crate::numeric::{Angle, Attempt, Endpoint, Failure, Interval, Scale, Sum, longitude_delta};
 use crate::{Orientation, Ring};
 
@@ -74,7 +74,7 @@ fn chart_origin(ring: &Ring) -> Option<f64> {
     for p in ring {
         south = south.min(p.latitude);
         north = north.max(p.latitude);
-        if p.latitude.abs() > 60. || north - south > 0.0004 {
+        if p.latitude.abs() > ShortArea::MAX_LATITUDE || north - south > ShortArea::MAX_SPAN {
             return None;
         }
         let dx = longitude_delta(west, p.longitude).high;
@@ -83,7 +83,8 @@ fn chart_origin(ring: &Ring) -> Option<f64> {
         } else if longitude_delta(east, p.longitude).high > 0. {
             east = p.longitude;
         }
-        if dx.abs() > 0.0004 || longitude_delta(west, east).high > 0.0004 {
+        if dx.abs() > ShortArea::MAX_SPAN || longitude_delta(west, east).high > ShortArea::MAX_SPAN
+        {
             return None;
         }
     }
@@ -171,7 +172,7 @@ impl<T: Endpoint> Directed<T> {
         debug_assert!(!rings.is_empty());
         if T::BITS <= 100 {
             if let Some(raw) = short_area(model, rings) {
-                if raw.accepts(raw.midpoint(), 0., 12. * f64::EPSILON) {
+                if ShortArea::accepts(&raw) {
                     return Self::new(raw, model.surface()?);
                 }
                 if T::BITS == 53 {

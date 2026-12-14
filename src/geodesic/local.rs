@@ -5,6 +5,7 @@
 //! Inline the arithmetic into the caller's CPU feature context in release
 //! builds. Forcing the same inlining without optimisation creates large
 //! stack frames for the intermediate compensated values.
+pub(super) mod area;
 mod batch;
 mod quadrature;
 use quadrature::Rule;
