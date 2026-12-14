@@ -927,15 +927,61 @@ H(u) = c² u Σ_{k≥0} [(k+1)/(2k+1)] qᵏ.
 Since `|q| < 0.03031`, truncating after degree 14 in q leaves less
 than `0.03031¹⁵/(1 − 0.03031) < 10⁻²²` inside the sum. Carry this bound,
 the curvature remainder and rounding errors into the common directed
-sum. Both methods share the integer longitude turns and polar anchor.
+sum. All edge methods share the integer longitude turns and polar anchor.
 
-If any edge qualifies, go directly to the 100-bit tier to retain the
-low parts of the unshifted terms through cancellation. Require the
-complete sum including holes to meet the same 12-epsilon screen as
-the centred rule. On failure recompute every edge with the general
-integral at this tier. All fixed-point retries use the general integral.
-The [regional area experiments](experiments/regional/README.md) explore
-extending the shortcut to longer edges.
+### Regional edges on spheroids
+
+For longer edges within the same latitude band, allow up to 4° each in
+latitude and wrapped longitude. The [regional formula](src/geodesic/local/area/regional.rs)
+evaluates the spherical angle directly and shares one sequence of moments
+between the two spheroidal corrections. This avoids solving for the
+endpoint bearings. Evaluate both directions eastwards and restore the
+sign afterwards so reversal uses the same scalar longitude proposal.
+
+Let `L` be the target longitude difference in radians, `t` the trial
+auxiliary longitude difference and `θ` the auxiliary arc length. Use the
+reduced latitudes `βᵢ`, `z = sin β` and the functions `w, H, G, K` from
+[bounded edge integration](#bounded-edge-integration). With `dⱼ` and
+`kⱼ` the power coefficients of `D(z²) = (1−w(z))/(1−z²)` and `K(z²)`,
+the longitude residual and trial area are
+
+```text
+m = (z₁+z₂)/2                         B = cos β₁ cos β₂
+g₀ = sin²((β₂−β₁)/2)                  g = g₀ + B sin²(t/2) = sin²(θ/2)
+y = B sin t / (1−g)                   Wⱼ = (1−g) ∫ zʲ dσ / sin θ
+x = m sin t / [(1−g₀)(1+cos t)]
+F = t − L − y Σ dⱼ W₂ⱼ
+A = −2 H(1) atan(x) + y Σ kⱼ W₂ⱼ₊₁.
+```
+
+The [moment recurrence](experiments/regional/moments.md#stable-shared-recurrence)
+starts with `W₀ = (1−g) θ/sin θ` and `W₁ = m`. It uses endpoint power
+sums and divided differences, including their equal-latitude limits.
+Since it divides by g, compute `1−cos t` as `sin²t/(1+cos t)` to keep
+the absolute error small on short arcs.
+
+Cache the suffix sums of the series for w and G per spheroid through
+degree `N = 10` for `|p| < 0.007` (including WGS84) and 16 otherwise.
+The [omitted terms](experiments/regional/moments.md#rescaling-and-shorter-edges)
+contribute at most `0.02 (N+1) |p|^(N+1) < 2 × 10⁻²⁴` to each sum
+and to `H(1)`. Require `|t| ≤ 0.075`, `g ≤ 0.004` and `|x| ≤ 0.04`.
+Allow `5 × 10⁻²⁷` for the degree-10 series for `θ/sin θ` in g and
+`3 × 10⁻²⁴` for the degree-7 series for `atan(x)/x` in x².
+
+For an upper bound `r ≥ |F|` require `r ≤ 10⁻⁶`. The trial longitude
+is `L+F`, so `A/(L+F)` is a [weighted mean of −H](experiments/regional/chord.md#rescale-the-trial-area-to-the-known-longitude).
+The root lies within `r/0.978` of t and the derivative of this mean
+with respect to g has magnitude below 0.532. Use `A L/(L+F)` and
+widen by `0.28 |L| B (|t|+1.1r) r` for the remaining change in the mean.
+If any check fails, including positivity of the trial longitude, use
+the general integral for this edge.
+
+If any direct or regional edge qualifies, go directly to the 100-bit
+tier to retain the low parts of the unshifted terms through cancellation.
+Require the complete sum including holes to meet the same 12-epsilon
+screen as the centred rule. On failure recompute every edge with the
+general integral at this tier. All fixed-point retries use the general
+integral.
 
 ### Selecting the area
 

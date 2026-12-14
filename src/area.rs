@@ -74,7 +74,7 @@ fn chart_origin(ring: &Ring) -> Option<f64> {
     for p in ring {
         south = south.min(p.latitude);
         north = north.max(p.latitude);
-        if p.latitude.abs() > ShortArea::MAX_LATITUDE || north - south > ShortArea::MAX_SPAN {
+        if p.latitude.abs() > ShortArea::MAX_LATITUDE || north - south > ShortArea::DIRECT_SPAN {
             return None;
         }
         let dx = longitude_delta(west, p.longitude).high;
@@ -83,7 +83,8 @@ fn chart_origin(ring: &Ring) -> Option<f64> {
         } else if longitude_delta(east, p.longitude).high > 0. {
             east = p.longitude;
         }
-        if dx.abs() > ShortArea::MAX_SPAN || longitude_delta(west, east).high > ShortArea::MAX_SPAN
+        if dx.abs() > ShortArea::DIRECT_SPAN
+            || longitude_delta(west, east).high > ShortArea::DIRECT_SPAN
         {
             return None;
         }

@@ -86,9 +86,35 @@ fn geodesic_polygons_match_independent_quadrature() {
                 80_116_316.898_026_57,
             ],
         ),
+        // The remaining cases use 384-bit auxiliary-arc quadrature.
+        // All four regional edges change both longitude and latitude.
+        (
+            ring(&[(10., 21.2), (12., 22.2), (12.8, 24.4), (10.3, 23.4)]),
+            [
+                50_032_902_621.998_11,
+                51_666_976_522.094_154,
+                48_860_316_904.062_996,
+            ],
+        ),
+        // A direct edge, a long edge and three regional edges. Both
+        // longitude crossings must use the same equatorial origin.
+        (
+            ring(&[
+                (174., 55.),
+                (174. + 2. * d, 55. - d),
+                (180., 54.),
+                (182., 58.),
+                (178., 60.),
+                (174., 59.),
+            ]),
+            [
+                235_684_931_807.984_9,
+                231_242_889_565.577_85,
+                238_835_089_261.559_72,
+            ],
+        ),
         // Two repeated short steps at the latitude limit, longer edges
-        // and a short closing edge across the date line. These and the
-        // winding case below use 384-bit auxiliary-arc quadrature.
+        // and a short closing edge across the date line.
         (
             ring(&[
                 (180. + d, -60.),
@@ -135,6 +161,42 @@ fn geodesic_polygons_match_independent_quadrature() {
 }
 
 #[test]
+fn reversing_a_thin_regional_ring_preserves_the_magnitude() {
+    // The two long edges almost cancel. Evaluating their longitude
+    // proposals in opposite orders changed the result by six ulps.
+    let s = Spheroid::new(6_378_137., 0.02).unwrap();
+    let d = 2_f64.powi(-16);
+    let vertices = [(0., 30.), (2., 29.), (2. + d, 29. + d), (d, 30. + d)];
+    let r = ring(&vertices);
+    let area = s.signed_area(&r).unwrap();
+    close(area, 483_428.190_660_164_6); // 384-bit auxiliary-arc quadrature.
+    assert_eq!(s.signed_area(&r.reversed()).unwrap(), -area);
+}
+
+#[test]
+fn repeated_regional_edges_complete_a_longitude_turn_in_either_hemisphere() {
+    // Independent integral of one wedge times 128, plus the polar term.
+    for (s, expected) in earths().into_iter().zip([
+        62_911_950_483_999.26,
+        61_318_777_124_177.83,
+        64_074_410_366_214.3,
+    ]) {
+        for sign in [1., -1.] {
+            let vertices: Vec<_> = (0..128)
+                .map(|i| (sign * (i as f64 * 360. / 128. - 180.), sign * 49.))
+                .collect();
+            let cap = ring(&vertices);
+            close(s.area(&cap).unwrap(), expected);
+            close(s.signed_area(&cap.reversed()).unwrap(), -expected);
+            close(
+                s.area(&cap.reversed()).unwrap(),
+                s.surface_area().unwrap() - expected,
+            );
+        }
+    }
+}
+
+#[test]
 fn short_edges_are_recomputed_when_a_hole_exhausts_the_area_budget() {
     // Only the east-west edges are short. Their individual remainder
     // bounds exceed the allowance for the difference of the two rings.
@@ -164,30 +226,50 @@ fn short_edges_are_recomputed_when_a_hole_exhausts_the_area_budget() {
 
 #[test]
 fn a_thin_hole_away_from_the_poles_is_integrated_before_rounding() {
-    let rectangle = |d| {
+    let rectangle = |east, north, d| {
         ring(&[
             (10. + d, 30. + d),
-            (21. - d, 30. + d),
-            (21. - d, 36. - d),
-            (10. + d, 36. - d),
+            (east - d, 30. + d),
+            (east - d, north - d),
+            (10. + d, north - d),
         ])
     };
-    let outer = rectangle(0.);
-    let inner = rectangle(2_f64.powi(-37));
-    // Same independent quadrature as above, subtracting before rounding.
-    for (s, expected) in earths().into_iter().zip([
-        2.562_761_279_198_933_4,
-        2.610_483_327_084_532_7,
-        2.527_228_617_345_023_6,
-    ]) {
-        let band = s.difference(&outer, &inner).unwrap();
-        let complement = s.union(&inner, &outer.reversed()).unwrap();
-        assert_eq!(band.rings().len(), 2);
-        close(s.area(&band).unwrap(), expected);
-        close(
-            s.area(&complement).unwrap(),
-            s.surface_area().unwrap() - expected,
-        );
+    // Independent quadrature, subtracting before rounding. The second
+    // region needs a retry after cancellation of the regional terms.
+    for (east, north, inset, areas) in [
+        (
+            21.,
+            36.,
+            2_f64.powi(-37),
+            [
+                2.562_761_279_198_933_4,
+                2.610_483_327_084_532_7,
+                2.527_228_617_345_023_6,
+            ],
+        ),
+        (
+            12.,
+            32.,
+            2_f64.powi(-35),
+            [
+                2.465_182_102_681_506_4,
+                2.518_618_900_151_399,
+                2.425_763_149_184_214_7,
+            ],
+        ),
+    ] {
+        let outer = rectangle(east, north, 0.);
+        let inner = rectangle(east, north, inset);
+        for (s, expected) in earths().into_iter().zip(areas) {
+            let band = s.difference(&outer, &inner).unwrap();
+            let complement = s.union(&inner, &outer.reversed()).unwrap();
+            assert_eq!(band.rings().len(), 2);
+            close(s.area(&band).unwrap(), expected);
+            close(
+                s.area(&complement).unwrap(),
+                s.surface_area().unwrap() - expected,
+            );
+        }
     }
 }
 

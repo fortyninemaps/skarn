@@ -1,17 +1,28 @@
 //! Short edges in a general boundary. Unlike the centred whole-ring
 //! formula, each term must use the equator as the origin of H.
-use super::{Ball, Degrees, ONE, Point, exact, radians, rotation};
+mod regional;
+
+use super::{Ball, Degrees, Model, ONE, Point, Rotation, exact, radians, rotation};
 use crate::numeric::{Endpoint, Interval};
+use regional::Regional;
 use std::sync::LazyLock;
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(in crate::geodesic) enum Rule {
+    Direct,
+    Regional,
+}
 
 pub(crate) struct ShortArea {
     e2: Ball,
     b2: Ball,
+    regional: Regional,
 }
 
 impl ShortArea {
     // Even the diagonal is shorter than 1e-5 radians in the input chart.
-    pub(crate) const MAX_SPAN: f64 = 0.0004;
+    pub(crate) const DIRECT_SPAN: f64 = 0.0004;
+    const REGIONAL_SPAN: f64 = 4.;
     pub(crate) const MAX_LATITUDE: f64 = 60.;
 
     // Both the centred and the mixed sum need room for scaling and
@@ -20,20 +31,26 @@ impl ShortArea {
         sum.accepts(sum.midpoint(), 0., 12. * f64::EPSILON)
     }
 
-    pub(in crate::geodesic) fn new(flattening: f64) -> Self {
-        let f = exact(flattening);
-        let b = ONE - f;
-        Self {
-            e2: f * (exact(2.) - f),
-            b2: b * b,
-        }
+    pub(in crate::geodesic) fn new(flattening: f64) -> Option<Self> {
+        let model = Model::new(flattening)?;
+        let e2 = model.f * (exact(2.) - model.f);
+        let b2 = model.b * model.b;
+        let regional = Regional::new(model, e2, b2)?;
+        Some(Self { e2, b2, regional })
     }
 
-    pub(in crate::geodesic) fn supports(a: Point, b: Point, delta: Degrees) -> bool {
-        delta.high != 0.
-            && delta.high.abs() <= Self::MAX_SPAN
-            && (a.latitude - b.latitude).abs() <= Self::MAX_SPAN
-            && a.latitude.abs().max(b.latitude.abs()) <= Self::MAX_LATITUDE
+    pub(in crate::geodesic) fn rule(a: Point, b: Point, delta: Degrees) -> Option<Rule> {
+        if delta.high == 0. || a.latitude.abs().max(b.latitude.abs()) > Self::MAX_LATITUDE {
+            return None;
+        }
+        let span = delta.high.abs().max((a.latitude - b.latitude).abs());
+        if span <= Self::DIRECT_SPAN {
+            Some(Rule::Direct)
+        } else if span <= Self::REGIONAL_SPAN {
+            Some(Rule::Regional)
+        } else {
+            None
+        }
     }
 
     // Integrate H'(u) = b²/(1 − e²u²)² from zero to u = sin φ.
@@ -57,10 +74,16 @@ impl ShortArea {
         b: Point,
         delta: Degrees,
     ) -> Option<Interval<T>> {
-        if !Self::supports(a, b, delta) {
-            return None;
-        }
+        let rule = Self::rule(a, b, delta)?;
         let l = radians(exact(delta.high) + exact(delta.low))?;
+        match rule {
+            Rule::Direct => self.direct(a, b, l),
+            Rule::Regional => self.regional.edge(a, b, l),
+        }?
+        .interval()
+    }
+
+    fn direct(&self, a: Point, b: Point, l: Ball) -> Option<Ball> {
         let x = radians(exact(b.latitude) - exact(a.latitude))?;
         let endpoint = |latitude| {
             let u = rotation(radians(exact(latitude))?)?.sin;
@@ -85,6 +108,6 @@ impl ShortArea {
         let bend = (m * (pp * ll + exact(3.) * mm * xx)).div(exact(12.))?;
         let r2 = ll + xx;
         let mean = (h + k) * half + bend;
-        (-l * mean.widen((exact(4.) * r2 * r2).upper())).interval()
+        Some(-l * mean.widen((exact(4.) * r2 * r2).upper()))
     }
 }

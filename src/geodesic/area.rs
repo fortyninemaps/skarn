@@ -7,6 +7,7 @@ use crate::numeric::{
 };
 use crate::{Error, Point, Ring};
 use std::collections::BTreeMap;
+use std::sync::OnceLock;
 
 /// With z = sin(beta), w² = 1 - e²(1 - z²) and H' = w, expand
 /// G(z²) = w H(z)/z. Its divided difference at 1 is regular at both
@@ -16,6 +17,9 @@ pub(super) struct Authalic<T> {
     g: Vec<I<T>>,
     correction: Vec<I<T>>,
     tail: I<T>,
+    // Only the 100-bit pass uses these coefficients. Leave the table
+    // unallocated on the other tiers and on bodies with no local edges.
+    short: OnceLock<Option<Box<ShortArea>>>,
 }
 
 impl<T: Endpoint> Authalic<T> {
@@ -45,6 +49,7 @@ impl<T: Endpoint> Authalic<T> {
             g,
             correction,
             tail,
+            short: OnceLock::new(),
         }
     }
 
@@ -91,21 +96,23 @@ impl<T: Endpoint> Model<T> {
         // Unshifted short edges can be much larger than their sum. Keep
         // the low parts of their centres through accumulation. Fixed-point
         // retries must remove the short rule's geometric remainder.
-        let short = if T::BITS <= 100
+        let use_short = T::BITS <= 100
             && self.flattening != 0.
-            && rings
-                .iter()
-                .flat_map(Ring::pairs)
-                .any(|(a, b)| ShortArea::supports(a, b, longitude_delta(a.longitude, b.longitude)))
-        {
-            if T::BITS == 53 {
-                return Err(Failure::Retry("unshifted short edge accumulation"));
-            }
-            Some(ShortArea::new(self.flattening))
+            && rings.iter().flat_map(Ring::pairs).any(|(a, b)| {
+                ShortArea::rule(a, b, longitude_delta(a.longitude, b.longitude)).is_some()
+            });
+        if use_short && T::BITS == 53 {
+            return Err(Failure::Retry("unshifted short edge accumulation"));
+        }
+        let series = self.authalic();
+        let short = if use_short {
+            series
+                .short
+                .get_or_init(|| ShortArea::new(self.flattening).map(Box::new))
+                .as_deref()
         } else {
             None
         };
-        let series = self.authalic();
         let h1 = series.h(&I::from(1.))?;
         let total = h1.mul(&I::pi()).times(4.);
         let integral = Integral {
@@ -113,7 +120,7 @@ impl<T: Endpoint> Model<T> {
             series,
             h1,
         };
-        let mut raw = integral.sum(rings, anchor, &total, short.as_ref())?;
+        let mut raw = integral.sum(rings, anchor, &total, short)?;
         if short.is_some() && !ShortArea::accepts(&raw) {
             // Cancellation across rings can exhaust the error budget. Give
             // the general integral a chance at this precision first.
@@ -267,39 +274,74 @@ impl<T: Endpoint> Integral<'_, T> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::geodesic::local::area::Rule;
     use crate::numeric::{Double, Fixed};
 
     #[test]
     fn short_edge_limits_apply_to_both_endpoints_and_both_differences() {
-        let short = ShortArea::new(-0.02);
-        let d = ShortArea::MAX_SPAN;
+        let short = ShortArea::new(-0.02).unwrap();
+        let d = ShortArea::DIRECT_SPAN;
         let outside = f64::from_bits(d.to_bits() + 1);
+        let longer = f64::from_bits(4_f64.to_bits() + 1);
         let beyond = f64::from_bits(60_f64.to_bits() + 1);
-        for (lat, lon, end_lat, eligible) in [
-            (0., d, d, true),
-            (0., outside, d, false),
-            (0., d, outside, false),
-            (60., d, 60., true),
-            (60., d, beyond, false),
-            (-60., d, -beyond, false),
-            (0., 0., d, false), // A meridian has an exact zero contribution.
+        for (lat, lon, end_lat, rule) in [
+            (0., d, d, Some(Rule::Direct)),
+            (0., outside, d, Some(Rule::Regional)),
+            (0., d, outside, Some(Rule::Regional)),
+            (60., d, 60., Some(Rule::Direct)),
+            (60., d, beyond, None),
+            (-60., d, -beyond, None),
+            (0., 0., d, None), // A meridian has an exact zero contribution.
+            (0., 4., 4., Some(Rule::Regional)),
+            (60., 4., 56., Some(Rule::Regional)),
+            (-60., 4., -60., Some(Rule::Regional)),
+            (0., longer, 4., None),
+            (0., 4., longer, None),
+            (60., 4., beyond, None),
         ] {
             let a = Point::new(0., lat).unwrap();
             let b = Point::new(lon, end_lat).unwrap();
             for (start, end) in [(a, b), (b, a)] {
                 let delta = longitude_delta(start.longitude, end.longitude);
-                assert_eq!(short.edge::<Double>(start, end, delta).is_some(), eligible);
+                assert_eq!(ShortArea::rule(start, end, delta), rule);
+                assert_eq!(
+                    short.edge::<Double>(start, end, delta).is_some(),
+                    rule.is_some()
+                );
             }
         }
     }
 
     #[test]
-    fn short_edge_encloses_the_general_integral_at_the_chart_limit() {
-        // The leading difference lands exactly on the cutoff. Discarding
-        // the low part in the calculation would exceed the error bound.
-        let a = Point::new(2_f64.powi(-66), 60.).unwrap();
-        let b = Point::new(0.0004, 59.9996).unwrap();
-        for f in [-0.02, 0.02] {
+    fn regional_edge_reversal_negates_the_entire_interval() {
+        let short = ShortArea::new(-0.02).unwrap();
+        let edge = |a: Point, b: Point| {
+            short
+                .edge::<Double>(a, b, longitude_delta(a.longitude, b.longitude))
+                .unwrap()
+        };
+        let a = Point::new(179.2, 55.3).unwrap();
+        let b = Point::new(-177.7, 58.9).unwrap();
+        let forward = edge(a, b);
+        let reverse = edge(b, a).neg();
+        assert!(forward.encloses(&reverse) && reverse.encloses(&forward));
+    }
+
+    #[test]
+    fn regional_edge_declines_an_unresolved_longitude_ratio() {
+        let short = ShortArea::new(0.02).unwrap();
+        let a = Point::new(0., 30.).unwrap();
+        let b = Point::new(1e-70, 31.).unwrap();
+        let delta = longitude_delta(a.longitude, b.longitude);
+        assert_eq!(ShortArea::rule(a, b, delta), Some(Rule::Regional));
+        assert!(short.edge::<Double>(a, b, delta).is_none());
+    }
+
+    #[test]
+    fn short_edges_enclose_the_general_integral_at_both_chart_limits() {
+        // The leading differences land exactly on a cutoff. Discarding
+        // the low parts in the calculation would exceed the error bounds.
+        for f in [-0.02, 1. / 298.257_223_563, 0.02] {
             let model = Model::<Fixed<256>>::new(f);
             let series = model.authalic();
             let general = Integral {
@@ -307,13 +349,22 @@ mod tests {
                 series,
                 h1: series.h(&I::from(1.)).unwrap(),
             };
-            let short = ShortArea::new(f);
-            for (start, end) in [(a, b), (b, a)] {
-                let delta = longitude_delta(start.longitude, end.longitude);
-                assert_ne!(delta.low, 0.);
-                let reference = general.edge(start, end, delta).unwrap();
-                let value = short.edge(start, end, delta).unwrap();
-                assert!(value.encloses(&reference));
+            let short = ShortArea::new(f).unwrap();
+            for (low, lon, lat) in [
+                (2_f64.powi(-66), 0.0004, 59.9996),
+                (2_f64.powi(-53), 4., 56.),
+                (2_f64.powi(-53), 4., 60.),
+                (2_f64.powi(-93), 2_f64.powi(-38), 56.),
+            ] {
+                let a = Point::new(low, 60.).unwrap();
+                let b = Point::new(lon, lat).unwrap();
+                for (start, end) in [(a, b), (b, a)] {
+                    let delta = longitude_delta(start.longitude, end.longitude);
+                    assert_ne!(delta.low, 0.);
+                    let reference = general.edge(start, end, delta).unwrap();
+                    let value = short.edge(start, end, delta).unwrap();
+                    assert!(value.encloses(&reference), "{f} {start:?} {end:?}");
+                }
             }
         }
     }
