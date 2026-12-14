@@ -6,6 +6,8 @@
 //! builds. Forcing the same inlining without optimisation creates large
 //! stack frames for the intermediate compensated values.
 mod batch;
+mod quadrature;
+use quadrature::Rule;
 
 use super::Shortest;
 use crate::numeric::{
@@ -27,10 +29,10 @@ struct Rotation<T = f64> {
 // Split only where lanes need different polynomial degrees or quadrature
 // rules. A lane always gets the same expression it would evaluate alone.
 #[cfg_attr(not(debug_assertions), inline(always))]
-fn by_order<T: Lanes>(
+fn by_order<T: Lanes, O: Copy + Eq>(
     limit: T,
-    order: impl Fn(f64) -> usize,
-    evaluate: impl Fn(usize) -> Option<(Ball<T>, Ball<T>)>,
+    order: impl Fn(f64) -> O,
+    evaluate: impl Fn(O) -> Option<(Ball<T>, Ball<T>)>,
 ) -> Option<(Ball<T>, Ball<T>)> {
     let rule = |i| order(limit.lane(i));
     let mut result = None;
@@ -123,16 +125,6 @@ fn degrees(r: Ball) -> Option<Ball> {
     (r * exact(180.)).div(Ball::PI)
 }
 
-// Nodes on [0,1] and weights of the Gauss-Legendre rule.
-const TWO: [(f64, f64); 2] = [(0.2113248654051871, 0.5), (0.7886751345948129, 0.5)];
-const FIVE: [(f64, f64); 5] = [
-    (0.046910077030668, 0.11846344252809454),
-    (0.23076534494715845, 0.23931433524968324),
-    (0.5, 0.28444444444444444),
-    (0.7692346550528415, 0.23931433524968324),
-    (0.953089922969332, 0.11846344252809454),
-];
-
 struct Model {
     b: Ball,
     ep2: Ball,
@@ -168,56 +160,10 @@ impl Model {
         ))
     }
 
-    // On the auxiliary sphere z(s) = z cos s + rate sin s. Integrate
-    // D−1 and I₃′−1 separately, retaining the leading arc exactly once.
-    #[cfg_attr(not(debug_assertions), inline(always))]
-    fn integrate<T: Lanes>(
-        &self,
-        z: Ball<T>,
-        rate: Ball<T>,
-        mut arc: Ball<T>,
-    ) -> Option<(Ball<T>, Ball<T>)> {
-        let a = arc.upper();
-        arc.value = arc.value.checked(|i| a.lane(i) <= 0.125)?;
-        if self.f.value == 0. {
-            return Some((arc, arc));
-        }
-        let a2 = a * a;
-        let a4 = a2 * a2;
-        let one = Ball::splat(ONE);
-        let b = Ball::splat(self.b);
-        by_order(
-            a,
-            |v| if v < 0.0001 { 2 } else { 5 },
-            #[cfg_attr(not(debug_assertions), inline(always))]
-            |n| {
-                let (rule, tail): (&[_], T) = if n == 2 {
-                    (&TWO, a4 * 0.0004)
-                } else {
-                    (&FIVE, a4 * 1e-7 * a4 * a2)
-                };
-                let (mut u, mut v) = (Ball::splat(exact(0.)), Ball::splat(exact(0.)));
-                for &(t, w) in rule {
-                    let arg = arc * Ball::splat(exact(t).widen(1e-16));
-                    let (s, c) = small_rotation(arg.value);
-                    let err = arg.radius() + 5e-16;
-                    let (s, c) = (Ball::exact(s).widen(err), Ball::exact(c).widen(err));
-                    let h = z * c + rate * s;
-                    let x = Ball::splat(self.ep2) * h * h;
-                    let d = x.div(one + (one + x).sqrt()?)?;
-                    let weight = Ball::splat(exact(w).widen(1e-16));
-                    u = u + weight * d;
-                    v = v - weight * (b * d).div(one + b * (one + d))?;
-                }
-                Some((arc * (one + u.widen(tail)), arc * (one + v.widen(tail))))
-            },
-        )
-    }
-
     // These inexpensive estimates only select trial points. Neither
     // their accuracy nor their convergence is assumed.
     fn estimate(&self, z: f64, rate: f64, arc: f64, correction: impl Fn(f64) -> f64) -> f64 {
-        let rule = if arc < 0.0001 { &TWO[..] } else { &FIVE[..] };
+        let rule = Rule::for_arc(arc).nodes();
         let mut sum = 0.;
         for &(t, w) in rule {
             let (s, c) = small_rotation(t * arc);
@@ -315,14 +261,59 @@ fn series<T: Lanes>(x: Ball<T>, n: usize) -> (Ball<T>, Ball<T>) {
 // Scalar proposals may use this polynomial on a wider range.
 #[cfg_attr(not(debug_assertions), inline(always))]
 fn small_rotation<T: Lanes>(x: T) -> (T, T) {
-    let y = x * x;
+    let (s, c) = corrections(x * x);
+    (x * (T::splat(1.) - s), T::splat(1.) - c)
+}
+
+// 1 - sinc(x), 1 - cos(x) as polynomials in y = x².
+#[cfg_attr(not(debug_assertions), inline(always))]
+fn corrections<T: Lanes>(y: T) -> (T, T) {
     let mut s = T::splat(1. / 39916800.);
     let mut c = T::splat(1. / 3628800.);
     for j in (1..5).rev() {
         s = T::splat([0., 1. / 6., 1. / 120., 1. / 5040., 1. / 362880.][j]) - y * s;
         c = T::splat([0., 1. / 2., 1. / 24., 1. / 720., 1. / 40320.][j]) - y * c;
     }
-    (x * (T::splat(1.) - y * s), T::splat(1.) - y * c)
+    (y * s, y * c)
+}
+
+// For |x| ≤ 0.13 keep the small corrections separate. In particular,
+// the north component needs 1 - cos(x) even for tiny longitude differences.
+#[cfg_attr(not(debug_assertions), inline(always))]
+fn small_steps<T: Lanes>(x: Ball<T>) -> (Ball<T>, Ball<T>) {
+    let q = x * x;
+    let (s, c) = corrections(q.value);
+    let error = q.radius() * 0.51 + q.upper() * 2e-15;
+    (
+        x * (Ball::splat(ONE) - Ball::exact(s).widen(error)),
+        Ball::exact(c).widen(error),
+    )
+}
+
+// The latitude difference and trial longitude screens put the auxiliary
+// arc in the first quadrant. Evaluate asin(s)/s as one plus a correction,
+// retaining the low limb of s even when the correction is tiny.
+#[cfg_attr(not(debug_assertions), inline(always))]
+fn short_arc<T: Lanes>(mut q: Ball<T>) -> Option<(Ball<T>, Ball<T>)> {
+    let bound = q.upper();
+    q.value = q.value.checked(|i| bound.lane(i) <= 1. / 64.)?;
+    let s = q.sqrt()?;
+    let mut p = T::splat(6435. / 557056.);
+    for a in [
+        143. / 10240.,
+        231. / 13312.,
+        63. / 2816.,
+        35. / 1152.,
+        5. / 112.,
+        3. / 40.,
+        1. / 6.,
+    ] {
+        p = T::splat(a) + q.value * p;
+    }
+    // Derivative in q, rounding of the nonconstant terms, series tail.
+    let error = q.radius() * 0.18 + bound * 1e-15 + 1e-18;
+    let ratio = Ball::splat(ONE) + Ball::exact(q.value * p).widen(error);
+    Some((s, s * ratio))
 }
 
 pub(super) struct Solution<T = f64> {
@@ -397,7 +388,7 @@ impl Model {
             + Ball::exact(T::from_fn(|i| input(i).dl.low));
         // sin(β₂−β₁) from the exact latitude difference avoids subtracting
         // two nearly equal reduced latitudes.
-        let meridian = (b * rotate(radians(dp)?)?.sin).div(np * nq)?;
+        let meridian = (b * small_steps(radians(dp)?).0).div(np * nq)?;
         let target = radians(dl)?;
         // Keep the low part of the target. Only the correction is
         // proposed in binary64, so very short arcs retain their direction.
@@ -420,28 +411,43 @@ impl Model {
         let mut t = target + Ball::exact(guess);
         let bound = t.upper();
         t.value = t.value.checked(|i| bound.lane(i) <= 0.8)?;
-        let lon = rotate(t)?;
-        let east = q.cos * lon.sin;
-        let north = meridian + p.sin * q.cos * (lon.sin * lon.sin).div(one + lon.cos)?;
-        let s = (east * east + north * north).sqrt()?;
-        let mut arc = atan2(s, p.sin * q.sin + p.cos * q.cos * lon.cos, rotate)?;
-        arc.value = arc.value.checked(|i| arc.value.lane(i) > 0.)?;
+        let (sin, versine) = by_order(
+            bound,
+            |x| x <= 0.13,
+            #[cfg_attr(not(debug_assertions), inline(always))]
+            |small| {
+                if small {
+                    Some(small_steps(t))
+                } else {
+                    let Rotation { sin, cos } = rotate(t)?;
+                    Some((sin, one - cos))
+                }
+            },
+        )?;
+        let east = q.cos * sin;
+        let north = meridian + p.sin * q.cos * versine;
+        let (s, arc) = short_arc(east * east + north * north)?;
         let rate = (p.cos * north).div(s)?;
-        let (i1, i3) = self.integrate(p.sin, rate, arc)?;
-        let correction = Ball::splat(self.f) * (p.cos * east).div(s)? * i3;
-        // The longitude derivative exceeds 0.8 on this short branch.
-        // Keep the root window away from zero unless the exact solution
-        // is the meridian itself. The arc cap keeps cos(arc) > r.
-        let residual = (Ball::exact(guess) - correction).upper() * 2.;
-        let window = t.widen(residual).radius();
-        let r = residual.checked(|i| {
-            residual.lane(i) <= 0.01
+        let (i1, i3) = self.inverse_integrals(p.sin, rate, arc)?;
+        let spin = (p.cos * east).div(s)?;
+        let residual = Ball::exact(guess) - Ball::splat(self.f) * spin * i3;
+        // The longitude slope is > 0.8 throughout the window. Exclude
+        // zero unless the exact solution is the meridian itself.
+        let mismatch = residual.upper();
+        let radius = mismatch * 2.;
+        let window = t.widen(radius).radius();
+        let sine_error = s.radius() + radius;
+        let bound = mismatch.checked(|i| {
+            radius.lane(i) <= 0.01
+                && sine_error.lane(i) <= s.value.lane(i) * 0.125
                 && (input(i).dl.high == 0. || window.lane(i) < t.value.lane(i).abs())
         })?;
+        // First variation gives d(length/a)/dλ = spin. The check on
+        // sin(arc) above bounds the remainder by |residual|² / s.value.
         Some(Solution {
-            length: (b * i1).widen(r),
-            east: east.widen(r),
-            north: north.widen(r),
+            length: (b * i1 - spin * residual).widen(bound * (bound / s.value)),
+            east: east.widen(bound * 2.),
+            north: north.widen(bound * 2.),
         })
     }
 }
@@ -464,7 +470,7 @@ impl Spheroid {
             return None;
         }
         let arc = exact(t);
-        let (i1, i3) = m.integrate(p.sin, rate, arc)?;
+        let (i1, i3) = m.walk_integrals(p.sin, rate, arc)?;
         let trial = rotation(arc)?;
         let h = p.sin * trial.cos + rate * trial.sin;
         let d = (ONE + m.ep2 * h * h).sqrt()?;
@@ -514,29 +520,34 @@ mod tests {
     type Reference = Interval<Fixed<256>>;
 
     #[test]
-    fn quadrature_constants_enclose_the_exact_nodes_and_weights() {
-        let check = |(t, w), node: Reference, weight: Reference| {
-            let pad = Reference::from(1e-16);
-            assert!(Reference::from(t).widen(&pad).encloses(&node));
-            assert!(Reference::from(w).widen(&pad).encloses(&weight));
-        };
-        let one = Reference::from(1.);
-        let offset = one.over(3).sqrt().unwrap();
-        check(TWO[0], one.sub(&offset).over(2), one.over(2));
-        check(TWO[1], one.add(&offset).over(2), one.over(2));
-        check(FIVE[2], one.over(2), Reference::from(64.).over(225));
-        for (i, sign) in [(0, 1.), (1, -1.)] {
-            let delta = Reference::from(10.)
-                .over(7)
-                .sqrt()
-                .unwrap()
-                .times(2. * sign);
-            let offset = Reference::from(5.).add(&delta).sqrt().unwrap().over(3);
-            let weight = Reference::from(322.)
-                .sub(&Reference::from(70.).sqrt().unwrap().times(13. * sign))
-                .over(1800);
-            check(FIVE[i], one.sub(&offset).over(2), weight.clone());
-            check(FIVE[4 - i], one.add(&offset).over(2), weight);
+    fn short_arc_encloses_the_principal_angle() {
+        for x in [1e-22, 2.4e-8, 0.0004, 0.0115, 0.065, 0.124999999999] {
+            let square = exact(x) * exact(x);
+            let (sine, arc) = short_arc(square).unwrap();
+            let s = Reference::from(x);
+            let c = Reference::from(1.).sub(&s.square()).sqrt().unwrap();
+            let angle = crate::numeric::atan2(&s, &c).unwrap();
+            assert!(sine.interval().unwrap().encloses(&s));
+            assert!(arc.interval().unwrap().encloses(&angle));
+        }
+        assert!(short_arc(exact(0.)).is_none());
+        assert!(short_arc(exact(1. / 64.).widen(1e-12)).is_none());
+    }
+
+    #[test]
+    fn small_steps_bound_sine_and_one_minus_cosine_without_cancellation() {
+        for x in [1e-22, 1e-9, 0.001, 0.125, 0.13] {
+            for x in [x, -x] {
+                let angle = Angle::radians(&Reference::from(x)).unwrap();
+                let (s, v) = small_steps(exact(x));
+                assert!(s.interval().unwrap().encloses(&angle.sin));
+                assert!(
+                    v.interval()
+                        .unwrap()
+                        .encloses(&Reference::from(1.).sub(&angle.cos))
+                );
+                assert!(v.value > 0. && v.radius() < 1e-14 * v.value);
+            }
         }
     }
 

@@ -336,7 +336,7 @@ F′ = (1−f) [ D₁ + (D₂−D₁) cos σ₁ sin σ₂ / sin s
 
 The identity `sin²σ₂ − sin²σ₁ = sin(σ₁ + σ₂) sin s` bounds
 `|D₂−D₁|/sin s` by `0.042/(2 × 0.97)`. Also
-`|ΔJ|/sin s ≤ (0.042/0.97) × π/2`. Apply `D₁ > 0.97` and `1−f ≥ 0.98`.
+`|ΔJ|/sin s ≤ (0.042/0.97) × π/2`. Apply `D₁ > 0.97` and `1−f > 0.979`.
 Set `r = 2 max |F(x)|` for a trial at `x`. Require `[x−r,x+r] ⊂ (0,2)`
 and `cos s(x) > r`. The latter keeps the arc below a quarter turn
 throughout the window since the derivative of `cos s` has magnitude
@@ -432,55 +432,185 @@ Rotate back, require a positive dot product and divide the cross product
 by the dot product. For the resulting tangent `|t| ≤ 10⁻⁹`, add `t`
 with error at most `|t|³`. The result is an angle modulo a full turn.
 
+For small steps use the degree-five polynomials for `1−sinc x` and
+`1−cos x` in `y = x²`. On `|x| ≤ 0.13` each derivative in `y` has
+magnitude below 0.51 and the absolute terms sum to less than `0.501 y`.
+Allow `20u` times this sum for coefficient and evaluation rounding and
+`y⁶ / 12!` for truncation. The combined allowance is below `2 × 10⁻¹⁵ y`.
+Add `0.51` times the radius about the leading limb of `y`. Form the
+sine by multiplying `x` by one minus the first polynomial in compensated
+arithmetic. Use the second polynomial directly for the north component,
+where subtracting a rounded cosine from one would lose tiny steps.
+
 #### Short integrals
 
-Write `c = 1−f`, `e′² = f(2−f)/c²`. At arc offset `s`, use
+Write `c = 1−f`, `e′² = f(2−f)/c²`, `K = |e′²| < 0.042` and
+`m = c/(1+c) < 0.51`. At arc offset `v` use
 
 ```text
-z(s) = sin β₁ cos s + cos β₁ cos α₁ sin s
-x = e′² z²           D−1 = x/(1+D)           I₃′−1 = −c(D−1)/(1+cD).
+z(v) = z₀ cos v + r₀ sin v      z₀ = sin β₁      r₀ = cos β₁ cos α₁
+x = e′² z²      D = √(1+x)      d = D−1 = x/(1+D)
+k = I₃′−1 = −c d/(1+cD) = −m d/(1+m d).
 ```
 
-For an arc of magnitude `θ ≤ 1/8` integrate only these corrections
-with Gauss–Legendre quadrature. Add one to each mean and multiply by
-the arc. The sphere needs neither correction. The sinusoid has amplitude
-at most one. In a complex disc of radius one about any real offset,
-`|z| ≤ cosh(1)`, so `|x| < 0.101`. The principal root is analytic with
-real part at least `√0.899`. Hence `|D−1| < 0.052` and `|I₃′−1| < 0.028`.
-Cauchy's estimate bounds each derivative of order `2n` divided by
-`(2n)!` by 0.06. The Gaussian mean error is bounded by
+For `θ ≤ 1/8`, [Gauss–Legendre quadrature](src/geodesic/local/quadrature.rs)
+integrates just the two corrections `d, k`. Add one to each mean and
+multiply by `θ`. Spheres need neither correction. For an `n`-node rule,
+Hermite interpolation at the nodes, each used twice, bounds the mean
+error of a function `g` by
 
 ```text
-0.06 θ^(2n) / ((2n + 1) binom(2n,n)²).
+θ^(2n) max |g^(2n)| / ((2n)! Nₙ)      Nₙ = (2n+1) binom(2n,n)².
 ```
 
-The last factor is the squared integral norm of the monic shifted
-Legendre polynomial. It follows by integrating the Hermite interpolation
-remainder at the nodes, each used twice. Use `4 × 10⁻⁴ θ⁴` for two nodes
-below `10⁻⁴` radians and `10⁻⁷ θ¹⁰` for five nodes otherwise.
+Here `1/Nₙ` is the squared integral norm of the monic shifted Legendre
+polynomial. To bound the derivatives, write `z(v) = ρ cos(v−δ)` with
+`ρ ≤ 1`. The Fourier coefficients of `cos^(2j) v` are nonnegative by
+the binomial expansion of `((exp(iv)+exp(−iv))/2)^(2j)`. Differentiating
+each frequency `2n` times and taking absolute values gives
+
+```text
+|(d/dv)^(2n) z(v)^(2j)| / (2n)! ≤ [y^(2n)] cosh(y)^(2j).
+```
+
+The brackets select a power series coefficient. Sum this inequality
+over the powers of `x` in each correction. The absolute coefficients
+of the square root series after the constant give the first bound below.
+Expanding the reciprocal in powers of `m d` gives the second.
+
+```text
+A(y) = 1 − √(1 − K cosh² y)       B(y) = m A(y) / (1 − m A(y)).
+```
+
+Both series converge around zero and their coefficients divided by `K`
+are nondecreasing in positive `K, m`. At `K = 0.042`, `m = 0.51`,
+bound the larger coefficient of `y^(2n)` divided by `K Nₙ` by `Cₙ`.
+A 256-bit interval test recomputes the coefficients from
+`2A = K cosh² y + A²` and `B = m (A + AB)` and checks at least 1% slack
+for the few rounded products in the runtime bound `K Cₙ θ^(2n)`.
+
+| Nodes | Upper arc limit in radians | Cₙ |
+| ---: | ---: | ---: |
+| 1 | 0.000000024 | 0.044 |
+| 2 | 0.0004 | 0.001 |
+| 3 | 0.0115 | 0.00001 |
+| 4 | 0.065 | 0.00000007 |
+| 5 | 0.125 inclusive | 0.00000000051 |
+
+Choose the order using an upper bound on the arc. All these remainders
+are below `0.01u`. At the arc cap the five-node bound is at most
+`2.0 × 10⁻²⁰` in the mean, about 25 times tighter than the radius-two
+[Cauchy estimate](experiments/bounds/README.md#a-tighter-integration-remainder).
 
 Enclose tabulated nodes and weights to `10⁻¹⁶` absolute. At each node
 the leading argument has magnitude below 0.126. Degree 11 sine and
 degree 10 cosine have remainders below `4 × 10⁻²⁰`. The nonconstant
-terms inside the cosine and sinc polynomials sum in absolute value to
-less than 0.009. Allow 20 unit roundoffs times this sum for coefficients,
-squaring and Horner evaluation, then two roundings for the final sum
-and product. Use `5 × 10⁻¹⁶` per component plus the argument uncertainty.
+terms inside cosine and sinc sum in absolute value to less than 0.009.
+Allow 20 unit roundoffs times this sum for coefficients, squaring and
+Horner evaluation, then two roundings for the final sum and product.
+Use `5 × 10⁻¹⁶` per component plus the argument uncertainty. Walks keep
+compensated arithmetic at every node for their coordinate rounding test.
+
+#### Rounding the inverse integrals
+
+Inverses evaluate both correction means in binary64. Write `δv` for the
+absolute error about the leading limb of an input `v`, including its
+low limb. Use an upper bound for `K` throughout. Require
+`R = δz₀ + 0.126 δr₀ + δθ ≤ 10⁻⁶`. Add the quadrature remainder and the
+following common radius to each computed mean before combining with
+the compensated arc.
+
+```text
+K (32u + 2R + δc) + δ(e′²)
+```
+
+* At a node the exact sinusoid has slope at most one. Node rounding
+  and multiplying by the arc cost less than `0.25u` in the argument.
+  At the rounded argument the coefficient of the rate has magnitude
+  below 0.126. By the unit amplitude, the two rotation errors contribute
+  less than `6.4u` together and the rounded dot product less than `2.1u`.
+  Thus the height error is at most `R + 9u`.
+* The height has magnitude at most `1 + R + 9u` after rounding. Squaring,
+  including both rounded products in `e′² z²`, gives an error bounded by
+  `K (2.001 R + 21u) + 1.001 δ(e′²)`. Over this range
+  `|∂d/∂x| < 0.512`, `|∂k/∂d| < 0.55` and `|∂k/∂c| < 0.14 K`.
+* The magnitudes of `d, k` are below `0.51 K, 0.27 K` respectively.
+  With positive denominators above 1.9, forming `1+x`, the root, the
+  sum and the quotient costs below `4u |d|` in the rational expression
+  for `d`. Allow `8u |k|` for the extra products, sums and division in
+  `k`. The positive exact weights sum to one. Their combined absolute
+  error is at most `5 × 10⁻¹⁶`. A rounded weight product and at most
+  four additions bring the weight and summation cost below `6u K`.
+  The common radius covers these contributions with room for rounding
+  the bound. The ball's absolute allowance covers subnormal errors.
 
 #### Accepting a solution
 
 For an inverse, screen out poles and differences above 7° latitude or
-40° longitude. These inexpensive filters only choose when to try the
-calculation. Form `sin(β₂−β₁)` from the exact geodetic latitude
+40° longitude. Form `sin(β₂−β₁)` from the exact geodetic latitude
 difference and the two normalisation factors. Up to four scalar iterations
-propose the auxiliary longitude correction `g`. At the trial longitude
-`t = Δλ + g` the residual is `g − f sin α₀ ΔI₃`. This retains the low
-part of the input even when the residual is tiny. Apply the
-[near-side derivative bound](#shortening-the-solves) after reflecting
-westward paths. Require `|t| ≤ 0.8`, `r = 2 max |residual| ≤ 0.01` and
-a window that excludes zero. For an exact meridian use the known root
-zero. The arc cap gives `cos θ > r`. Widen the normalised length and
-each unnormalised tangent component by `r`.
+propose a longitude correction `g`. Distance, bearing, combined inverse
+and edge length all try the same `t = Δλ + g`. Require `|t| ≤ 0.8` and set
+
+```text
+E = cos β₂ sin t       N = sin(β₂−β₁) + sin β₁ cos β₂ (1−cos t)
+q = E² + N²           s = √q          p = cos β₁ E / s.
+```
+
+The small-step rule applies to the latitude difference and to `|t| ≤ 0.13`.
+For larger longitude steps use the full rotation. Since `|dβ/dφ| < 1.021`,
+`cos θ = cos(β₂−β₁) − cos β₁ cos β₂ (1−cos t) > 0.68`.
+Thus `θ = asin s`. Require `q ≤ 1/64` and evaluate `θ = s (1 + H(q))`,
+keeping the leading sine and final product compensated. In binary64 use
+the terms of `H` through degree eight, with coefficients
+`aⱼ = binom(2j,j)/(4ʲ (2j+1))` starting at `j = 1`. The coefficients
+decrease, so `|H′| ≤ a₁/(1−q)² < 0.18` and
+`a₉ q⁹/(1−q) < 10⁻¹⁸` bounds the tail. Rounding the coefficients and
+Horner operations costs below `20u a₁ q/(1−q) < 10⁻¹⁵ q`.
+The integral check still requires `θ ≤ 0.125`.
+
+The trial ends at longitude difference `Δλ + F`, where
+`F = g − f p ΔI₃`. This expression retains the low part of the target
+even for a tiny residual. Write `M = max |F|` from its enclosure.
+Apply the [near-side derivative bound](#shortening-the-solves) after
+reflecting westward paths. Require `2M ≤ 0.01` and a window of radius
+`2M` around the trial that excludes zero, except for an exact meridian
+where the root is known. The arc cap keeps `cos θ > 2M`.
+The slope exceeds 0.8, so the root is within `1.25 M` of the trial.
+The vector `(E,N)` changes at speed at most one. Widen each component
+by `2M` for the bearing calculation.
+
+For length use the [first variation of arc length](experiments/bounds/README.md#correcting-a-distance-before-the-longitude-solve-converges).
+Write `L = c ΔI₁` for length divided by the equatorial radius. Moving
+the endpoint along its parallel gives `dL/dλ_end = cos β₂ sin α₂ = p`.
+Differentiating the spherical cosine rule gives
+
+```text
+dθ/dt = p         dp/dt = (cos β₁ cos β₂ cos t − p² cos θ) / s.
+```
+
+The numerator is a difference of two values in [0, 1]. Require
+`δs + 2M ≤ ŝ/8` with leading limb `ŝ`. Then `s ≥ 7ŝ/8` throughout the
+window since `|ds/dt| ≤ 1`. The bound on `|dp/dλ_end|` is therefore
+`1/(0.8 × 7ŝ/8)`. Integrating once more gives the corrected length
+`L − p F` with a remainder at most `M²/(1.4 ŝ)`. Widen by `M²/ŝ`
+before scaling and checking the requested relative error.
+
+The solution is uniquely shortest. The arc anywhere in the window is
+at most 0.135, so the length in units of `a` is below 0.14. In these
+units write the surface as `xᵀ A x = 1`, `A = diag(1,1,c⁻²)`, with
+eigenvalues between 0.96 and 1.05. A geodesic of constant speed at
+most 0.14 on [0, 1] satisfies `x″ = −λₓ A x`, where
+`λₓ = x′ᵀ A x′ / |A x|² ≤ 1.05 × 0.14² / 0.96`. For two such paths
+with the same endpoints, `d = x−y` vanishes at both ends. Integration
+by parts and the two surface equations give
+
+```text
+∫ |d′|² = ∫ (λₓ + λᵧ) dᵀ A d / 2 ≤ 0.023 ∫ |d|² ≤ 0.023 ∫ |d′|².
+```
+
+The last inequality follows by integrating `d′` from zero and applying
+Cauchy–Schwarz. Hence the paths agree, including any shorter competitor.
 
 For a walk from a nonpolar point with `10⁻³⁰ ≤ distance/a ≤ 0.12`,
 two scalar Newton steps propose an arc. Evaluate both
@@ -1092,6 +1222,14 @@ calculation.
    Python suite. The workspace's normal and build dependencies exclude
    GeographicLib. Testing other platforms and further optimisation remain
    open.
+
+   The [single-query study](experiments/bounds/README.md) led to a
+   [quadratic distance correction](#accepting-a-solution) and a tighter
+   [quadrature bound](#short-integrals). Scalar and packed inverse queries
+   share a longitude trial, compensated tangent, norm and final product.
+   Walks also compensate the integrals to resolve coordinate rounding.
+   The [measurements and accuracy checks](benchmarks/results/bounds/README.md)
+   compare these changes against the vectorised solver at `e146574`.
 
 ### API decisions before switching callers
 

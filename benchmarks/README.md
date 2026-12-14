@@ -57,6 +57,15 @@ unchanged.
 python benchmarks/run.py --edges --with-scalar --cpu 1 --samples 11 --target-ms 12
 ```
 
+For the [analytical bounds comparison](results/bounds/README.md),
+`--with-vector` adds the preceding vectorised solver at `e146574`. Both
+native builds report counts of accepted short arcs and SIMD edges.
+
+```sh
+python benchmarks/run.py --with-vector --cpu 1 --samples 11 --target-ms 12 \
+  --filter '^(distance|bearing|inverse|walk|length|perimeter)/'
+```
+
 Select an available logical CPU or omit `--cpu` to let the OS schedule
 workers. For a short run without historical revisions, use
 

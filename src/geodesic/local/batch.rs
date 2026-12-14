@@ -119,6 +119,35 @@ mod tests {
     use crate::geodesic::local::Shortest;
 
     #[test]
+    fn mixed_quadrature_and_longitude_branches_match_scalar_lengths() {
+        let p = |lon, lat| Point::new(lon, lat).unwrap();
+        let edges = [
+            (p(0., 0.), p(1e-7, 1e-7)),
+            (p(0., 0.), p(0.01, 0.01)),
+            (p(1., 20.), p(1.3, 20.)),
+            (p(179., -40.), p(-179., -38.)),
+            // Short arc with a longitude step above 0.13 radians.
+            (p(179., 83.), p(-148., 85.)),
+        ];
+        for f in [-0.02, 0.02] {
+            let s = Spheroid::new(6_378_137., f).unwrap();
+            let Some(batch) = Batch::new(&s, 4) else {
+                return;
+            };
+            let scalar =
+                edges.map(|(start, end)| Shortest { start, end }.local(f)?.length(batch.scale));
+            assert!(scalar.iter().all(Option::is_some));
+            for offset in 0..edges.len() {
+                let indices = std::array::from_fn(|i| (i + offset) % edges.len());
+                assert_eq!(
+                    batch.lengths(indices.map(|i| Some(edges[i]))),
+                    indices.map(|i| scalar[i])
+                );
+            }
+        }
+    }
+
+    #[test]
     fn each_lane_makes_its_own_precision_decision() {
         let p = |lon, lat| Point::new(lon, lat).unwrap();
         let mut edges = [

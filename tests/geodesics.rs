@@ -36,9 +36,57 @@ fn local_inverse_matches_elliptic_integrals_across_scales() {
 }
 
 #[test]
-fn short_arcs_match_elliptic_integrals_on_each_side_of_the_quadrature_switch() {
-    // 280-bit references computed from the binary64 inputs. The first
-    // two pairs straddle 10⁻⁴ radians. The last pairs cross the date line.
+fn almost_due_east_across_each_quadrature_threshold() {
+    // From (13°, 47°), walk due east on the auxiliary sphere for
+    // (1 ± 0.0001) times each of the four transitions and the arc cap.
+    // Round the endpoints, then re-solve with 320-bit elliptic integrals.
+    // Small changes in the latitude matter when the north terms cancel.
+    let a = point(13., 47.);
+    #[rustfmt::skip]
+    let pairs = [
+        (-0.02, 13.000002056398525, 46.99999999999998, 0.15446121719777758, 90.00000013489085),
+        (0.02, 13.000001976150637, 46.999999999999986, 0.1516433717112251, 89.99999987014166),
+        (-0.02, 13.034273306600978, 46.99999497941173, 2574.3536224791364, 90.00000000000136),
+        (0.02, 13.032935841994659, 46.99999518777533, 2527.389527494692, 89.99999999999578),
+        (-0.02, 13.985306142444175, 46.995850385503886, 74012.70184788313, 89.99999999999986),
+        (0.02, 13.946858965407094, 46.99602257885474, 72662.4150268148, 90.00000000000014),
+        (-0.02, 18.560150833700998, 46.86764462518789, 418338.8221890538, 89.99999999999994),
+        (0.02, 18.343698960852006, 46.87311397249091, 410694.67668365914, 90.0),
+        (-0.02, 23.645216493392944, 46.512685985351794, 804530.6253607617, 90.0),
+        (0.02, 23.23346027249765, 46.532591068011534, 789765.7875820973, 89.99999999999999),
+    ];
+    for (i, (f, x, y, length, bearing)) in pairs.into_iter().enumerate() {
+        let s = Spheroid::new(6_378_137., f).unwrap();
+        let b = point(x, y);
+        let local = i + 1 < pairs.len();
+        #[cfg(feature = "bench-counters")]
+        skarn::bench_counters::take_local();
+        let (d, az) = s.inverse(a, b).unwrap();
+        #[cfg(feature = "bench-counters")]
+        assert_eq!(skarn::bench_counters::take_local(), u64::from(local));
+        assert_close(d, length, 16. * f64::EPSILON * length);
+        assert_close(az, bearing, 1e-13);
+        if local {
+            assert_eq!(s.distance(a, b), Ok(d));
+            assert_eq!(s.bearing(a, b), Ok(az));
+        } else {
+            // Above the cap the general solves can finish at different precisions.
+            assert_close(
+                s.distance(a, b).unwrap(),
+                length,
+                16. * f64::EPSILON * length,
+            );
+            assert_close(s.bearing(a, b).unwrap(), bearing, 1e-13);
+        }
+        let p = s.walk(a, bearing, length).unwrap();
+        assert_close(p.longitude(), x, 1e-13);
+        assert_close(p.latitude(), y, 1e-13);
+    }
+}
+
+#[test]
+fn short_arcs_match_elliptic_integrals_across_the_date_line_and_near_poles() {
+    // 280-bit references computed from the binary64 inputs.
     let wgs = Spheroid::wgs84().flattening();
     for (f, a, b, length, bearing) in [
         (
@@ -128,6 +176,27 @@ fn short_arcs_match_elliptic_integrals_on_each_side_of_the_quadrature_switch() {
             .unwrap();
         assert_close(p.longitude(), end.longitude(), 1e-13);
         assert_close(p.latitude(), end.latitude(), 1e-13);
+    }
+}
+
+#[test]
+fn short_arcs_with_zero_longitude_or_zero_auxiliary_height() {
+    // Meridian distance = 2 b E(β(3.5°) | −e′²), evaluated at 320 bits.
+    // Equatorial distance = a |Δλ|. Neither needs a longitude solve.
+    for (f, meridian) in [(-0.02, 810656.5301062698), (0.02, 748433.9314957641)] {
+        let s = Spheroid::new(6_378_137., f).unwrap();
+        let equator = 6_378_137. * 7_f64.to_radians();
+        for (a, b, length, bearing) in [
+            (point(13., -3.5), point(13., 3.5), meridian, 0.),
+            (point(-176., 0.), point(177., 0.), equator, 270.),
+        ] {
+            let (d, az) = s.inverse(a, b).unwrap();
+            assert_close(d, length, 16. * f64::EPSILON * length);
+            assert_eq!(az, bearing);
+            let p = s.walk(a, az, length).unwrap();
+            assert_close(p.longitude(), b.longitude(), 1e-13);
+            assert_close(p.latitude(), b.latitude(), 1e-13);
+        }
     }
 }
 

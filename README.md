@@ -231,11 +231,13 @@ arithmetic when necessary. The targets are 10⁻¹³ degrees for angles and
 distance or area. For distances this is about 3.6 nanometres per 1,000 km.
 An uncertain direction can still permit a reliable distance.
 
-In [independent checks](benchmarks/results/points/README.md#accuracy-checks)
-on 400 local point pairs, the largest differences from rounded
-high-precision references were below 2.18 × 10⁻¹⁶ in relative distance
-and 5.69 × 10⁻¹⁴ degrees in bearing. A separate sample of 2,000 walks
-from 1 µm to 800 km had coordinate errors below 1.96 × 10⁻¹⁴ degrees.
+In [independent checks](benchmarks/results/bounds/README.md#accuracy)
+on 8,000 walks and the corresponding inverse queries from 1 µm to
+740 km, the largest differences from 256-bit references were below
+2.10 × 10⁻¹⁶ in relative distance, 4.89 × 10⁻¹⁴ degrees in bearing
+and 2.31 × 10⁻¹⁴ degrees in destination coordinates. Separate queries
+can finish at different precisions and differ in the last bit from
+the corresponding part of `inverse`.
 
 If the solver cannot establish an answer within its precision limits,
 Rust returns `Error::InsufficientPrecision` and Python raises
@@ -280,6 +282,8 @@ compares both implementations with the original native solver at
 `545b9d6`. Use `--with-initial` to repeat this comparison.
 The [point query benchmarks](benchmarks/results/points/README.md) use
 `--with-previous` to measure the gain over the first pass at `0791212`.
+The [analytical bounds benchmarks](benchmarks/results/bounds/README.md)
+use `--with-vector` to compare against the vectorised solver at `e146574`.
 
 ## Planned operations
 
