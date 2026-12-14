@@ -1,5 +1,4 @@
 //! Sample circular caps and equidistant offsets directly on the spheroid.
-use crate::geodesic::Offset;
 use crate::segment::Track;
 use crate::{Error, LineString, Point, Region, Ring, Spheroid};
 use std::collections::BTreeMap;
@@ -87,16 +86,7 @@ impl<'a> Buffer<'a> {
     }
 
     fn offset(&self, origin: Point, bearing: f64) -> Result<Point, Error> {
-        // Sample with the same general line solver as corridor stations.
-        // Changing even one rounded vertex can alter a very small buffer.
-        let (p, _) = self.spheroid.direct(origin, bearing, self.radius)?;
-        self.spheroid.solve(Offset {
-            origin,
-            bearing,
-            radius: self.radius,
-            vertex: p,
-        })?;
-        Ok(p)
+        self.spheroid.sample_offset(origin, bearing, self.radius)
     }
 
     fn corridor(&self, edge: Track) -> Result<Region, Error> {

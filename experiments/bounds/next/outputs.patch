@@ -1,0 +1,79 @@
+--- a/src/geodesic/local.rs
++++ b/src/geodesic/local.rs
+@@ -324,7 +324,7 @@
+
+ impl Solution {
+     pub fn length(&self, scale: Scale) -> Option<f64> {
+-        scale.length(&self.length.interval::<Double>()?).ok()
++        scale.local_length(self.length)
+     }
+
+     pub fn bearing(&self) -> Option<f64> {
+@@ -332,7 +332,11 @@
+         if angle.value < 0. {
+             angle = angle + exact(360.);
+         }
+-        let v = rounded_angle(&angle.interval::<Double>()?).ok()?;
++        let v = if angle.value.is_finite() && angle.radius() < 9.99e-14 {
++            angle.value
++        } else {
++            rounded_angle(&angle.interval::<Double>()?).ok()?
++        };
+         Some(if v == 360. { 0. } else { v })
+     }
+ }
+@@ -501,6 +505,12 @@
+         let lon = lon - exact(360. * (lon.value / 360.).round());
+         let lat = degrees(atan2(z, (x * x + y * y).sqrt()? * m.b, rotation)?)?;
+         let output = |value: Ball| {
++            let h = value.value.abs();
++            if (1e-180..=181.).contains(&h)
++                && value.radius() < (h - f64::from_bits(h.to_bits() - 1)) * 0.5
++            {
++                return Some(value.value);
++            }
+             let range = value.interval::<Double>()?;
+             let (a, b) = range.scaled_endpoints(0);
+             if a != b {
+--- a/src/geodesic/local/batch.rs
++++ b/src/geodesic/local/batch.rs
+@@ -1,6 +1,6 @@
+ //! Evaluate independent geodesics together. Only resolved edges are
+ //! returned. The caller runs the usual adaptive solver for every other edge.
+-use super::{Ball, Double, Input, Model, Point, Scale, Spheroid};
++use super::{Ball, Input, Model, Point, Scale, Spheroid};
+ use crate::Error;
+ use crate::line_string::sum_lengths;
+ use crate::numeric::lanes::Packed;
+@@ -53,10 +53,7 @@
+         let result = unsafe { self.packed(lanes.map(|(_, input)| input)) };
+         if let Some(lengths) = result {
+             for (i, (index, _)) in lanes.into_iter().enumerate() {
+-                out[index] = lengths
+-                    .lane(i)
+-                    .interval::<Double>()
+-                    .and_then(|length| self.scale.length(&length).ok());
++                out[index] = self.scale.local_length(lengths.lane(i));
+             }
+         }
+     }
+--- a/src/numeric/mod.rs
++++ b/src/numeric/mod.rs
+@@ -153,3 +153,17 @@
+         Ok(value)
+     }
+ }
++
++impl Scale {
++    pub(crate) fn local_length(self, arc: ball::Ball) -> Option<f64> {
++        let centre = arc * ball::exact(self.mantissa);
++        let x = centre.value;
++        if x.is_normal() && x > 0. && centre.radius() <= (15. * f64::EPSILON) * x {
++            let scaled = libm::scalbn(x, self.exponent);
++            if scaled > f64::MIN_POSITIVE && scaled < f64::MAX * 0.5 {
++                return Some(scaled);
++            }
++        }
++        self.length(&arc.interval::<Double>()?).ok()
++    }
++}

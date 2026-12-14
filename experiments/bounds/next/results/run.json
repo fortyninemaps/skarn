@@ -1,0 +1,9 @@
+{
+  "base": "02fa29f3b4959f2a9cc79f2c77a73169463c8e0e",
+  "cpu": 1,
+  "platform": "Linux-7.2.15-76070215-generic-x86_64-with-glibc2.39",
+  "python": "3.12.3",
+  "rustc": "rustc 1.92.0 (ded5c06cf 2025-12-08)",
+  "rustflags": "",
+  "samples": 8000
+}

@@ -311,3 +311,29 @@ fn topology_does_not_require_a_representable_length_in_metres() {
         );
     }
 }
+
+#[test]
+fn reflection_in_the_date_line_fixes_the_crossing_longitude() {
+    // Vertex latitudes from 256-bit elliptic integrals on the original edges.
+    let symmetric = rect(178., -36., -178., 36.);
+    let clip = rect(180., -60., -175., 60.);
+    let vertices = [
+        36.01667724431294,
+        36.01660400189389,
+        36.01618199842267,
+        36.017052105465694,
+    ];
+    for (s, y) in shapes().into_iter().zip(vertices) {
+        for (a, b) in [(&symmetric, &clip), (&clip, &symmetric)] {
+            let intersection = s.intersection(a, b).unwrap();
+            assert_eq!(intersection.rings().len(), 1);
+            let ring = &intersection.rings()[0];
+            assert_eq!(ring.len(), 4);
+            for latitude in [-y, y] {
+                assert!(ring.contains(&p(180., latitude)), "{ring:?}");
+            }
+            assert_eq!(s.contains(ring, p(-179., 0.)), Ok(true));
+            assert_eq!(s.contains(ring, p(179., 0.)), Ok(false));
+        }
+    }
+}

@@ -260,3 +260,50 @@ fn an_equal_area_boundary_keeps_its_sign_under_cyclic_permutation() {
         }
     }
 }
+
+#[test]
+fn a_tiny_triangle_has_a_resolvable_directed_area() {
+    // 384-bit quadrature along the three geodesics on the stored inputs.
+    let s = Spheroid::wgs84();
+    let expected = 6.154536039647434e-21;
+    let mut vertices = [(0., 0.), (1e-15, 0.), (0., 1e-15)];
+    for _ in 0..3 {
+        let triangle = ring(&vertices);
+        close(s.area(&triangle).unwrap(), expected);
+        close(s.signed_area(&triangle.reversed()).unwrap(), -expected);
+        assert_eq!(s.orientation(&triangle), Ok(Orientation::CounterClockwise));
+        vertices.rotate_left(1);
+    }
+}
+
+#[test]
+fn short_date_line_rings_can_use_different_origins_for_a_hole() {
+    let square = |h| {
+        let y = 59.999;
+        [
+            (180. - h, y - h),
+            (180. + h, y - h),
+            (180. + h, y + h),
+            (180. - h, y + h),
+        ]
+    };
+    let d = 2_f64.powi(-14);
+    let inner = ring(&square(d));
+    // Independent quadrature at 384 bits in experiments/identities/check_area.py.
+    let areas = [
+        (833.7636642812719, 741.1232571384104),
+        (814.4447643798333, 723.950901670527),
+        (847.6717891987546, 753.4860348427939),
+    ];
+    for (s, (total, band)) in earths().into_iter().zip(areas) {
+        let mut vertices = square(3. * d);
+        for _ in 0..4 {
+            let outer = ring(&vertices);
+            close(s.area(&outer).unwrap(), total);
+            close(s.signed_area(&outer.reversed()).unwrap(), -total);
+            let result = s.difference(&outer, &inner).unwrap();
+            close(s.area(&result).unwrap(), band);
+            vertices.rotate_left(1);
+        }
+    }
+}

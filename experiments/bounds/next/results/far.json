@@ -1,0 +1,18 @@
+{
+  "slope": {
+    "pairs": 6000,
+    "checked": 5913,
+    "ambiguous": 87,
+    "changed": 1187,
+    "max_distance_relative": 3.84565215390944e-16,
+    "max_bearing_deg": 2.833692745084457e-14
+  },
+  "proposal": {
+    "pairs": 6000,
+    "checked": 5913,
+    "ambiguous": 87,
+    "changed": 1328,
+    "max_distance_relative": 3.84565215390944e-16,
+    "max_bearing_deg": 2.833692745084457e-14
+  }
+}

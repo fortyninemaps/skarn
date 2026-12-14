@@ -1,7 +1,7 @@
 //! Decide the side before rounding a directed sum. An inconclusive sign
 //! requires a replay of all boundaries, including holes.
 use crate::geodesic::{Anchor, Model, Problem};
-use crate::numeric::{Attempt, Endpoint, Failure, Interval, Scale};
+use crate::numeric::{Angle, Attempt, Endpoint, Failure, Interval, Scale, Sum, longitude_delta};
 use crate::{Orientation, Ring};
 
 pub(crate) struct SurfaceArea;
@@ -64,6 +64,101 @@ impl Problem for RingOrientation<'_> {
     }
 }
 
+// Choose the same chart for every rotation and reversal, including
+// across the date line. Even the diagonal spans less than 1e-5 radians.
+fn chart_origin(ring: &Ring) -> Option<f64> {
+    let mut south = ring[0].latitude;
+    let mut north = south;
+    let mut west = ring[0].longitude;
+    let mut east = west;
+    for p in ring {
+        south = south.min(p.latitude);
+        north = north.max(p.latitude);
+        if p.latitude.abs() > 60. || north - south > 0.0004 {
+            return None;
+        }
+        let dx = longitude_delta(west, p.longitude).high;
+        if dx < 0. {
+            west = p.longitude;
+        } else if longitude_delta(east, p.longitude).high > 0. {
+            east = p.longitude;
+        }
+        if dx.abs() > 0.0004 || longitude_delta(west, east).high > 0.0004 {
+            return None;
+        }
+    }
+    Some(south)
+}
+
+// Each ring has zero longitude winding, so its primitive may be
+// centred independently. Accumulate all rings before testing.
+fn short_area<T: Endpoint>(model: &Model<T>, rings: &[Ring]) -> Option<Interval<T>> {
+    type I<T> = Interval<T>;
+    let e = model.f.mul(&I::from(2.).sub(&model.f));
+    let b2 = model.b.square();
+    let one = I::from(1.);
+    let density =
+        |u: &I<T>| -> Option<I<T>> { b2.div(&one.sub(&e.mul(&u.square())).square()).ok() };
+    let mut sum = Sum::new();
+    for ring in rings {
+        let anchor = chart_origin(ring)?;
+        let origin = Angle::<T>::degrees(anchor).ok()?;
+        let v = &origin.sin;
+        let g0 = density(v)?;
+        let point = |lat: f64| -> Option<(I<T>, I<T>)> {
+            if lat == anchor {
+                return Some((v.clone(), I::from(0.)));
+            }
+            let d = Angle::<T>::difference(longitude_delta(anchor, lat)).ok()?;
+            let du = d
+                .sin
+                .mul(&origin.cos.sub(&v.mul(&d.sin).div(&one.add(&d.cos)).ok()?));
+            let u = v.add(&du);
+            let gm = density(&v.add(&u).over(2))?;
+            let g1 = density(&u)?;
+            // H'(u)=(1-f)^2/(1-e²u²)^2. Simpson's mean remainder
+            // is below |du|^4 / 1000 over the full flattening range.
+            let mean = g0
+                .add(&gm.times(4.))
+                .add(&g1)
+                .over(6)
+                .widen(&du.square().square().over(1000));
+            Some((u, du.mul(&mean)))
+        };
+        let (mut u, mut h) = point(ring[0].latitude)?;
+        for (a, b) in ring.pairs() {
+            let (z, k) = if b.latitude == a.latitude {
+                (u.clone(), h.clone())
+            } else {
+                point(b.latitude)?
+            };
+            let delta = longitude_delta(a.longitude, b.longitude);
+            if delta.high != 0. {
+                let l = delta.radians::<T>();
+                let ll = l.square();
+                let xx = longitude_delta(a.latitude, b.latitude)
+                    .radians::<T>()
+                    .square();
+                let m = u.add(&z).over(2);
+                let m2 = m.square();
+                let d = one.sub(&e.mul(&m2));
+                let pp = one.sub(&m2).div(&d).ok()?;
+                let mm = b2.square().div(&d.square().mul(&d)).ok()?;
+                // At fixed longitude speed L, H'' = -u[(P L)²+3(M φ')²].
+                let bend = m.mul(&pp.mul(&ll).add(&mm.mul(&xx).times(3.))).over(12);
+                let mean = h
+                    .add(&k)
+                    .over(2)
+                    .add(&bend)
+                    .widen(&ll.add(&xx).square().times(4.));
+                sum.push(&l.mul(&mean).neg());
+            }
+            (u, h) = (z, k);
+        }
+    }
+    Some(sum.finish())
+}
+
 /// A complete boundary sum known to lie strictly inside (-S, 0) or (0, S).
 /// Only after establishing this invariant may we choose a complement.
 struct Directed<T> {
@@ -74,6 +169,16 @@ struct Directed<T> {
 impl<T: Endpoint> Directed<T> {
     fn integrate(model: &Model<T>, rings: &[Ring]) -> Attempt<Self> {
         debug_assert!(!rings.is_empty());
+        if T::BITS <= 100 {
+            if let Some(raw) = short_area(model, rings) {
+                if raw.accepts(raw.midpoint(), 0., 12. * f64::EPSILON) {
+                    return Self::new(raw, model.surface()?);
+                }
+                if T::BITS == 53 {
+                    return Err(Failure::Retry("short boundary accuracy"));
+                }
+            }
+        }
         if model.flattening == 0. {
             // The spherical triangle fan is especially well conditioned
             // for local polygons. A singular fan can use the line integral.

@@ -6,7 +6,7 @@ use super::{
 use crate::numeric::{
     Angle, Attempt, Endpoint, Failure, Interval as I, Scale, atan2_degrees, rounded_angle,
 };
-use crate::{Error, Point};
+use crate::{Error, Point, Spheroid};
 
 pub(super) struct Line<'a, T> {
     model: &'a Model<T>,
@@ -198,13 +198,78 @@ impl<'a, T: Endpoint> Line<'a, T> {
     }
 }
 
-/// An offset must stop before the cut, even if travelling past it
+impl Spheroid {
+    pub(crate) fn sample_offset(
+        &self,
+        origin: Point,
+        bearing: f64,
+        radius: f64,
+    ) -> Result<Point, Error> {
+        let vertex = if let Some(sphere) = self.spherical() {
+            sphere.position(origin, bearing, radius)?.0
+        } else {
+            self.solve(Sample {
+                spheroid: self,
+                line: Direct {
+                    start: origin,
+                    bearing,
+                    distance: radius,
+                },
+            })?
+        };
+        // Before the cut the exact offset is already the shortest path.
+        // Moving its endpoint by the two angular rounding allowances
+        // changes distance by < 4e-15 a, below the 64ε a tolerance.
+        // The injectivity radius exceeds 0.96π a, including this margin.
+        if radius / self.equatorial_radius() < 2.9 {
+            if origin.same_position(vertex) {
+                return Err(Error::InvalidBufferRadius);
+            }
+        } else {
+            self.solve(Offset {
+                origin,
+                bearing,
+                radius,
+                vertex,
+            })?;
+        }
+        Ok(vertex)
+    }
+}
+
+struct Sample<'a> {
+    spheroid: &'a Spheroid,
+    line: Direct,
+}
+
+impl Problem for Sample<'_> {
+    const NAME: &'static str = Direct::NAME;
+    type Output = Point;
+
+    fn evaluate<T: Endpoint>(&self, model: &Model<T>, scale: Scale) -> Attempt<Point> {
+        // Preserve the original binary64 samples, which can affect
+        // the shape of a small buffer. On its first retry the walk
+        // solver can often prove unique rounding of both coordinates.
+        let line = &self.line;
+        if T::BITS == 100 {
+            if let Some(p) = self
+                .spheroid
+                .local_walk(line.start, line.bearing, line.distance)
+            {
+                return Ok(p);
+            }
+        }
+        line.evaluate(model, scale).map(|(p, _)| p)
+    }
+}
+
+/// A long offset must stop before the cut, even if travelling past it
 /// would shorten the return distance by less than the public tolerance.
-pub(crate) struct Offset {
-    pub origin: Point,
-    pub bearing: f64,
-    pub radius: f64,
-    pub vertex: Point,
+struct Offset {
+    origin: Point,
+    bearing: f64,
+    radius: f64,
+    vertex: Point,
 }
 
 impl Problem for Offset {

@@ -42,6 +42,13 @@ class BenchmarkTests(unittest.TestCase):
             self.assertNotEqual(status(case, value, True), "ok")
         self.assertEqual(status(case, str(case.expected), True), "ok")
 
+    def test_formerly_exhausted_area_requires_the_reference_on_current_skarn(self):
+        case = self.cases["area/exhausted"]
+        self.assertEqual(status(case, "precision", True, previous=True), "expected_error")
+        self.assertEqual(status(case, str(case.expected), True), "ok")
+        for value in ("precision", "0", "6.1e-21"):
+            self.assertNotEqual(status(case, value, True), "ok")
+
     def test_error_paths_and_different_results_never_get_a_ratio(self):
         for key, a, b in [
             ("bearing/tie", "ambiguous", "19.3"),

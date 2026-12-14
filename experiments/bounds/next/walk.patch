@@ -1,0 +1,156 @@
+diff -ur a/src/geodesic/local/quadrature.rs b/src/geodesic/local/quadrature.rs
+--- a/src/geodesic/local/quadrature.rs
++++ b/src/geodesic/local/quadrature.rs
+@@ -81,31 +81,78 @@
+ }
+
+ impl Model {
+-    // The walk must round both coordinates unambiguously. Compensate
+-    // at each node to keep the radii small enough for that decision.
+-    pub(super) fn walk_integrals(&self, z: Ball, rate: Ball, arc: Ball) -> Option<(Ball, Ball)> {
+-        let a = arc.upper();
+-        if a > 0.125 {
++    // Research prototype. N is the reduced-latitude norm, so N*D(0)=1.
++    // Integrate corrections to N*D and I3'/I3'(0) that vanish at the
++    // start of the walk. See the accompanying derivation.
++    pub(super) fn walk_arc(
++        &self,
++        z: Ball,
++        rate: Ball,
++        norm: Ball,
++        target: Ball,
++    ) -> Option<(Ball, Ball)> {
++        if self.f.value == 0. {
++            return Some((target, target));
++        }
++        let goal = target * norm;
++        let e = self.ep2 * (norm * norm);
++        let q = self.b.div(norm + self.b)?;
++        let u = f64::EPSILON * 0.5;
++        if z.radius() + rate.radius() > 4. * u
++            || q.radius() > 2. * u
++            || e.upper() > 0.043
++            || e.radius() > u
++        {
+             return None;
+         }
+-        if self.f.value == 0. {
+-            return Some((arc, arc));
++        let a = rate.value * rate.value - z.value * z.value;
++        let b = 2. * z.value * rate.value;
++        let correction = |v: f64| {
++            let (s, c) = small_rotation(v);
++            let x = e.value * (s * (a * s + b * c));
++            x / (1. + (1. + x).sqrt())
++        };
++        let drift = |d: f64| -q.value * d / (1. + q.value * d);
++
++        // Only a proposal. Verify the residual and both requested
++        // coordinates before accepting the result.
++        let init = goal.value;
++        let t = if init < 0.0005 {
++            init * (1. - correction(0.5 * init))
++        } else {
++            let d = correction(TWO[0].0 * init) + correction(TWO[1].0 * init);
++            init * (1. - 0.5 * d / (1. + correction(init)))
++        };
++        if !(0.0..0.125).contains(&t) {
++            return None;
+         }
+-        let rule = Rule::for_arc(a);
+-        let tail = rule.tail(a, self.ep2.upper());
+-        let (mut u, mut v) = (exact(0.), exact(0.));
+-        for &(t, w) in rule.nodes() {
+-            let arg = arc * exact(t).widen(1e-16);
+-            let (s, c) = small_rotation(arg.value);
+-            let err = arg.radius() + 5e-16;
+-            let h = z * exact(c).widen(err) + rate * exact(s).widen(err);
+-            let x = self.ep2 * h * h;
+-            let d = x.div(ONE + (ONE + x).sqrt()?)?;
+-            let weight = exact(w).widen(1e-16);
+-            u = u + weight * d;
+-            v = v - weight * (self.b * d).div(ONE + self.b * (ONE + d))?;
++
++        let rule = Rule::for_arc(t);
++        let mut mu = 0.;
++        let mut nu = 0.;
++        for &(v, w) in rule.nodes() {
++            let d = correction(t * v);
++            mu += w * d;
++            nu += w * drift(d);
+         }
+-        Some((arc * (ONE + u.widen(tail)), arc * (ONE + v.widen(tail))))
++        let amp = b.abs() + t + 1e-12;
++        let inputs = (rate.value.abs() + t) * z.radius() + (z.value.abs() + t) * rate.radius();
++        let error = t * ((8. * u * amp + 0.6 * inputs) * e.upper() + 0.4 * amp * e.radius())
++            + 1.03 * rule.tail(t, self.ep2.upper());
++        let trial = exact(t);
++        let residual = (trial - goal) + trial * exact(mu).widen(error);
++        let d = correction(t);
++        let step = exact(residual.value / (1. + d))
++            .widen(1.02 * residual.radius() + 6. * u * residual.upper());
++        let slope_error = t * (24. * u * e.upper() + e.radius());
++
++        // Taylor remainders after the last Newton correction.
++        let r2 = residual.upper() * residual.upper();
++        let theta = (trial - step).widen(0.015 * r2);
++        let advance = trial * (ONE + exact(nu).widen(error))
++            - step * (ONE + exact(drift(d)).widen(slope_error));
++        let initial = (ONE + self.b) * (ONE - q);
++        Some((theta, initial * advance.widen(0.025 * r2)))
+     }
+
+     // Inverses need a bounded length and direction. A common analytical
+diff -ur a/src/geodesic/local.rs b/src/geodesic/local.rs
+--- a/src/geodesic/local.rs
++++ b/src/geodesic/local.rs
+@@ -202,15 +202,4 @@
+         guess
+     }
+-
+-    fn arc_guess(&self, z: f64, rate: f64, target: f64) -> f64 {
+-        let e = self.ep2.value;
+-        let mut t = target / (1. + e * z * z).sqrt();
+-        for _ in 0..2 {
+-            let (s, c) = small_rotation(t);
+-            let h = z * c + rate * s;
+-            t -= (self.estimate(z, rate, t, |d| d - 1.) - target) / (1. + e * h * h).sqrt();
+-        }
+-        t
+-    }
+ }
+
+@@ -462,29 +451,12 @@
+         let (dm, de) = libm::frexp(distance);
+         let m = Model::new(self.flattening())?;
+         let target = exact(libm::scalbn(dm, de - ae)).div(exact(am) * m.b)?;
+-        let (p, _) = m.latitude(start.latitude, rotation)?;
++        let (p, norm) = m.latitude(start.latitude, rotation)?;
+         let heading = rotation(radians(exact(bearing % 360.))?)?;
+         let rate = p.cos * heading.cos;
+-        let t = m.arc_guess(p.sin.value, rate.value, target.value);
+-        if !(0.0..0.125).contains(&t) {
+-            return None;
+-        }
+-        let arc = exact(t);
+-        let (i1, i3) = m.walk_integrals(p.sin, rate, arc)?;
+-        let trial = rotation(arc)?;
+-        let h = p.sin * trial.cos + rate * trial.sin;
+-        let d = (ONE + m.ep2 * h * h).sqrt()?;
+-        let residual = i1 - target;
+-        let step = residual.div(d)?;
+-        let r = residual.upper();
+-        // One bounded Newton step corrects both integrals. The slope of
+-        // I₁ exceeds 0.97 and both second derivatives are below 0.03.
+-        let allowance = r * r;
+-        let a = rotation((arc - step).widen(allowance))?;
+-        let drift = m.f
+-            * p.cos
+-            * heading.sin
+-            * (i3 - step * (ONE + m.b).div(ONE + m.b * d)?).widen(allowance);
++        let (angle, i3) = m.walk_arc(p.sin, rate, norm, target)?;
++        let a = rotation(angle)?;
++        let drift = m.f * p.cos * heading.sin * i3;
+         let north = heading.cos * a.sin;
+         let x = p.cos * a.cos - p.sin * north;
+         let y = heading.sin * a.sin;

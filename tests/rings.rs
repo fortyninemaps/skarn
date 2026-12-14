@@ -339,3 +339,42 @@ fn shallow_joins_in_a_buffer_do_not_leave_gaps() {
     assert_eq!(corridor.rings().len(), 1);
     assert!(s.contains(&corridor, line[11]).unwrap());
 }
+
+#[test]
+fn concave_strip_counts_each_meridian_crossing_once() {
+    // The meridians through the notch also contain vertical sides.
+    // The ring has two equally western vertices and crosses the date line.
+    let mut vertices = [
+        p(178., -2.),
+        p(-178., -2.),
+        p(-178., 2.),
+        p(-179., 2.),
+        p(-179., -0.5),
+        p(180., -0.5),
+        p(180., 2.),
+        p(178., 2.),
+    ];
+    for f in [-0.02, 0., 1. / 298.257223563, 0.02] {
+        let s = Spheroid::new(1., f).unwrap();
+        for _ in 0..vertices.len() {
+            let r = Ring::new(vertices).unwrap();
+            assert_eq!(s.orientation(&r), Ok(Orientation::CounterClockwise));
+            let complement = r.reversed();
+            assert_eq!(s.orientation(&complement), Ok(Orientation::Clockwise));
+            for (q, inside) in [
+                (p(180., -1.), true),
+                (p(-179., -1.), true),
+                (p(-179.5, 0.), false),
+                (p(180., 3.), false),
+                (p(90., -90.), false),
+                (p(-90., 90.), false),
+            ] {
+                assert_eq!(s.contains(&r, q), Ok(inside));
+                assert_eq!(s.contains(&complement, q), Ok(!inside));
+            }
+            assert_eq!(s.contains(&r, p(180., 0.)), Ok(false));
+            assert_eq!(s.covers(&r, p(180., 0.)), Ok(true));
+            vertices.rotate_left(1);
+        }
+    }
+}

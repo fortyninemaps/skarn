@@ -118,6 +118,31 @@ struct State<T> {
     tangent: Vector<T>,
 }
 
+#[derive(Clone, Copy)]
+enum Parameter {
+    AuxiliaryArc,
+    Distance,
+}
+
+// Only trial positions can use auxiliary radians. Root enclosure and
+// split ordering always use physical distance.
+struct Sample<T> {
+    state: State<T>,
+    station: I<T>,
+    arc_speed: Option<I<T>>,
+}
+
+impl<T: Endpoint> Sample<T> {
+    fn step(&self, trial: &I<T>, ds: &I<T>, length: &I<T>) -> Attempt<I<T>> {
+        let (next, limit) = match &self.arc_speed {
+            // ds/dσ > 0.979, hence the end is before 1.03 times length.
+            Some(speed) => (trial.add(&ds.div(speed)?), length.times(1.03)),
+            None => (trial.add(ds), length.clone()),
+        };
+        Ok(next.max(&I::from(0.)).min(&limit).center())
+    }
+}
+
 impl<'a, T: Endpoint> Frame<'a, T> {
     fn new(model: &'a Model<T>, e: Segment) -> Attempt<Self> {
         let (length, heading) = direction(model, e.start, e.end)?;
@@ -134,11 +159,40 @@ impl<'a, T: Endpoint> Frame<'a, T> {
         })
     }
 
+    fn at(&self, s: &I<T>) -> Attempt<State<T>> {
+        let (arc, drift) = self.line.advance(s)?;
+        self.state(arc, drift)
+    }
+
+    fn sample(&self, parameter: Parameter, trial: &I<T>) -> Attempt<Sample<T>> {
+        if let Parameter::Distance = parameter {
+            return Ok(Sample {
+                state: self.at(trial)?,
+                station: trial.clone(),
+                arc_speed: None,
+            });
+        }
+        let sigma = trial;
+        let arc = Angle::radians(sigma)?;
+        let path = self.line.path(sigma, &arc)?;
+        let station = self.model.b.mul(&path.integrals.i1);
+        let speed = self.model.b.mul(&path.d2);
+        let drift = self
+            .model
+            .f
+            .mul(&self.line.sin_alpha0)
+            .mul(&path.integrals.i3);
+        Ok(Sample {
+            state: self.state(arc, drift)?,
+            station,
+            arc_speed: Some(speed),
+        })
+    }
+
     // Rotate the auxiliary great circle through sigma, subtract the
     // longitude drift, then scale z by b. Differentiate in this frame
     // before dividing by ds/dsigma = w. No singularity at a pole.
-    fn at(&self, s: &I<T>) -> Attempt<State<T>> {
-        let (arc, drift) = self.line.advance(s)?;
+    fn state(&self, arc: Angle<T>, drift: I<T>) -> Attempt<State<T>> {
         let u = Angle::radians(&drift)?;
         let c = self
             .lambda
@@ -347,6 +401,21 @@ impl Problem for Crossing {
     const NAME: &'static str = "geodesic intersection";
     type Output = (Point, bool);
     fn evaluate<T: Endpoint>(&self, model: &Model<T>, _: Scale) -> Attempt<Self::Output> {
+        // A binary64 interval can certify a binary64 coordinate only
+        // if its endpoints coincide. If one edge lies strictly in a
+        // hemisphere, the crossing latitude cannot be fixed to zero
+        // by symmetry. Start that projection with guard digits.
+        if T::BITS == 53
+            && [self.0, self.1].iter().any(|e| {
+                let (a, b) = (e.start.latitude, e.end.latitude);
+                (a > 0. && b > 0.) || (a < 0. && b < 0.)
+            })
+        {
+            return Err(Failure::Retry("intersection coordinate rounding"));
+        }
+        if let Some(result) = self.symmetric(model) {
+            return Ok(result);
+        }
         self.root(model).map(|(point, _, left)| (point, left))
     }
 }
@@ -391,25 +460,88 @@ impl Problem for CutOrder {
 }
 
 impl Crossing {
+    // Contact has already proved a transverse interior crossing. When
+    // reflection in a meridian swaps the other segment's endpoints,
+    // uniqueness places its latitude extremum on that meridian.
+    fn symmetric<T: Endpoint>(&self, model: &Model<T>) -> Option<(Point, bool)> {
+        let (g, meridian, graph_first) = if self.0.start.longitude == self.0.end.longitude {
+            (self.1, self.0, false)
+        } else {
+            (self.0, self.1, true)
+        };
+        let latitude = g.start.latitude;
+        let longitude = meridian.start.longitude;
+        if latitude != g.end.latitude || longitude != meridian.end.longitude {
+            return None;
+        }
+        let half = longitude_delta(g.start.longitude, longitude);
+        if half.high == 0.
+            || half.high.abs() > 89.
+            || half != longitude_delta(longitude, g.end.longitude)
+        {
+            return None;
+        }
+        let north = meridian.start.latitude < meridian.end.latitude;
+        let meridian_goes_left = (half.high > 0.) == north;
+        let left = meridian_goes_left == graph_first;
+        if latitude == 0. {
+            return Some((
+                Point {
+                    longitude,
+                    latitude,
+                },
+                left,
+            ));
+        }
+
+        // Clairaut gives cos β_max = cos β₁ |sin α₁|. Compute the
+        // complementary sine directly for nearly equatorial crossings.
+        let (_, h) = direction(model, g.start, g.end).ok()?;
+        let (beta, _) = model.reduced_latitude(latitude).ok()?;
+        let y = beta
+            .sin
+            .square()
+            .add(&beta.cos.mul(&h.cos).square())
+            .sqrt()
+            .ok()?;
+        let x = beta.cos.mul(&h.sin.abs()).mul(&model.b);
+        let (lo, hi) = atan2_degrees(&y, &x).ok()?.scaled_endpoints(0);
+        (lo == hi && lo < 90.).then_some((
+            Point {
+                longitude,
+                latitude: lo.copysign(latitude),
+            },
+            left,
+        ))
+    }
+
     fn root<T: Endpoint>(&self, model: &Model<T>) -> Attempt<(Point, I<T>, bool)> {
         let a = Frame::new(model, self.0)?;
         let b = Frame::new(model, self.1)?;
+        // Very shallow crossings and roots near an endpoint can
+        // converge from only one of the two sets of trial stations.
+        match self.iterate(&a, &b, Parameter::AuxiliaryArc) {
+            Err(Failure::Retry(_)) => self.iterate(&a, &b, Parameter::Distance),
+            result => result,
+        }
+    }
+
+    fn iterate<T: Endpoint>(
+        &self,
+        a: &Frame<T>,
+        b: &Frame<T>,
+        parameter: Parameter,
+    ) -> Attempt<(Point, I<T>, bool)> {
         let mut s = a.length.over(2).center();
         let mut t = b.length.over(2).center();
         for iteration in 0..18 {
-            let (u, v) = (a.at(&s)?, b.at(&t)?);
+            let p = a.sample(parameter, &s)?;
+            let q = b.sample(parameter, &t)?;
+            let (u, v) = (&p.state, &q.state);
             if iteration == 0 && a.length.midpoint().max(b.length.midpoint()) > 0.25 {
-                let [ds, dt] = seed(&u, &v);
-                s = s
-                    .add(&I::from(ds))
-                    .max(&I::from(0.))
-                    .min(&a.length)
-                    .center();
-                t = t
-                    .add(&I::from(dt))
-                    .max(&I::from(0.))
-                    .min(&b.length)
-                    .center();
+                let [ds, dt] = seed(u, v);
+                s = p.step(&s, &I::from(ds), &a.length)?;
+                t = q.step(&t, &I::from(dt), &b.length)?;
                 continue;
             }
             let axis = (0..3)
@@ -418,7 +550,7 @@ impl Crossing {
                     size(i).total_cmp(&size(j))
                 })
                 .unwrap();
-            let [ds, dt] = correction(&u, &v, axis, 0.)?;
+            let [ds, dt] = correction(u, v, axis, 0.)?;
             let radius = (4. * ds.abs().midpoint().max(dt.abs().midpoint()))
                 .max(libm::scalbn(1., 2 - T::BITS as i32));
             if radius < 1e-6 {
@@ -429,19 +561,25 @@ impl Crossing {
                 let x = u.p[axis].widen(&r);
                 let y = v.p[axis].widen(&r);
                 if x.mul(&y).positive() {
-                    if let Ok([dx, dy]) = correction(&u, &v, axis, radius) {
+                    if let Ok([dx, dy]) = correction(u, v, axis, radius) {
                         let interior = |p: &I<T>, d: &I<T>, len: &I<T>| {
                             let value = p.add(d);
                             d.abs().below(&r) && value.positive() && value.below(len)
                         };
-                        if interior(&s, &dx, &a.length) && interior(&t, &dy, &b.length) {
-                            match u.project(&dx, model, self) {
-                                Ok(p) => {
+                        if interior(&p.station, &dx, &a.length)
+                            && interior(&q.station, &dy, &b.length)
+                        {
+                            match u.project(&dx, a.model, self) {
+                                Ok(point) => {
                                     // The interval Jacobian is nonsingular throughout
                                     // this box. Its sign and the chart hemisphere give
                                     // the side the second arc enters at the crossing.
                                     let det = determinant(&u.tangent, &v.tangent, axis);
-                                    return Ok((p, s.add(&dx), det.positive() == x.positive()));
+                                    return Ok((
+                                        point,
+                                        p.station.add(&dx),
+                                        det.positive() == x.positive(),
+                                    ));
                                 }
                                 Err(e) if radius < 1e-60 => return Err(e),
                                 _ => (),
@@ -450,8 +588,8 @@ impl Crossing {
                     }
                 }
             }
-            let next_s = s.add(&ds).max(&I::from(0.)).min(&a.length).center();
-            let next_t = t.add(&dt).max(&I::from(0.)).min(&b.length).center();
+            let next_s = p.step(&s, &ds, &a.length)?;
+            let next_t = q.step(&t, &dt, &b.length)?;
             if s.encloses(&next_s) && t.encloses(&next_t) {
                 break;
             }
@@ -459,5 +597,33 @@ impl Crossing {
             t = next_t;
         }
         Err(Failure::Retry("interior crossing enclosure"))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::{Spheroid, segment::Contact};
+
+    #[test]
+    fn shallow_crossing_can_require_distance_parameterisation() {
+        let s = Spheroid::new(1., -0.02).unwrap();
+        let p = |x, y| Point::new(x, y).unwrap();
+        let a = s
+            .segment(
+                p(-18.657809437077645, 3.788505758630373),
+                p(117.4487666480616, 38.76370938045958),
+            )
+            .unwrap();
+        let b = s
+            .segment(
+                p(-17.26880182430699, 5.4073596268377315),
+                p(117.1713703611585, 38.91008826274409),
+            )
+            .unwrap();
+        assert!(matches!(a.contact(&s, b), Ok(Contact::Crossing)));
+        let point = p(113.1107504074225, 40.92024944715036);
+        assert_eq!(s.solve(Crossing(a, b)), Ok((point, false)));
+        assert_eq!(s.solve(Crossing(b, a)), Ok((point, true)));
     }
 }

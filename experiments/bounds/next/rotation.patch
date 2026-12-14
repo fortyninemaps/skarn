@@ -1,0 +1,117 @@
+--- a/src/geodesic/local.rs
++++ b/src/geodesic/local.rs
+@@ -66,42 +66,29 @@
+
+ #[cfg_attr(not(debug_assertions), inline(always))]
+ fn rotate<T: Lanes>(angle: Ball<T>) -> Option<Rotation<T>> {
+-    let k = T::from_fn(|i| (angle.value.lane(i) / std::f64::consts::FRAC_PI_2).round());
+-    let mut x = angle - Ball::exact(k * 0.5) * Ball::splat(Ball::PI);
+-    let limit = x.upper();
+-    x.value = x
++    const N: usize = 128;
++    let k = T::from_fn(|i| (angle.value.lane(i) * (N as f64 / std::f64::consts::PI)).round());
++    let mut d = angle - Ball::exact(k * (1. / N as f64)) * Ball::splat(Ball::PI);
++    let limit = d.upper();
++    d.value = d
+         .value
+-        .checked(|i| (-7.0..7.0).contains(&angle.value.lane(i)) && limit.lane(i) < 0.8)?;
+-    let degree = |x| {
+-        if x < 0.001 {
+-            3
+-        } else if x < 0.13 {
+-            7
+-        } else {
+-            11
+-        }
+-    };
+-    let (sin, cos) = by_order(
+-        limit,
+-        degree,
+-        #[cfg_attr(not(debug_assertions), inline(always))]
+-        |n| Some(series(x, n)),
+-    )?;
+-    let component = |sin: Ball<T>, cos: Ball<T>| {
+-        Ball::from_fn(
+-            #[cfg_attr(not(debug_assertions), inline(always))]
+-            |i| match (k.lane(i) as i32).rem_euclid(4) {
+-                0 => sin.lane(i),
+-                1 => cos.lane(i),
+-                2 => -sin.lane(i),
+-                _ => -cos.lane(i),
+-            },
+-        )
+-    };
+-    Some(Rotation {
+-        sin: component(sin, cos),
+-        cos: component(cos, -sin),
+-    })
++        .checked(|i| limit.lane(i) <= 0.0125 && k.lane(i).abs() <= 300.)?;
++    let at = |i| crate::numeric::ball::ROTATIONS[(k.lane(i) as i32 as usize) & (2 * N - 1)];
++    let u = Ball::from_fn(|i| at(i).0);
++    let v = Ball::from_fn(|i| at(i).1);
++    let h = d.value;
++    let q = h * h;
++    let ds = q
++        * h
++        * (T::splat(-1. / 6.)
++            + q * (T::splat(1. / 120.) + q * (T::splat(-1. / 5040.) + q * (1. / 362880.))));
++    let dc = q
++        * (T::splat(-1. / 2.)
++            + q * (T::splat(1. / 24.) + q * (T::splat(-1. / 720.) + q * (1. / 40320.))));
++    let bound = limit * d.radius() + q * 2e-15;
++    let sin = u + v * d + Ball::exact(v.value * ds + u.value * dc).widen(bound);
++    let cos = v - u * d + Ball::exact(v.value * dc - u.value * ds).widen(bound);
++    Some(Rotation { sin, cos })
+ }
+
+ // The library angle is a proposal modulo a turn. Verify the quadrant
+@@ -212,49 +199,6 @@
+         }
+         t
+     }
+-}
+-
+-// Factorials through 22! are exactly representable.
+-#[cfg_attr(not(debug_assertions), inline(always))]
+-fn series<T: Lanes>(x: Ball<T>, n: usize) -> (Ball<T>, Ball<T>) {
+-    use std::sync::LazyLock;
+-    static TERMS: LazyLock<[(Ball, Ball); 11]> = LazyLock::new(|| {
+-        let mut factorial: f64 = 1.;
+-        std::array::from_fn(|i| {
+-            let j = 2. * (i + 1) as f64;
+-            factorial *= -(j - 1.) * j;
+-            let c = exact(factorial.signum())
+-                .div(exact(factorial.abs()))
+-                .unwrap();
+-            (c.div(exact(j + 1.)).unwrap(), c)
+-        })
+-    });
+-    let xx = x * x;
+-    let terms = &TERMS[..n];
+-    let full = if n == 11 {
+-        4
+-    } else if n == 7 {
+-        2
+-    } else {
+-        1
+-    };
+-    // Bound the small high-order polynomial in binary64. Its leading
+-    // cosine coefficient bounds both derivatives on |xx| ≤ 1.
+-    let (mut u, mut v) = (T::splat(0.), T::splat(0.));
+-    for &(a, b) in terms[full..].iter().rev() {
+-        u = T::splat(a.value) + xx.value * u;
+-        v = T::splat(b.value) + xx.value * v;
+-    }
+-    let magnitude = terms[full].1.upper();
+-    let padding = (xx.radius() + 1e-14) * magnitude;
+-    let (mut s, mut c) = (Ball::exact(u).widen(padding), Ball::exact(v).widen(padding));
+-    for &(a, b) in terms[..full].iter().rev() {
+-        s = Ball::splat(a) + xx * s;
+-        c = Ball::splat(b) + xx * c;
+-    }
+-    let err = T::splat(1e-24);
+-    let one = Ball::splat(ONE);
+-    (x * (one + xx * s).widen(err), (one + xx * c).widen(err))
+ }
+
+ // At quadrature nodes |x| < 0.126. Allow 5e-16 per component.

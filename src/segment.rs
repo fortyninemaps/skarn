@@ -150,11 +150,65 @@ impl Graph {
             // Half-turn symmetry about this equatorial point.
             return Ok(cmp(0.));
         }
+        if let Some(order) = self.compare_short(lat, left.high, right.high) {
+            return Ok(order);
+        }
         if left.high <= right.high {
             s.solve(Side(a, b, p))
         } else {
             s.solve(Side(b, a, p)).map(Ordering::reverse)
         }
+    }
+
+    // On the auxiliary sphere tan(latitude) interpolates with sine
+    // weights. Bound those weights directly from geodetic longitude,
+    // without finding either heading. See ALGO.md for the constants.
+    fn compare_short(self, lat: f64, left: f64, right: f64) -> Option<Ordering> {
+        let span = left + right;
+        if span > 20.
+            || (lat - self.west.latitude).abs() > 20.
+            || (lat - self.east.latitude).abs() > 20.
+        {
+            return None;
+        }
+        // Bound sin(lat - y) cos(lat)/cos(y) times the sine of the
+        // opposite auxiliary longitude span, in square degrees.
+        let term = |y: f64, d: f64| {
+            let scaled = (lat - y) * d;
+            let ratio = (90. - lat.abs()) / (90. - y.abs());
+            let a = scaled * (0.92 * ratio.min(1.));
+            let b = scaled * (1.03 * ratio.max(1.));
+            (a.min(b), a.max(b))
+        };
+        let (lo1, hi1) = term(self.west.latitude, right);
+        let (lo2, hi2) = term(self.east.latitude, left);
+        let bow = 0.005 * left * right * span;
+        let upper = if lat > 0. { bow } else { 0. };
+        let lower = if lat < 0. { -bow } else { 0. };
+        if lo1 + lo2 > upper + 1e-200 {
+            Some(Greater)
+        } else if hi1 + hi2 < lower - 1e-200 {
+            Some(Less)
+        } else {
+            None
+        }
+    }
+
+    // Two unique shortest arcs from the same vertex cannot meet
+    // again unless they coincide. Order their initial headings by
+    // comparing latitudes at the far end of their common interval.
+    fn heading_order(self, s: &Spheroid, other: Self, east: bool) -> Option<Ordering> {
+        let (a, b) = if east {
+            (self.east, other.east)
+        } else {
+            (self.west, other.west)
+        };
+        let order = if self.contains(b.longitude) {
+            self.compare(s, b).ok()?
+        } else {
+            other.compare(s, a).ok()?.reverse()
+        };
+        Some(if east { order } else { order.reverse() })
     }
 
     fn contact(self, s: &Spheroid, other: Self) -> Result<Contact, Error> {
@@ -219,6 +273,39 @@ impl Graph {
 
 fn between(x: f64, a: f64, b: f64) -> bool {
     x >= a.min(b) && x <= a.max(b)
+}
+
+// Initial directions in clockwise order from north at a nonpolar
+// vertex. Clairaut's constant keeps an eastgoing arc eastgoing.
+#[derive(Clone, Copy)]
+enum Ray {
+    North,
+    East(Graph),
+    South,
+    West(Graph),
+}
+
+impl Ray {
+    fn new(edge: Segment) -> Self {
+        debug_assert!(edge.start.latitude.abs() != 90.);
+        match edge.graph() {
+            Some(g) if g.west == edge.start => Self::East(g),
+            Some(g) => Self::West(g),
+            None if edge.pole().unwrap_or(edge.end).latitude > edge.start.latitude => Self::North,
+            None => Self::South,
+        }
+    }
+
+    fn compare(self, s: &Spheroid, other: Self) -> Option<Ordering> {
+        use Ray::*;
+        match (self, other) {
+            (East(a), East(b)) => a.heading_order(s, b, true),
+            (West(a), West(b)) => a.heading_order(s, b, false),
+            (North, North) | (South, South) => Some(Equal),
+            (North, _) | (_, West(_)) | (East(_), South) => Some(Less),
+            _ => Some(Greater),
+        }
+    }
 }
 
 impl Segment {
@@ -288,6 +375,34 @@ impl Segment {
             }
         }
         Contact::Disjoint
+    }
+
+    // Compare the two eastgoing arcs at the westernmost vertex of a
+    // ring. A meridian there is an extreme heading in the same order.
+    pub(crate) fn west_corner(self, s: &Spheroid, incoming: Self) -> Option<Ordering> {
+        let back = Self {
+            start: incoming.end,
+            end: incoming.start,
+            ..incoming
+        };
+        Ray::new(self).compare(s, Ray::new(back))
+    }
+
+    // Count intersections with the southward meridian at p. Include
+    // western endpoints only. This is the limit from the east even
+    // at a shared vertex or along a meridional edge.
+    pub(crate) fn crosses_south(self, s: &Spheroid, p: Point, above: Option<bool>) -> Option<bool> {
+        let Some(g) = self.graph() else {
+            return Some(false);
+        };
+        if p.longitude == g.east.longitude || !g.contains(p.longitude) {
+            return Some(false);
+        }
+        above.or_else(|| match g.compare(s, p).ok()? {
+            Greater => Some(true),
+            Less => Some(false),
+            Equal => None,
+        })
     }
 
     /// Sort incidences along the parent by a strictly monotone coordinate.
@@ -440,6 +555,19 @@ impl Spheroid {
         a: Point,
         b: Point,
     ) -> Result<bool, Error> {
+        if p.latitude.abs() != 90. {
+            // A long segment can require more precision to construct
+            // than the original tangent test needs to decide a turn.
+            let ray = |q| self.segment(p, q).map(Ray::new);
+            if let [Ok(r), Ok(u), Ok(v)] = [reference, a, b].map(ray) {
+                // A cyclically increasing triple has exactly one descent.
+                // Leave ties and inconclusive orders to the tangent test.
+                let order = [r.compare(self, u), u.compare(self, v), v.compare(self, r)];
+                if order.iter().all(|x| matches!(x, Some(Less | Greater))) {
+                    return Ok(order.into_iter().filter(|x| *x == Some(Greater)).count() == 1);
+                }
+            }
+        }
         self.solve(Turn(p, reference, a, b))
     }
 
@@ -472,6 +600,37 @@ impl Spheroid {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn short_graph_orders_agree_with_interval_tangents() {
+        let p = |x, y| Point::new(x, y).unwrap();
+        for f in [-0.02, 0., 1. / 298.257223563, 0.02] {
+            let s = Spheroid::new(1., f).unwrap();
+            for (y, z, q) in [
+                (-11., 4., -1.),
+                (78., 89.9, 71.),
+                (-89.9, -78., -71.),
+                (2., 6., 12.),
+                (1e-12, -1e-12, 0.12),
+            ] {
+                let (a, b) = (p(177., y), p(-175., z));
+                let graph = s.segment(a, b).unwrap().graph().unwrap();
+                let query = p(180., q);
+                let order = graph.compare_short(q, 3., 5.).unwrap();
+                assert_eq!(s.solve(Side(a, b, query)), Ok(order));
+                let c = p(177., 90.);
+                for (r, u, v) in [(c, b, query), (query, b, c), (b, c, query)] {
+                    assert_eq!(s.clockwise_first(a, r, u, v), s.solve(Turn(a, r, u, v)));
+                }
+            }
+        }
+        let graph = Graph {
+            west: p(-1., -1.),
+            east: p(1., 1.),
+        };
+        assert_eq!(graph.compare_short(0., 1., 1.), None);
+        assert_eq!(graph.compare_short(1e-240, 1e-240, 1e-240), None);
+    }
 
     #[test]
     fn splitting_keeps_the_original_line_and_forward_tangent() {

@@ -143,12 +143,10 @@ impl Model {
     }
 
     #[cfg_attr(not(debug_assertions), inline(always))]
-    fn latitude<T: Lanes>(
+    fn reduced_latitude<T: Lanes>(
         &self,
-        phi: T,
-        rotate: impl Fn(Ball<T>) -> Option<Rotation<T>>,
+        Rotation { sin, cos }: Rotation<T>,
     ) -> Option<(Rotation<T>, Ball<T>)> {
-        let Rotation { sin, cos } = rotate(radians(Ball::exact(phi))?)?;
         let y = Ball::splat(self.b) * sin;
         let norm = (cos * cos + y * y).sqrt()?;
         Some((
@@ -160,45 +158,74 @@ impl Model {
         ))
     }
 
-    // These inexpensive estimates only select trial points. Neither
-    // their accuracy nor their convergence is assumed.
-    fn estimate_i3(&self, z: f64, rate: f64, arc: f64) -> f64 {
-        let rule = Rule::for_arc(arc).nodes();
-        let mut sum = 0.;
-        for &(t, w) in rule {
-            let (s, c) = small_rotation(t * arc);
-            let h = z * c + rate * s;
-            let d = (1. + self.ep2.value * h * h).sqrt();
-            sum += w * (self.b.value * (1. - d) / (1. + self.b.value * d));
+    // Solve only for a proposal. The residual check below remains
+    // independent of the series and this quadrature.
+    fn longitude_guess(
+        &self,
+        (sin1, cos1): (f64, f64),
+        (sin2, cos2): (f64, f64),
+        target: f64,
+    ) -> f64 {
+        if self.f.value == 0. || target == 0. {
+            return 0.;
         }
-        arc * (1. + sum)
-    }
+        let c = self.b.value;
+        let e2 = self.f.value * (2. - self.f.value);
+        let b = cos1 * cos2;
+        let m = (sin1 + sin2) * 0.5;
+        let n = (sin2 - sin1) * 0.5;
+        let dc = (cos2 - cos1) * 0.5;
+        let g0 = n * n + dc * dc;
 
-    fn longitude_guess(&self, p: Rotation, q: Rotation, meridian: f64, target: f64) -> f64 {
-        let mut t = target;
-        let cc = p.cos.value * q.cos.value;
-        let mut guess = 0.;
-        for _ in 0..4 {
-            let (s, c) = if t.abs() < 0.14 {
-                small_rotation(t)
-            } else {
-                t.sin_cos()
-            };
-            let east = q.cos.value * s;
-            let north = meridian + p.sin.value * q.cos.value * s * s / (1. + c);
-            let norm = (east * east + north * north).sqrt();
-            let arc = norm.asin();
-            let rate = p.cos.value * north / norm;
-            let integral = self.estimate_i3(p.sin.value, rate, arc);
-            guess = self.f.value * cc * s * (integral / norm);
-            let residual = t - target - guess;
-            let next = t - residual / (1. - self.f.value * cc);
-            if t == next {
-                break;
-            }
-            t = next;
+        // Expand the longitude integral about the mean endpoint height.
+        // g is the squared half chord of the auxiliary arc.
+        let d = (c * c + e2 * m * m).sqrt();
+        let a = e2 * b / (1. + d);
+        let t0 = target / (1. - a);
+        let h1 = -e2 / (2. * d * (1. + d));
+        let h2 = h1 * h1 * (1. + 3. * d) / d;
+        let tt = t0 * t0;
+        let g = g0 + b * tt * (0.25 - tt / 48.);
+        let avg = 1.
+            + (2. * g * (1. + h1 * m * m) + n * n * (h1 + 2. * h2 * m * m)) / 3.
+            + (8. / 15.) * g * g;
+        let k = a * (1. - tt * (1. / 6. - tt / 120.)) * avg;
+        let guess = target * k / (1. - k);
+        let t = target + guess;
+        if t.abs() < 0.0016 && g0 < 6.4e-7 {
+            return guess;
         }
-        guess
+
+        // One Newton step along the great-circle chord. At chord
+        // fraction v, h is the reciprocal squared length of the
+        // interpolated vector. No auxiliary arc or bearing is needed.
+        let (sin, cos) = if t.abs() <= 0.14 {
+            small_rotation(t)
+        } else {
+            t.sin_cos()
+        };
+        let g = g0 + b * 0.5 * (1. - cos);
+        let rule = if g < 1e-5 {
+            Rule::Three
+        } else if g < 0.0005 {
+            Rule::Four
+        } else {
+            Rule::Five
+        };
+        let mut mean = 0.;
+        let mut slope = 0.;
+        for &(v, w) in rule.nodes() {
+            let u = 4. * v * (1. - v);
+            let z = m + n * (2. * v - 1.);
+            let h = 1. / (1. - g * u);
+            let y = e2 * z * z * h;
+            let d = (c * c + y).sqrt();
+            let weight = w * h / (1. + d);
+            mean += weight;
+            slope += weight * u * h * (1. - y / (2. * d * (1. + d)));
+        }
+        let v = e2 * b;
+        guess + (v * sin * mean - guess) / (1. - v * (cos * mean + 0.5 * b * sin * sin * slope))
     }
 }
 
@@ -329,7 +356,6 @@ impl Solution {
 #[derive(Clone, Copy)]
 struct Input {
     start: f64,
-    end: f64,
     dl: Degrees,
     dp: Degrees,
 }
@@ -346,7 +372,6 @@ impl Input {
         }
         Some(Self {
             start: a.latitude,
-            end: b.latitude,
             dl,
             dp,
         })
@@ -367,35 +392,35 @@ impl Model {
         input: impl Fn(usize) -> Input,
         rotate: impl Fn(Ball<T>) -> Option<Rotation<T>> + Copy,
     ) -> Option<Solution<T>> {
-        let (p, np) = self.latitude(T::from_fn(|i| input(i).start), rotate)?;
-        let (q, nq) = self.latitude(T::from_fn(|i| input(i).end), rotate)?;
         let b = Ball::splat(self.b);
         let one = Ball::splat(ONE);
         let dp = Ball::exact(T::from_fn(|i| input(i).dp.high))
             + Ball::exact(T::from_fn(|i| input(i).dp.low));
         let dl = Ball::exact(T::from_fn(|i| input(i).dl.high))
             + Ball::exact(T::from_fn(|i| input(i).dl.low));
-        // sin(β₂−β₁) from the exact latitude difference avoids subtracting
-        // two nearly equal reduced latitudes.
-        let meridian = (b * small_steps(radians(dp)?).0).div(np * nq)?;
-        let target = radians(dl)?;
-        // Keep the low part of the target. Only the correction is
-        // proposed in binary64, so very short arcs retain their direction.
-        let at = |r: Rotation<T>, i| Rotation {
-            sin: r.sin.lane(i),
-            cos: r.cos.lane(i),
+
+        // Reuse the small rotation needed for the exact latitude
+        // difference to obtain the second geodetic latitude frame.
+        let (sin, versine) = small_steps(radians(dp)?);
+        let first = rotate(radians(Ball::exact(T::from_fn(|i| input(i).start)))?)?;
+        let second = Rotation {
+            sin: first.sin + (first.cos * sin - first.sin * versine),
+            cos: first.cos - (first.sin * sin + first.cos * versine),
         };
+        let (p, np) = self.reduced_latitude(first)?;
+        let y2 = b * second.sin;
+        let nq = (second.cos * second.cos + y2 * y2).sqrt()?;
+        let q_cos = second.cos.div(nq)?;
+        let meridian = (b * sin).div(np * nq)?;
+        let target = radians(dl)?;
+
+        // Only the proposal uses the second endpoint's reduced sine.
         let guess = T::from_fn(|i| {
-            if input(i).dl.high == 0. {
-                0.
-            } else {
-                self.longitude_guess(
-                    at(p, i),
-                    at(q, i),
-                    meridian.value.lane(i),
-                    target.value.lane(i),
-                )
-            }
+            self.longitude_guess(
+                (p.sin.value.lane(i), p.cos.value.lane(i)),
+                (y2.value.lane(i) / nq.value.lane(i), q_cos.value.lane(i)),
+                target.value.lane(i),
+            )
         });
         let mut t = target + Ball::exact(guess);
         let bound = t.upper();
@@ -413,8 +438,8 @@ impl Model {
                 }
             },
         )?;
-        let east = q.cos * sin;
-        let north = meridian + p.sin * q.cos * versine;
+        let east = q_cos * sin;
+        let north = meridian + p.sin * q_cos * versine;
         let (s, arc) = short_arc(east * east + north * north)?;
         let rate = (p.cos * north).div(s)?;
         let (i1, i3) = self.inverse_integrals(p.sin, rate, arc)?;
@@ -451,7 +476,7 @@ impl Spheroid {
         let (dm, de) = libm::frexp(distance);
         let m = Model::new(self.flattening())?;
         let target = exact(libm::scalbn(dm, de - ae)).div(exact(am) * m.b)?;
-        let (p, norm) = m.latitude(start.latitude, rotation)?;
+        let (p, norm) = m.reduced_latitude(rotation(radians(exact(start.latitude))?)?)?;
         let heading = rotation(radians(exact(bearing % 360.))?)?;
         let rate = p.cos * heading.cos;
         let (angle, i3) = m.walk_arc(p.sin, rate, norm, target)?;

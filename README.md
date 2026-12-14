@@ -231,10 +231,10 @@ arithmetic when necessary. The targets are 10⁻¹³ degrees for angles and
 distance or area. For distances this is about 3.6 nanometres per 1,000 km.
 An uncertain direction can still permit a reliable distance.
 
-In [independent checks](benchmarks/results/walks/README.md#accuracy)
+In [independent checks](benchmarks/results/identities/README.md#accuracy)
 on 8,000 walks and the corresponding inverse queries from 1 µm to
 740 km, the largest differences from 256-bit references were below
-2.10 × 10⁻¹⁶ in relative distance, 4.89 × 10⁻¹⁴ degrees in bearing
+2.06 × 10⁻¹⁶ in relative distance, 3.69 × 10⁻¹⁴ degrees in bearing
 and 1.92 × 10⁻¹⁴ degrees in destination coordinates. Separate queries
 can finish at different precisions and differ in the last bit from
 the corresponding part of `inverse`.
@@ -286,6 +286,8 @@ The [analytical bounds benchmarks](benchmarks/results/bounds/README.md)
 use `--with-vector` to compare against the vectorised solver at `e146574`.
 The [walk benchmarks](benchmarks/results/walks/README.md) use `--with-bounds`
 to compare against the solver before walk normalisation at `02fa29f`.
+The [analytical shortcuts](benchmarks/results/identities/README.md) use
+`--with-walk` to compare point, ring and buffer operations against `9027a4b`.
 
 ## Planned operations
 

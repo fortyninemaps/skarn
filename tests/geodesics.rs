@@ -604,3 +604,26 @@ fn a_bound_on_distance_does_not_establish_a_tie() {
     ));
     assert_eq!(s.bearing(a, tie), Err(Error::AmbiguousGeodesic));
 }
+
+#[test]
+fn inverse_across_the_chord_refinement_threshold() {
+    // Both sides of |t| = 0.0016 radians. The longitudes cross the date line.
+    // References use 256-bit elliptic integrals, with binary64 endpoint inputs.
+    let a = point(179.985, 34.);
+    #[rustfmt::skip]
+    let cases = [
+        (-0.02, -179.9222524730658, 8581.015587147844, 82.36286252915545),
+        (-0.02, -179.92188073949092, 8614.806260315734, 82.39278854358705),
+        (0.02, -179.9247677254812, 8449.430439738058, 82.56767190509598),
+        (0.02, -179.9244060730783, 8482.73415240181, 82.59681361330429),
+    ];
+    for (f, lon, distance, bearing) in cases {
+        let s = Spheroid::new(6_378_137., f).unwrap();
+        let b = point(lon, 34.01);
+        let (length, azimuth) = s.inverse(a, b).unwrap();
+        assert_close(length, distance, 16. * f64::EPSILON * distance);
+        assert_close(azimuth, bearing, 1e-13);
+        assert_eq!(s.distance(a, b), Ok(length));
+        assert_eq!(s.bearing(a, b), Ok(azimuth));
+    }
+}

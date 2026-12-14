@@ -74,6 +74,13 @@ arithmetic at each walk quadrature node.
 python benchmarks/run.py --with-bounds --cpu 1 --samples 11 --target-ms 12 --filter '^walk/'
 ```
 
+For the [analytical shortcuts](results/identities/README.md),
+`--with-walk` adds the solver at `9027a4b`, after walk normalisation.
+
+```sh
+python benchmarks/run.py --with-walk --cpu 1 --samples 9 --target-ms 8
+```
+
 Select an available logical CPU or omit `--cpu` to let the OS schedule
 workers. For a short run without historical revisions, use
 
@@ -176,14 +183,21 @@ failures and numerical differences remain visible. Only successful,
 matching pairs receive a `ratio`, calculated as Skarn time divided by
 historical time. Values above one mean Skarn took longer.
 
-With `--with-initial` or `--with-previous`, the selected native baseline
-must also pass Skarn's reference checks. The same tight numerical limits
-apply between the two native builds, including geometry summaries. An unexpected
+The selected native baseline must also pass Skarn's reference checks.
+The same tight numerical limits apply between the two native builds,
+including geometry summaries. An unexpected
 difference fails the run. `initial_comparison` records the outcome. For matching
 successes, `speedup` is **native baseline time divided by current time**. Values
 above one mean an improvement. The driver writes these comparisons to
 `speedups.md` alongside the historical comparison in `tables.md`.
 Expected errors have neither timing ratio.
+
+One input has a different expected result across revisions. The
+`area/exhausted` WGS84 triangle still has two sides of 10⁻¹⁵ degrees.
+Older native solvers can report insufficient precision. Current Skarn
+must return the positive [384-bit reference](../experiments/identities/check_area.py)
+within the usual relative limit. A transition from the expected error
+to the verified value has no native speedup.
 
 Each CSV row identifies an operation, case, scale and API. The `current_`
 and `legacy_` fields (and `initial_` for the optional native baseline)

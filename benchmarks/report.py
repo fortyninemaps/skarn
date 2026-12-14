@@ -58,8 +58,10 @@ def equivalent(op, a, b, *, reference=False):
     return all(math.isclose(x, y, rel_tol=tol) for x, y in zip(a, b))
 
 
-def status(case, signature, current):
+def status(case, signature, current, *, previous=False):
     expected = case.expected
+    if previous and case.previous_error and signature == case.previous_error:
+        return "expected_error"
     if signature in ("precision", "ambiguous") and expected == signature:
         return "expected_error"
     if signature.startswith(("error:", "setup:", "summary:")):
@@ -124,7 +126,8 @@ def record(case, layer, sides, results):
             if probe.signature != m.signature:
                 raise ValueError(f"{case.key} {side} changed under instrumentation")
             metrics.update(diagnostics(probe.data, native))
-        metrics.update(result=m.signature, status=status(case, m.signature, native))
+        result_status = status(case, m.signature, native, previous=side == "initial")
+        metrics.update(result=m.signature, status=result_status)
         row.update({f"{side}_{key}": value for key, value in metrics.items()})
 
     row["comparison"] = comparison(case, row)
@@ -200,8 +203,11 @@ def report(info, selected, sides, results, output):
             row = record(c, layer, sides, results)
             if row["current_status"] not in ("ok", "expected_error"):
                 failures.append(f"{c.key} {layer} expected {c.expected}, got {row['current_result']}")
-            if "initial" in sides and (row["initial_status"] != row["current_status"]
-                                       or row["initial_comparison"] == "different"):
+            improved = (c.previous_error and row.get("initial_result") == c.previous_error
+                        and row["current_status"] == "ok")
+            if "initial" in sides and not improved and (
+                    row["initial_status"] != row["current_status"]
+                    or row["initial_comparison"] == "different"):
                 failures.append(f"{c.key} {layer} changed from {row['initial_result']} "
                                 f"to {row['current_result']}")
             rows.append(row)

@@ -22,6 +22,9 @@ class Case:
     params: tuple = ()
     expected: object = None
     shape: tuple = EARTH
+    # An earlier native solver can exhaust its budget on an input that
+    # the current implementation must resolve to the reference value.
+    previous_error: str | None = None
 
     @property
     def key(self):
@@ -190,9 +193,12 @@ def cases():
                                  ("exhausted", 51, "precision")):
         yield Case("large", tag, "walk", ((20, 10),), params=(25, 2**power),
                    expected=expected, shape=(1., .02))
-    for tag, d, expected in (("resolved", 1e-14, 6.154536039647433e-19),
-                             ("exhausted", 1e-15, "precision")):
-        yield Case("small", tag, "area", (origin, (d, 0), (0, d)), expected=expected)
+    # Keep both fixed inputs and the historical name. The smaller
+    # triangle now has a 384-bit independent area reference.
+    for tag, d, expected, former in (("resolved", 1e-14, 6.154536039647433e-19, None),
+                                     ("exhausted", 1e-15, 6.154536039647434e-21, "precision")):
+        yield Case("small", tag, "area", (origin, (d, 0), (0, d)),
+                   expected=expected, previous_error=former)
 
     # Targeted inputs from the issue regressions.
     yield Case("small", "polar_band", "area", *polar_band(), expected=0.3235444522288977)

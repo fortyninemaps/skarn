@@ -1,0 +1,20 @@
+--- a/src/geodesic/local.rs
++++ b/src/geodesic/local.rs
+@@ -82,12 +82,11 @@
+         * h
+         * (T::splat(-1. / 6.)
+             + q * (T::splat(1. / 120.) + q * (T::splat(-1. / 5040.) + q * (1. / 362880.))));
+-    let dc = q
+-        * (T::splat(-1. / 2.)
+-            + q * (T::splat(1. / 24.) + q * (T::splat(-1. / 720.) + q * (1. / 40320.))));
+-    let bound = limit * d.radius() + q * 2e-15;
+-    let sin = u + v * d + Ball::exact(v.value * ds + u.value * dc).widen(bound);
+-    let cos = v - u * d + Ball::exact(v.value * dc - u.value * ds).widen(bound);
++    let dc = q * q * (T::splat(1. / 24.) + q * (T::splat(-1. / 720.) + q * (1. / 40320.)));
++    let half = d * d * Ball::splat(exact(-0.5));
++    let bound = limit * limit * d.radius() * 0.51 + q * h.abs() * 6e-16;
++    let sin = u + v * d + (u * half + Ball::exact(v.value * ds + u.value * dc).widen(bound));
++    let cos = v - u * d + (v * half + Ball::exact(v.value * dc - u.value * ds).widen(bound));
+     Some(Rotation { sin, cos })
+ }
+

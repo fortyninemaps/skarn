@@ -1,0 +1,43 @@
+--- a/src/geodesic/inverse.rs
++++ b/src/geodesic/inverse.rs
+@@ -96,6 +96,28 @@
+             .times(if pair.reflected { 1. } else { -1. });
+         let dl_err = r.mul(&self.residual.abs()).div(&s).ok()?;
+         let length = self.solution.length.add(&dl).widen(&dl_err);
++        if T::BITS == 53 {
++            eprint!("cert {} {}", x.midpoint(), pair.reflected);
++            for val in [
++                &root,
++                &length,
++                &east,
++                &north,
++                &end_east,
++                &end_north,
++                &self.residual,
++                &self.slope,
++                &self.sin_arc,
++                &self.spin,
++                &self.solution.length,
++                &dl_err,
++                &r,
++            ] {
++                let (a, b) = val.scaled_endpoints(0);
++                eprint!(" {a} {b}");
++            }
++            eprintln!();
++        }
+         Some(Solution {
+             length,
+             east,
+--- a/benchmarks/runner.rs
++++ b/benchmarks/runner.rs
+@@ -213,7 +213,8 @@
+         samples: args[1].parse().unwrap(),
+         target_ns: args[2].parse().unwrap(),
+     };
+-    for line in io::stdin().lock().lines() {
++    for (i, line) in io::stdin().lock().lines().enumerate() {
++        eprintln!("idx {i}");
+         benchmark(&settings, &line.unwrap());
+         io::stdout().flush().unwrap();
+     }

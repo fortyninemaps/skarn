@@ -1,0 +1,141 @@
+--- a/src/geodesic/inverse.rs
++++ b/src/geodesic/inverse.rs
+@@ -27,12 +27,22 @@
+ }
+
+ struct Trial<T> {
++    sin_arc: I<T>,
++    spin: I<T>,
+     residual: I<T>,
+     cos_arc: I<T>,
+     slope: I<T>,
+     solution: Solution<T>,
+ }
+
++struct Tangents<T> {
++    east: I<T>,
++    north: I<T>,
++    end_east: I<T>,
++    end_north: I<T>,
++    cosine: I<T>,
++}
++
+ struct Solution<T> {
+     length: I<T>,
+     east: I<T>,
+@@ -42,6 +52,59 @@
+ }
+
+ impl<T: Endpoint> Trial<T> {
++    // The increasing interior branch has |F″| ≤ 17 |f| / sin²(arc).
++    // Bound F′ over a root window from the slope of this single trial.
++    fn certified_solution(&self, x: &I<T>, pair: &Pair<T>) -> Option<Solution<T>> {
++        let r = self.residual.abs().times(2.).div(&self.slope).ok()?;
++        let window = x.widen(&r);
++        if !window.positive() || !window.below(&I::from(2.)) {
++            return None;
++        }
++        // Both sin(arc) and sin(alpha0) are controlled by the
++        // unnormalised tangent, whose speed is at most one.
++        let s = self.sin_arc.sub(&r);
++        if !s.positive() {
++            return None;
++        }
++        let change = r
++            .mul(&pair.model.f.abs())
++            .times(17.)
++            .div(&s.square())
++            .ok()?;
++        if !change.times(2.).below(&self.slope) {
++            return None;
++        }
++        let slope = self.slope.widen(&change);
++        let root = x.sub(&self.residual.div(&slope).ok()?);
++        if !window.encloses(&root) {
++            return None;
++        }
++        let Tangents {
++            east,
++            north,
++            end_east,
++            end_north,
++            ..
++        } = pair.tangents(&root).ok()?;
++
++        // First variation dL/dλ = sin(alpha0). The reflected chart
++        // reverses the longitude sign. Across this window the spin
++        // changes by at most r/s, so integrate that bound over |F|.
++        let dl = self
++            .residual
++            .mul(&self.spin)
++            .times(if pair.reflected { 1. } else { -1. });
++        let dl_err = r.mul(&self.residual.abs()).div(&s).ok()?;
++        let length = self.solution.length.add(&dl).widen(&dl_err);
++        Some(Solution {
++            length,
++            east,
++            north,
++            end_east,
++            end_north,
++        })
++    }
++
+     // For sigma < pi/2, m/(a sin sigma) > 0.8 (ALGO.md).
+     // cos(sigma) is 1-Lipschitz in t. Keep the whole window on
+     // this branch, then the residual proves the root is inside.
+@@ -68,7 +131,7 @@
+ }
+
+ impl<T: Endpoint> Pair<'_, T> {
+-    fn trial(&self, t: &I<T>) -> Attempt<Trial<T>> {
++    fn tangents(&self, t: &I<T>) -> Attempt<Tangents<T>> {
+         let p = &self.p.beta;
+         let q = &self.q.beta;
+         let lon = Angle::radians(t)?;
+@@ -82,6 +145,25 @@
+         } else {
+             (self.meridian.add(&u), self.meridian.sub(&v), lon.cos)
+         };
++        Ok(Tangents {
++            east,
++            north,
++            end_east,
++            end_north,
++            cosine,
++        })
++    }
++
++    fn trial(&self, t: &I<T>) -> Attempt<Trial<T>> {
++        let p = &self.p.beta;
++        let q = &self.q.beta;
++        let Tangents {
++            east,
++            north,
++            end_east,
++            end_north,
++            cosine,
++        } = self.tangents(t)?;
+         let rotation = Angle {
+             sin: east.square().add(&north.square()).sqrt()?,
+             cos: p.sin.mul(&q.sin).add(&p.cos.mul(&q.cos).mul(&cosine)),
+@@ -105,6 +187,8 @@
+         let slope = line.reduced_length(&path, &rotation)?.div(&rotation.sin)?;
+         Ok(Trial {
+             residual,
++            sin_arc: rotation.sin,
++            spin: line.sin_alpha0,
+             cos_arc: rotation.cos,
+             slope,
+             solution: Solution {
+@@ -201,6 +285,11 @@
+                             return Ok(solution);
+                         }
+                     }
++                    if T::BITS <= 100 {
++                        if let Some(sol) = value.certified_solution(&x, self) {
++                            return Ok(sol);
++                        }
++                    }
+                     let window = x.widen(&step.abs().times(2.0));
+                     if window.positive() && window.below(&I::from(2.)) {
+                         let slope = self.trial(&window)?.slope;

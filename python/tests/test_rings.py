@@ -22,6 +22,13 @@ def rectangle(west, south, east, north):
 
 
 class RingTests(unittest.TestCase):
+    def test_tiny_geodesic_triangle(self):
+        ring = Ring([Point(0, 0), Point(1e-15, 0), Point(0, 1e-15)])
+        expected = 6.154536039647434e-21
+        self.assertTrue(math.isclose(WGS84.area(ring), expected, rel_tol=3.6e-15))
+        self.assertTrue(math.isclose(WGS84.signed_area(ring.reversed()), -expected,
+                                     rel_tol=3.6e-15))
+
     def test_thin_polar_band_and_signed_triangle(self):
         pole = Point(0, 90)
         outer = WGS84.buffer(pole, 5150, segments=256)

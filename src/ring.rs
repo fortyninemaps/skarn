@@ -396,7 +396,14 @@ impl Spheroid {
     /// Winding relative to the smaller side. Within eight binary64
     /// epsilons of half the surface, return [Orientation::Hemisphere].
     pub fn orientation(&self, ring: &Ring) -> Result<Orientation, Error> {
-        self.validate(ring)?;
+        let b = self.prepare(ring.into())?;
+        if let Some(ccw) = self.strip_ccw(b.as_slice()) {
+            return Ok(if ccw {
+                Orientation::CounterClockwise
+            } else {
+                Orientation::Clockwise
+            });
+        }
         self.solve(RingOrientation(ring))
     }
 
@@ -475,9 +482,66 @@ impl Spheroid {
         }
     }
 
+    // On a validated simple ring the smaller side is contained in
+    // the longitude strip, provided it spans less than a half-turn.
+    // Nonmeridional edges are graphs over their endpoint longitudes.
+    // The generous width margin also excludes the hemisphere band.
+    fn strip_ccw(&self, edges: &[Edge]) -> Option<bool> {
+        use crate::numeric::longitude_delta;
+        use std::cmp::Ordering;
+        let origin = edges.first()?.segment.start.longitude;
+        let (mut left, mut right, mut west) = (longitude_delta(origin, origin), 0.0_f64, 0);
+        for (i, e) in edges.iter().enumerate() {
+            let p = e.segment.start;
+            if p.latitude.abs() == 90. {
+                return None;
+            }
+            let d = longitude_delta(origin, p.longitude);
+            if d.high < left.high || (d.high == left.high && d.low < left.low) {
+                west = i;
+                left = d;
+            }
+            right = right.max(d.high);
+        }
+        if right - left.high >= 179.999 {
+            return None;
+        }
+        let out = edges[west].segment;
+        let back = edges[(west + edges.len() - 1) % edges.len()].segment;
+        match out.west_corner(self, back)? {
+            Ordering::Greater => Some(true),
+            Ordering::Less => Some(false),
+            Ordering::Equal => None,
+        }
+    }
+
+    // Start at the south pole on the component outside the strip.
+    // Callers establish that p is not on the ring.
+    fn strip_contains(&self, edges: &[Edge], p: Point) -> Option<bool> {
+        let south_inside = !self.strip_ccw(edges)?;
+        if p.latitude.abs() == 90. {
+            return Some(south_inside);
+        }
+        let z = crate::numeric::Angle::<f64>::degrees(p.latitude).ok()?.sin;
+        let (lo, hi) = z.scaled_endpoints(0);
+        edges.iter().try_fold(south_inside, |inside, e| {
+            let above = if lo > e.center[2] + e.radius[2] + 4. * f64::EPSILON {
+                Some(true)
+            } else if hi < e.center[2] - e.radius[2] - 4. * f64::EPSILON {
+                Some(false)
+            } else {
+                None
+            };
+            Some(inside ^ e.segment.crosses_south(self, p, above)?)
+        })
+    }
+
     // Use an exact stored vertex as anchor. The clockwise sector from
     // its incoming back-azimuth to its outgoing tangent lies inside.
     fn in_ring(&self, edges: &[Edge], p: Point) -> Result<bool, Error> {
+        if let Some(inside) = self.strip_contains(edges, p) {
+            return Ok(inside);
+        }
         let shoot = |target: Point| -> Result<Option<bool>, Error> {
             'anchor: for (i, e) in edges.iter().enumerate() {
                 let origin = e.segment.start;

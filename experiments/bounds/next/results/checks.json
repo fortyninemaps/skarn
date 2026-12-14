@@ -1,0 +1,122 @@
+{
+  "fixed": {
+    "base": {
+      "ok": 182,
+      "expected_error": 5
+    },
+    "outputs": {
+      "ok": 182,
+      "expected_error": 5
+    },
+    "linear": {
+      "ok": 182,
+      "expected_error": 5
+    },
+    "quadratic": {
+      "ok": 182,
+      "expected_error": 5
+    },
+    "walk": {
+      "ok": 182,
+      "expected_error": 5
+    },
+    "slope": {
+      "ok": 182,
+      "expected_error": 5
+    },
+    "proposal": {
+      "ok": 182,
+      "expected_error": 5
+    },
+    "combined": {
+      "ok": 182,
+      "expected_error": 5
+    }
+  },
+  "short": {
+    "base": {
+      "relative_distance": 2.0986556981841135e-16,
+      "bearing_deg": 4.8820370931934446e-14,
+      "coordinate_deg": 2.3059189189442308e-14,
+      "inverse": 8000,
+      "distance": 8000,
+      "bearing": 8000,
+      "walk": 7853,
+      "lost_walk": 0,
+      "gained_walk": 0,
+      "changed_walk": 0,
+      "changed_distance": 0,
+      "changed_bearing": 0
+    },
+    "outputs": {
+      "relative_distance": 1.1086061675531494e-16,
+      "bearing_deg": 2.874811492615273e-14,
+      "coordinate_deg": 2.3059189189442308e-14,
+      "inverse": 8000,
+      "distance": 8000,
+      "bearing": 8000,
+      "walk": 7853,
+      "lost_walk": 0,
+      "gained_walk": 0,
+      "changed_walk": 0,
+      "changed_distance": 1487,
+      "changed_bearing": 561
+    },
+    "linear": {
+      "relative_distance": 1.1086061675531494e-16,
+      "bearing_deg": 2.874811492615273e-14,
+      "coordinate_deg": 2.8991210202621935e-14,
+      "inverse": 8000,
+      "distance": 8000,
+      "bearing": 8000,
+      "walk": 7623,
+      "lost_walk": 230,
+      "gained_walk": 0,
+      "changed_walk": 99,
+      "changed_distance": 1487,
+      "changed_bearing": 562
+    },
+    "quadratic": {
+      "relative_distance": 1.1086061675531494e-16,
+      "bearing_deg": 2.874811492615273e-14,
+      "coordinate_deg": 2.3059189189442308e-14,
+      "inverse": 8000,
+      "distance": 8000,
+      "bearing": 8000,
+      "walk": 7854,
+      "lost_walk": 1,
+      "gained_walk": 2,
+      "changed_walk": 0,
+      "changed_distance": 1487,
+      "changed_bearing": 561
+    },
+    "walk": {
+      "relative_distance": 2.0986556981841135e-16,
+      "bearing_deg": 4.8820370931934446e-14,
+      "coordinate_deg": 1.9144307871525812e-14,
+      "inverse": 8000,
+      "distance": 8000,
+      "bearing": 8000,
+      "walk": 7973,
+      "lost_walk": 1,
+      "gained_walk": 121,
+      "changed_walk": 13,
+      "changed_distance": 0,
+      "changed_bearing": 0
+    },
+    "combined": {
+      "relative_distance": 1.1086061675531494e-16,
+      "bearing_deg": 2.874811492615273e-14,
+      "coordinate_deg": 1.9144307871525812e-14,
+      "inverse": 8000,
+      "distance": 8000,
+      "bearing": 8000,
+      "walk": 7972,
+      "lost_walk": 2,
+      "gained_walk": 121,
+      "changed_walk": 13,
+      "changed_distance": 1487,
+      "changed_bearing": 561
+    }
+  }
+}

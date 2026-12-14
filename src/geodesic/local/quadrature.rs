@@ -246,7 +246,8 @@ mod tests {
             let line = Line::new(&reference, &beta, &heading).unwrap();
 
             let model = Model::new(f).unwrap();
-            let (p, norm) = model.latitude(latitude, rotation).unwrap();
+            let start = rotation(radians(exact(latitude)).unwrap()).unwrap();
+            let (p, norm) = model.reduced_latitude(start).unwrap();
             let heading = rotation(radians(exact(bearing)).unwrap()).unwrap();
             let rate = p.cos * heading.cos;
 

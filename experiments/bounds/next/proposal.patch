@@ -1,0 +1,118 @@
+--- a/src/geodesic/inverse.rs
++++ b/src/geodesic/inverse.rs
+@@ -261,12 +261,62 @@
+         0.5 * (lo + hi)
+     }
+
++    // A binary64 Newton proposal only. The checked moment recurrence
++    // and the increasing-root test still make every decision.
++    fn improve_guess(&self, mut t: f64) -> f64 {
++        let target = self.target.midpoint();
++        let p = self.p.beta.sin.midpoint();
++        let z = self.q.beta.sin.midpoint();
++        let c = self.p.beta.cos.midpoint();
++        let q = self.q.beta.cos.midpoint();
++        let m = self.meridian.midpoint();
++        let f = self.model.flattening;
++        let ep = self.model.ep2.midpoint();
++        let sign = if self.reflected { -1. } else { 1. };
++        let d1 = (1. + ep * p * p).sqrt();
++        let d2 = (1. + ep * z * z).sqrt();
++        for _ in 0..5 {
++            let (st, ct) = t.sin_cos();
++            let east = q * st;
++            let north = m + sign * p * q * (st * st / (1. + ct));
++            let sin = (east * east + north * north).sqrt();
++            let cos = p * z + sign * c * q * ct;
++            let theta = sin.atan2(cos);
++            let spin = c * east / sin;
++            let w = c * north / sin;
++            let w2 = w * cos - p * sin;
++            let a = p * p + w * w;
++            let k2 = ep * a;
++            let (i3, j) = self
++                .model
++                .estimate_corrections(k2, theta, sin, (p, w), (z, w2));
++            let residual = (t - target) - sign * f * spin * (theta + i3);
++            let slope = (1. - f)
++                * (d1 + (ep * (p * w2 + w * z) * w * z / (d1 + d2) - w * w2 * j / sin) / a);
++            if slope <= 0. {
++                break;
++            }
++            let next = t - residual / slope;
++            if !(next > 0. && next < 2. && next != t) {
++                break;
++            }
++            t = next;
++        }
++        t
++    }
++
+     fn solve(&self) -> Attempt<Solution<T>> {
+         // In this chart the unique shortest interior solution has an
+         // increasing zero. The longitude correction is < 0.07 radians.
+         let mut lo = I::from(0.);
+         let mut hi = I::from(2.);
+-        let mut x = I::from(self.guess());
++        let improve = T::BITS <= 100 && (self.reflected || self.target.midpoint() > 0.12);
++        let guess = self.guess();
++        let mut x = I::from(if improve {
++            self.improve_guess(guess)
++        } else {
++            guess
++        });
+         if !x.positive() || !x.below(&hi) {
+             x = hi.over(2).center();
+         }
+@@ -276,6 +326,12 @@
+             let mut next = None;
+             if value.slope.positive() {
+                 let step = f.div(&value.slope)?;
++                // This heuristic only schedules the interval certificate.
++                if improve && step.midpoint().abs() < 1e-13 * x.midpoint() {
++                    if let Some(sol) = value.certified_solution(&x, self) {
++                        return Ok(sol);
++                    }
++                }
+                 // Try the local derivative bound before full interval
+                 // Newton inclusion and re-evaluation over the root box.
+                 if (!f.positive() && !f.negative()) || step.midpoint().abs() < 1e-18 * x.midpoint()
+--- a/src/geodesic/series.rs
++++ b/src/geodesic/series.rs
+@@ -83,6 +83,36 @@
+         ))
+     }
+
++    // Unchecked scalar proposal. z and w are the vertical coordinate
++    // and its derivative on the auxiliary great circle. The endpoint
++    // differences are formed with sin(arc) to retain small residuals.
++    pub(super) fn estimate_corrections(
++        &self,
++        k2: f64,
++        theta: f64,
++        sin: f64,
++        (p, w): (f64, f64),
++        (z, w2): (f64, f64),
++    ) -> (f64, f64) {
++        let ep = self.ep2.midpoint();
++        let mut moment = theta;
++        let mut b = ep * p * w;
++        let mut db = ep * sin * (w * w2 - p * z);
++        let dx = ep * sin * (p * w2 + w * z);
++        let mut i3 = 0.;
++        let mut j = 0.;
++        let n = if k2.abs() < 0.0078125 { 8 } else { 12 };
++        for (i, term) in self.terms.iter().take(n).enumerate() {
++            let k = (2 * (i + 1)) as f64;
++            moment = (moment * k2 * (k - 1.) - db) / k;
++            i3 += term.i3.midpoint() * moment;
++            j += term.j.midpoint() * moment;
++            db = db * (ep * z * z) + b * dx;
++            b *= ep * p * p;
++        }
++        (i3, j)
++    }
++
+     /// Integrate from sigma1 to sigma2. Form endpoint differences via
+     /// sin(sigma2-sigma1) so the recurrence also works on tiny arcs.
+     pub(super) fn integrate(

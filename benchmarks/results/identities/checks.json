@@ -1,0 +1,42 @@
+{
+  "fixed": {
+    "base": {
+      "ok": 182,
+      "expected_error": 5
+    },
+    "current": {
+      "ok": 183,
+      "expected_error": 4
+    }
+  },
+  "short": {
+    "base": {
+      "relative_distance": 2.0986556981841135e-16,
+      "bearing_deg": 4.8820370931934446e-14,
+      "coordinate_deg": 1.9144307871525812e-14,
+      "inverse": 8000,
+      "distance": 8000,
+      "bearing": 8000,
+      "walk": 7974,
+      "lost_walk": 0,
+      "gained_walk": 0,
+      "changed_walk": 0,
+      "changed_distance": 0,
+      "changed_bearing": 0
+    },
+    "current": {
+      "relative_distance": 2.0557369006894736e-16,
+      "bearing_deg": 3.6899601992251936e-14,
+      "coordinate_deg": 1.9144307871525812e-14,
+      "inverse": 8000,
+      "distance": 8000,
+      "bearing": 8000,
+      "walk": 7974,
+      "lost_walk": 0,
+      "gained_walk": 0,
+      "changed_walk": 0,
+      "changed_distance": 492,
+      "changed_bearing": 257
+    }
+  }
+}

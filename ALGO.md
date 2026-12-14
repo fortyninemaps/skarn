@@ -356,9 +356,9 @@ test. The fixed-point retries always use the general test.
 before the general solver. This also applies to edge lengths. Test for
 equal positions first, including different longitudes at the same pole.
 The point queries return zeros there and a zero-length edge is invalid.
-A stored track, buffer vertex or area integral still uses the general
-line or edge calculation. A failed check restarts from the original
-inputs. The distance and direction of a combined inverse must pass together.
+Stored tracks use the general line calculation. Buffer sampling can
+reuse the short walk on a retry. A failed check restarts from the
+original inputs. Both outputs of a combined inverse must pass together.
 
 #### Several edges at once
 
@@ -549,9 +549,18 @@ K (32u + 2R + δc) + δ(e′²)
 
 For an inverse, screen out poles and differences above 7° latitude or
 40° longitude. Form `sin(β₂−β₁)` from the exact geodetic latitude
-difference and the two normalisation factors. Up to four scalar iterations
-propose a longitude correction `g`. Distance, bearing, combined inverse
-and edge length all try the same `t = Δλ + g`. Require `|t| ≤ 0.8` and set
+difference and the two normalisation factors. Reuse the small rotation
+for that difference to recover the second latitude by angle addition.
+
+Propose a longitude correction `g` using the
+[auxiliary chord](experiments/identities/chord.md). At fraction `v`
+along this chord let `H` be its squared norm. The auxiliary arc rate
+`sin θ / H` cancels the factor `1/sin θ` in Clairaut's constant.
+The resulting integral needs only the interpolated height and `H`.
+Use a short series directly for small steps and add one Newton step
+for longer trials. A separate residual on the actual arc checks either
+proposal. Distance, bearing, combined inverse and edge length all try
+the same `t = Δλ + g`. Require `|t| ≤ 0.8` and set
 
 ```text
 E = cos β₂ sin t       N = sin(β₂−β₁) + sin β₁ cos β₂ (1−cos t)
@@ -867,6 +876,34 @@ correction vanishes. On spheres the usual fast path uses signed
 unresolved half uses the polar integral to keep the sign convention
 independent of the first vertex.
 
+### Small rings in geodetic coordinates
+
+If every ring spans at most 0.0004° in both latitude and unrolled
+longitude and every latitude lies within ±60°, use a
+[direct area rule](experiments/identities/area.md). For each ring
+subtract the primitive at its southernmost latitude. This constant
+integrates to zero because the longitude winding vanishes. A separate
+origin for each ring keeps holes and disconnected components well
+conditioned even across the date line.
+
+In units of `a`, let `M` be the meridional radius of curvature and `P`
+the radius of the parallel. Parameterise one edge by longitude with
+constant rate `L = Δλ` over the unit interval. The geodesic equation
+gives `H″ = −sin φ [(P L)² + 3(M φ′)²]`. This yields an endpoint rule
+for the mean of the shifted primitive. With `X = Δφ` in radians and
+`m = (sin φ₁ + sin φ₂)/2`, the contribution is
+
+```text
+−L [(H₁ + H₂)/2 + m (P(m)² L² + 3 M(m)² X²)/12 ± 4(L² + X²)²].
+```
+
+Here the radii take latitude sine as their argument. Meridian edges
+contribute zero. The [derivation](experiments/identities/area.md#remainder)
+also bounds Simpson integration of each shifted primitive. Accumulate
+the full interval across all rings. If the mean error or cancellation
+leaves too little precision, retry with wider arithmetic and then the
+general edge integral. The same side, scaling and rounding checks apply.
+
 ### Selecting the area
 
 The [area decision](src/area.rs) adds every directed edge and hole
@@ -1082,6 +1119,49 @@ Group exponents by residue modulo D and reduce each group modulo
 Φ₃₀. All remainders must vanish to establish coplanarity. Elsewhere
 an unresolved determinant requires refinement or a precision error.
 
+#### Comparing short graphs and headings
+
+For adjacent geodetic longitude spans `L, R` around a query and
+corresponding auxiliary spans `l, r`, we have
+`dλ/dω = √(1 − e² cos²β)` between 0.9799 and 1.0201. On the auxiliary
+great circle, `tan β` interpolates with sine weights. Since
+`tan β = (1−f) tan φ`, the same holds for geodetic latitude. Let
+`p` be the query latitude, `a, b` the west and east endpoint latitudes.
+The sign of the following expression compares the query with the arc.
+
+```text
+cos²p [tan p sin(l+r) − tan a sin r − tan b sin l]
+  = sin(p−a) cos p / cos a sin r + sin(p−b) cos p / cos b sin l
+    − 4 sin p cos p sin(l/2) sin(r/2) sin((l+r)/2).
+```
+
+For a span of at most 20° and both latitude differences at most 20°,
+bound each term in square degrees. For the first term multiply
+`(p−a) R` by `cos p / cos a` and by
+`sinc(p−a) sinc(r) r/R`. The latter factor lies between 0.94 and
+1.021. The cosine ratio lies between 1 and `(90−|p|)/(90−|a|)` by
+monotonicity of sinc on the polar distances. Apply the same bounds
+to the second term. The subtracted term has the sign of `p`, with
+magnitude at most `π L R (L+R)/(720 · 0.9799³)`.
+
+Use the wider factors 0.92 and 1.03, and 0.005 for the last coefficient.
+The slack exceeds 0.8% of each nonzero term's bound. Rounding in the
+products, differences, ratio and final additions costs less than 32
+binary64 epsilons times the sum of their magnitudes for normal results.
+No nonpolar stored latitude is within 2⁻⁴⁶ degrees of a pole, so even
+amplified subnormal errors are below the additional 10⁻²⁰⁰ guard.
+Only strict separation decides the sign. All other cases use the
+unrounded tangent test.
+
+At a nonpolar vertex order outgoing directions clockwise in four groups
+starting at north, then eastgoing, south and westgoing. Within one
+half-plane compare heights at the far end of the common longitude
+interval, reversing the order for westgoing arcs. Two unique shortest
+geodesics with a common start cannot meet again without coinciding.
+Three distinct directions are in clockwise cyclic order exactly when
+there is one descent around the cycle. An unresolved order, tie or polar
+vertex goes back to the determinant of the three unit tangents.
+
 #### Proximity
 
 Only the public segment and boundary membership queries admit a gap
@@ -1105,7 +1185,36 @@ the threshold. Never turn a proximity result into a graph vertex.
 
 #### Constructing crossings
 
-For a proven crossing, use the two original arc lengths as parameters.
+Once an interior crossing is proved, consider how the two coordinates
+can be certified. A binary64 interval has to collapse to a singleton
+to round uniquely to binary64. If either edge has both endpoints in
+the same open hemisphere, the crossing latitude cannot be fixed to
+zero. A shortest arc cannot leave and re-enter that hemisphere, since
+reflecting the excursion across the equator would violate uniqueness.
+Request the double-double pass immediately in this case. Otherwise
+allow the exact equatorial identities to succeed on the first pass.
+The required coordinate accuracy is the same in both cases.
+
+For a proven crossing of an equal-latitude arc and the meridian
+bisecting its longitude span, reflection swaps the endpoints. The
+unique shortest arc therefore meets the meridian at its vertex. Check
+equality of both parts of the longitude differences and require each
+half to be at most 89°. Clairaut gives
+`cos βᵥ = cos β₁ |sin α₁|` and
+`|sin βᵥ| = hypot(sin β₁, cos β₁ cos α₁)`. Preserve the hemisphere
+and require unique rounding. The directions of the meridian and the
+graph determine which side the second edge enters.
+
+For general crossings and split ordering, propose auxiliary arc
+parameters `σ`. One line evaluation gives the station `s = (1−f) I₁`,
+speed `ds/dσ = (1−f) D` and longitude drift together. Advance a trial
+by `Δs/(ds/dσ)`, clamped to [0, 1.03 times the edge length]. This
+avoids inverting distance at every trial. Keep the Newton inclusion,
+projection and ordering in the original physical stations. If the
+iteration fails, retry with distance as the trial parameter. Shallow
+crossings and intersections close to an endpoint can converge from
+only one of the two sequences of trials.
+
 Evaluate Cartesian positions and unit tangents by rotating the auxiliary
 great circle, subtracting the longitude drift and multiplying its vertical
 coordinate by 1 − f. This works at the poles. As in
@@ -1149,7 +1258,25 @@ A point off the boundaries is selected if its count is k + 1 and
 excluded if it is k. This admits nested holes, islands, complements
 and point contacts. An invalid combination raises `InvalidRegion`.
 
-Locate a point in a single ring by starting a ray at an exact vertex.
+For a validated simple ring without polar vertices, unroll longitudes
+relative to the first vertex. If the span is below 179.999°, the entire
+boundary lies in this strip. Every edge is a graph or a meridian.
+The side contained there is smaller, since the strip takes up strictly
+less than half the surface with ample margin for the hemisphere band.
+At a westernmost vertex compare the outgoing direction with the reverse
+incoming direction. The smaller side lies to the left if the outgoing
+ray comes later clockwise in the eastern half-plane, including its
+bounding meridians. This decides orientation without integrating area.
+
+After boundary checks, start at the south pole on the exterior of the
+strip. The pole is selected exactly for clockwise rings. Toggle on
+each crossing between the pole and the query. Include western endpoints
+and exclude eastern ones, taking the limit from the east so meridional
+edges contribute no crossings. The normal bounds can decide whether an
+edge lies above or below the query. Otherwise compare the graph directly.
+
+For other rings or an inconclusive order, use the area for orientation.
+Locate a point by starting a ray at an exact vertex.
 The sector clockwise from the reverse incoming tangent to the outgoing
 tangent is inside. Toggle at transverse crossings. Retry a ray through
 a vertex or along an edge with another starting vertex or an intermediate
@@ -1174,10 +1301,19 @@ when no boundary remains, and validate the rounded result.
 
 [Buffers](src/buffer.rs) sample the requested number of azimuths per
 circle. Each [offset](src/geodesic/line.rs) must remain shortest along
-the requested heading. Check the auxiliary half-turn limit. On prolate
-bodies also check the opposite meridian or the first conjugate point
-for meridional travel. Check the distance to each rounded vertex
-separately. A retraced edge contributes one corridor in a canonical
+the requested heading. Preserve the first binary64 direct evaluation.
+On its first retry the [short walk](#normalised-walks) can supply a
+uniquely rounded position, since no terminal heading is needed.
+
+For radius below `2.9 a`, the exact offset is already the shortest
+path by the [cut bound](#validating-and-excluding-short-edges).
+Moving both coordinates by at most 10⁻¹³ degrees changes the distance
+by at most `1.05 a · 2 · 10⁻¹³ π/180 < 4 × 10⁻¹⁵ a`, well within
+`64 ε a`. Reject an offset rounded back onto the origin. This removes
+a second inverse per vertex. For longer offsets check the auxiliary
+half-turn limit and the distance to each rounded vertex separately.
+On prolate bodies also check the opposite meridian or the first
+conjugate point for meridional travel. A retraced edge contributes one corridor in a canonical
 direction. Combine corridors and wide-offset fallback discs by balanced
 unions. Increasing the resolution controls sampling error separately
 from arithmetic precision.
@@ -1304,6 +1440,11 @@ calculation.
    amplitude of `z(v)` to tighten the study's error bound. The
    [walk benchmarks](benchmarks/results/walks/README.md) compare the
    two solvers, including the cost of retries.
+
+   The [analytical shortcuts](benchmarks/results/identities/README.md)
+   compare against `9027a4b`. They cover the chord proposal, direct
+   small-ring integration, graph order, strip orientation and membership,
+   crossing construction and buffer offsets.
 
 ### API decisions before switching callers
 
