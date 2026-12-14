@@ -1,5 +1,7 @@
 # Fixed geodesic benchmarks
 
+[Python results for all three versions](results/progress/README.md) · [Comparison CSV](results/progress/python.csv)
+
 [Point queries](results/points/README.md) · [First optimisation pass](results/optimised/README.md) · [Original run](results/README.md)
 
 The suite runs the same cases through Skarn's public Rust API and through
@@ -29,8 +31,8 @@ python benchmarks/run.py --cpu 1 --samples 9 --target-ms 8
 ```
 
 Add `--with-initial` to include the original native solver at `545b9d6`
-in the same run. This requires both commits locally. To reproduce the
-[three-way comparison](results/optimised/README.md), run
+in the same run. This requires both commits locally. To repeat the
+measurements for the [three-way Python comparison](results/progress/README.md), run
 
 ```sh
 python benchmarks/run.py --with-initial --cpu 1 --samples 9 --target-ms 8
