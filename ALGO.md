@@ -791,6 +791,13 @@ calculation.
    `cargo tree --workspace -e normal,build` and a clean wheel install.
    Update the README with measured accuracy and the new API conventions.
 
+   The [fixed benchmarks](benchmarks/README.md) and
+   [initial results](benchmarks/results/README.md) cover the measurement
+   part of step 6. The comparison pins the GeographicLib-backed
+   implementation at `0f68fe8`. It separates matching results, numerical
+   and topological differences, and expected error paths. Optimisation
+   and distribution verification remain open.
+
 ### API decisions before switching callers
 
 * **Fallible point queries.** The public Rust methods now return

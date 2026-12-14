@@ -41,11 +41,17 @@ pub(crate) trait Calculation {
     fn evaluate<T: Endpoint>(&self) -> Attempt<Self::Output>;
 
     fn run(&self, limit: Budget) -> Result<Self::Output, Error> {
+        #[cfg(feature = "bench-counters")]
+        crate::bench_counters::attempt::<f64>(false);
         let mut result = self.evaluate::<f64>();
         if matches!(result, Err(Failure::Retry(_))) && limit > Budget::Binary64 {
+            #[cfg(feature = "bench-counters")]
+            crate::bench_counters::attempt::<Fixed<128>>(true);
             result = self.evaluate::<Fixed<128>>();
         }
         if matches!(result, Err(Failure::Retry(_))) && limit > Budget::Wide {
+            #[cfg(feature = "bench-counters")]
+            crate::bench_counters::attempt::<Fixed<256>>(false);
             result = self.evaluate::<Fixed<256>>();
         }
         finish(Self::NAME, result)

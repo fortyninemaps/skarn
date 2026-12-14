@@ -14,6 +14,10 @@ rust-version.workspace = true
 description = "Geodesic operations on spheroids"
 include = ["src/**", "tests/**", "README.md"]
 
+[features]
+# Diagnostics for the separate, untimed benchmark pass.
+bench-counters = []
+
 [dependencies]
 libm = "0.2"
 num-bigint = "0.4"

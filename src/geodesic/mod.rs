@@ -45,8 +45,12 @@ impl Models {
         problem: P,
         limit: Budget,
     ) -> Result<P::Output, Error> {
+        #[cfg(feature = "bench-counters")]
+        crate::bench_counters::attempt::<f64>(false);
         let mut result = problem.evaluate(&self.binary, scale);
         if limit > Budget::Binary64 && matches!(result, Err(Failure::Retry(_))) {
+            #[cfg(feature = "bench-counters")]
+            crate::bench_counters::attempt::<Double>(true);
             result = problem.evaluate(
                 self.double
                     .get_or_init(|| Model::new(self.binary.flattening)),
@@ -54,12 +58,16 @@ impl Models {
             );
         }
         if limit > Budget::Binary64 && matches!(result, Err(Failure::Retry(_))) {
+            #[cfg(feature = "bench-counters")]
+            crate::bench_counters::attempt::<Fixed<128>>(false);
             result = problem.evaluate(
                 self.wide.get_or_init(|| Model::new(self.binary.flattening)),
                 scale,
             );
         }
         if limit > Budget::Wide && matches!(result, Err(Failure::Retry(_))) {
+            #[cfg(feature = "bench-counters")]
+            crate::bench_counters::attempt::<Fixed<256>>(false);
             result = problem.evaluate(
                 self.extended
                     .get_or_init(|| Model::new(self.binary.flattening)),

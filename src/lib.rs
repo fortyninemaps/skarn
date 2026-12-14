@@ -16,6 +16,9 @@ use std::fmt;
 use std::sync::Arc;
 
 mod area;
+#[cfg(feature = "bench-counters")]
+#[doc(hidden)]
+pub mod bench_counters;
 mod buffer;
 mod geodesic;
 mod line_string;

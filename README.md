@@ -265,9 +265,13 @@ python -m unittest discover -s python/tests
 ```
 
 Use `maturin build --release` to create a wheel in `target/wheels/`.
+Run `python benchmarks/run.py` for the
+[fixed Rust and Python benchmarks](benchmarks/README.md).
+The [first comparison](benchmarks/results/README.md) uses Skarn's
+GeographicLib-backed implementation at `0f68fe8` as the baseline.
 
 ## Planned operations
 
 - Compute a convex hull from points or line strings
-- [Benchmark and optimise](ALGO.md#implementation-plan) the Rust kernel
-  and Python calls while preserving the precision checks.
+- [Optimise](ALGO.md#implementation-plan) the Rust kernel and Python calls
+  while preserving the precision checks.
