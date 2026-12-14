@@ -1,5 +1,7 @@
 //! A calculation is retried from its original inputs. Only precision
 //! failures are retryable. Errors in the inputs or output range propagate.
+//! The adaptive strategy follows Shewchuk (1997). Skarn tests interval
+//! enclosures at each precision, including for transcendental functions.
 
 mod angle;
 pub(crate) mod ball;

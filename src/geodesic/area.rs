@@ -1,6 +1,7 @@
 //! Integrate the authalic area form along an auxiliary-sphere arc.
-//! Lengths are in units of a and areas in units of a². See ALGO.md for
-//! the derivation of the regular correction and both remainder bounds.
+//! Danielsen (1989) and Karney (2013), eqs. (58)–(61), separate the
+//! spherical excess from the ellipsoidal correction. See ALGO.md for
+//! Skarn's power moments and remainder bounds. Areas are in units of a².
 use super::{Azimuth, Inverse, Model, ShortArea, Shortest};
 use crate::numeric::{
     Attempt, Degrees, Endpoint, Failure, Interval as I, Sum, atan2, longitude_delta,
@@ -53,7 +54,8 @@ impl<T: Endpoint> Authalic<T> {
         }
     }
 
-    /// Authalic primitive on [-1, 1], including the endpoints.
+    /// Authalic primitive on [-1, 1], including the endpoints. H(z)/H(1)
+    /// is the sine of authalic latitude (Karney, 2024b, eqs. (13)–(14)).
     fn h(&self, z: &I<T>) -> Attempt<I<T>> {
         let x = z.square();
         let w = I::from(1.).sub(&self.e2.mul(&I::from(1.).sub(&x))).sqrt()?;
@@ -74,8 +76,9 @@ pub(crate) enum Anchor {
     South,
 }
 
-/// One choice of area form for every boundary. Changing the anchor
-/// shifts the integral by whole surfaces, including at pole crossings.
+/// Use the solid angle integral of Binysh and Alexander (2018), eq. (3),
+/// on the authalic sphere. Changing the polar anchor shifts the integral
+/// by whole surfaces, including at pole crossings.
 struct Integral<'a, T> {
     model: &'a Model<T>,
     series: &'a Authalic<T>,
@@ -174,6 +177,8 @@ impl<T: Endpoint> Integral<'_, T> {
                 sum.push(&edge(a, b, delta)?.times(count as f64));
             }
         }
+        // Each longitude turn contributes half a surface at the chosen
+        // pole (Karney, 2013, §6, discussion after Table 7).
         let sign = match anchor {
             Anchor::North => 1.,
             Anchor::South => -1.,

@@ -2,7 +2,8 @@
 //! distance and longitude means and add the leading arc only once.
 use super::{Ball, Lanes, Model, ONE, by_order, exact, small_rotation};
 
-// Nodes on [0,1] and weights of the Gauss-Legendre rule.
+// Gauss–Legendre rules on [0,1]. See DLMF §3.5(v), eqs. (3.5.19)–(3.5.21),
+// for the remainder in terms of the monic Legendre polynomial's norm.
 const MID: [(f64, f64); 1] = [(0.5, 1.)];
 const TWO: [(f64, f64); 2] = [(0.2113248654051871, 0.5), (0.7886751345948129, 0.5)];
 const THREE: [(f64, f64); 3] = [

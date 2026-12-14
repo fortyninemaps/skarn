@@ -18,7 +18,8 @@ impl Double {
 
     // Allow 24 u² of the leading value (u = 2^-53) for errors in
     // the low-order correction. |correction| < 5 u |head|, so
-    // FastTwoSum renormalises the padded pair without further loss.
+    // Dekker's FastTwoSum (Rump, 2010, Algorithm 3.3) renormalises
+    // the padded pair without further loss.
     fn corrected(head: f64, correction: f64, up: bool) -> Self {
         const PAD: f64 = 6. * f64::EPSILON * f64::EPSILON;
         let low = correction + head.abs() * if up { PAD } else { -PAD };
@@ -90,6 +91,8 @@ impl Endpoint for Double {
         if self.high == 0. || rhs.high == 0. {
             return Self::input(0., up);
         }
+        // TwoProductFMA on the leading limbs (Ogita et al., 2005,
+        // Algorithm 3.5). Account for underflow below the normal range.
         let head = self.high * rhs.high;
         let mut tail = self.high.mul_add(rhs.high, -head);
         if head.abs() >= Self::PAD_LIMIT {

@@ -47,7 +47,8 @@ fn directed(value: f64, residual: f64, product: f64, up: bool) -> f64 {
     }
 }
 
-/// Error-free transform for finite sums with no overflow.
+/// Knuth's TwoSum (Ogita et al., 2005, Algorithm 3.1). This transform
+/// is error-free for finite sums with no overflow.
 #[inline(always)]
 pub(crate) fn two_sum<T: super::lanes::Lanes>(a: T, b: T) -> (T, T) {
     let s = a + b;
@@ -87,6 +88,8 @@ impl Endpoint for f64 {
         if *self == 0.0 || *rhs == 0.0 || self.abs() == 1.0 || rhs.abs() == 1.0 {
             product
         } else {
+            // TwoProductFMA (Ogita et al., 2005, Algorithm 3.5).
+            // directed also handles a residual lost to underflow.
             directed(product, self.mul_add(*rhs, -product), product, up)
         }
     }

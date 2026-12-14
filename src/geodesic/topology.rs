@@ -311,8 +311,9 @@ fn correction<T: Endpoint>(
     ])
 }
 
-// A great-circle tangent intersection supplies a seed on long arcs.
-// It has no role in accepting a crossing or excluding a parameter range.
+// Compare the spherical approximation in Karney (2024c), Appendix A.
+// Here the tangent great circles supply only a seed on long arcs.
+// They cannot confirm a crossing or exclude a parameter range.
 fn seed<T: Endpoint>(a: &State<T>, b: &State<T>) -> [f64; 2] {
     let normal = |v: &State<T>| -> [f64; 3] {
         std::array::from_fn(|i| determinant(&v.p, &v.tangent, i).midpoint())
@@ -344,6 +345,7 @@ impl<T: Endpoint> State<T> {
             &z,
             &x.square().add(&y.square()).sqrt()?.mul(&model.b.square()),
         )?;
+        // Ziv's rounding test (1991) for each constructed coordinate.
         let project = |v: I<T>| {
             let (lo, hi) = v.scaled_endpoints(0);
             if lo == hi {
@@ -554,7 +556,8 @@ impl Crossing {
             let radius = (4. * ds.abs().midpoint().max(dt.abs().midpoint()))
                 .max(libm::scalbn(1., 2 - T::BITS as i32));
             if radius < 1e-6 {
-                // Interval Newton inclusion on both original parameters.
+                // Interval Newton inclusion (Moore et al., 2009, ch. 8)
+                // on both original distance parameters.
                 // Same sign of the dropped coordinate makes this chart
                 // injective on the two surface patches.
                 let r = I::from(radius);

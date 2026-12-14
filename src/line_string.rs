@@ -54,7 +54,8 @@ impl Spheroid {
     }
 }
 
-// Kahan summation keeps short steps significant on long paths and rings.
+// Kahan's compensated sum (1965) keeps short steps significant on long
+// paths and rings.
 pub(crate) fn sum_lengths(
     mut lengths: impl Iterator<Item = Result<f64, Error>>,
 ) -> Result<f64, Error> {

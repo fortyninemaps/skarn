@@ -13,6 +13,9 @@ the decision to accept, retry or report insufficient precision.
 Keep the common case fast by accepting binary64 results as soon as their
 error bounds settle the question.
 
+See [CITATIONS.md](CITATIONS.md) for the published algorithms and
+theorems used in the Rust implementation.
+
 Jump to the [implementation plan](#implementation-plan),
 [point query API](#api-decisions-before-switching-callers),
 [precision rules](#when-can-skarn-give-an-answer),
@@ -1192,7 +1195,7 @@ is also an [exact coplanarity check](src/sphere.rs) when a tangent
 determinant straddles zero. Every binary64 angle is an integer multiple
 of 2⁻¹⁰⁷⁴ degrees. Expand the Cartesian determinant in powers of the
 corresponding root of unity. There are only 48 terms. By the
-[cyclotomic polynomial identities](https://en.wikipedia.org/wiki/Cyclotomic_polynomial),
+[cyclotomic polynomial identities in Conrad, §5](https://kconrad.math.uconn.edu/blurbs/galoistheory/cyclotomic.pdf#page=9),
 with D = 12 × 2¹⁰⁷⁴ the minimal polynomial is Φ₃₀(xᴰ).
 Group exponents by residue modulo D and reduce each group modulo
 Φ₃₀. All remainders must vanish to establish coplanarity. Elsewhere

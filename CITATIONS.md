@@ -1,0 +1,150 @@
+# Algorithms and references
+
+Rust comments cite these sources by author and year where available.
+Each entry identifies the relevant step and links to its implementation.
+The repository's `ALGO.md` gives Skarn's derivations, error bounds and
+precision policies. GeographicLib serves as a test reference.
+
+## Geodesics
+
+**Karney (2013).** Charles F. F. Karney, [Algorithms for geodesics](https://doi.org/10.1007/s00190-012-0578-z),
+*Journal of Geodesy* 87, 43–55. [Open text](https://arxiv.org/pdf/1109.4448)
+and [author's addenda](https://geographiclib.sourceforge.io/geod-addenda.html).
+
+- Equations (5)–(14) define the [line frame](src/geodesic/line.rs)
+  and the distance and longitude integrals. Equations (38)–(40) give
+  reduced length, geodesic scale and the integral J. Skarn evaluates
+  the integrals together using [power moments](src/geodesic/series.rs).
+- The [inverse solver](src/geodesic/inverse.rs) uses the derivative in
+  equation (46), the near-antipodal astroid in §5 and the bracket
+  safeguard in addendum 6. Skarn solves for auxiliary longitude.
+  Dividing the ellipsoidal derivative by its spherical counterpart
+  gives the slope in this variable.
+- Section 6 supplies the area decomposition and pole correction discussed
+  below. Skarn uses its own series and truncation bounds.
+
+**Karney (2024a).** Charles F. F. Karney, [Geodesics on an arbitrary
+ellipsoid of revolution](https://doi.org/10.1007/s00190-023-01813-2),
+*Journal of Geodesy* 98, article 4. Appendix A.1 lists cases with multiple
+shortest geodesics. The [inverse solver](src/geodesic/inverse.rs) checks
+these symmetries before returning a unique path. The paper's elliptic
+integral solver is outside the production implementation.
+
+**Lang.** Urs Lang, [Riemannian and Metric Geometry](https://people.math.ethz.ch/~lang/RG.pdf#page=14),
+ETH Zürich lecture notes, Theorem 1.15. The first variation of arc length
+gives the [short inverse](src/geodesic/local.rs) its distance correction
+when the trial endpoint moves along a parallel.
+
+## Directed area
+
+**Danielsen (1989).** J. Danielsen, [The area under the geodesic](https://doi.org/10.1179/003962689791474267),
+*Survey Review* 30, 61–66. The [general](src/geodesic/area.rs) and
+[regional](src/geodesic/local/area/regional.rs) formulas use the split
+into a spherical excess and an ellipsoidal correction as presented by
+Karney (2013), equations (58)–(61). Skarn integrates the correction with
+polynomial moments. Regional edges reuse the moments for longitude and
+rescale the trial area to the known longitude difference.
+
+**Bessel (1825).** F. W. Bessel, [The calculation of longitude and
+latitude from geodesic measurements](https://arxiv.org/pdf/0908.1824#page=7),
+§11, translated by C. F. F. Karney and R. E. Deakin.
+The [regional formula](src/geodesic/local/area/regional.rs) uses the
+half-angle identity in Karney (2013), equation (64), to evaluate the
+azimuth difference directly from reduced latitudes and auxiliary longitude.
+
+**Karney (2024b).** Charles F. F. Karney, [On auxiliary latitudes](https://doi.org/10.1080/00396265.2023.2217604),
+*Survey Review* 56, 165–180. [Equations (13)–(14)](https://arxiv.org/pdf/2212.05818#page=3)
+define the equal-area latitude. In [Skarn's notation](src/geodesic/area.rs)
+its sine is the ratio `H(z)/H(1)`.
+
+**Binysh and Alexander (2018).** Jack Binysh and Gareth P. Alexander,
+[Maxwell's theory of solid angle and the construction of knotted fields](https://doi.org/10.1088/1751-8121/aad8c6),
+*Journal of Physics A* 51, 385202. Choosing a pole as the direction in
+[equation (3)](https://arxiv.org/pdf/1805.10358#page=4) gives the
+[anchored area integral](src/geodesic/area.rs). Each full longitude
+turn contributes half the surface area with the sign of that pole.
+
+**Van Oosterom and Strackee (1983).** A. van Oosterom and J. Strackee,
+[The solid angle of a plane triangle](https://doi.org/10.1109/TBME.1983.325207),
+*IEEE Transactions on Biomedical Engineering* 30, 125–126.
+The [spherical polygon fan](src/sphere.rs) evaluates the signed solid
+angle of each triangle using the determinant and pairwise dot products
+of three unit vectors.
+
+## Finite geodesic segments
+
+**Abresch and Meyer (1997).** Uwe Abresch and Wolfgang T. Meyer,
+[Injectivity radius estimates and sphere theorems](https://library.slmath.org/books/Book30/files/abresch.pdf#page=5),
+*Comparison Geometry*, MSRI Publications 30, Theorem 1.5.
+Klingenberg's estimate gives an injectivity radius of at least
+`π/√max K` on these spheroids. The curvature bound for Skarn's
+flattening range places the cutoff of `2.9 a` used for
+[segments](src/segment.rs) and [buffer offsets](src/geodesic/line.rs)
+inside that radius.
+
+**Petersen and Wilhelm (2003).** Peter Petersen and Frederick Wilhelm,
+[On Frankel's theorem](https://doi.org/10.4153/CMB-2003-013-4),
+*Canadian Mathematical Bulletin* 46, 130–139. Theorem 2 gives Synge's
+second variation formula. Its application to a shortest connector
+on a positively curved surface justifies checking [endpoint distances](src/segment.rs)
+for disjoint segments.
+
+**Karney (2024c), related work.** Charles F. F. Karney, [Geodesic intersections](https://doi.org/10.1061/JSUED2.SUENG-1483),
+*Journal of Surveying Engineering* 150, 04024005.
+[Appendix A](https://arxiv.org/pdf/2308.00495#page=8) describes a
+spherical approximation to an intersection. Skarn intersects tangent
+great circles only to initialise the
+[crossing solver](src/geodesic/topology.rs). A Cartesian interval Newton
+test certifies the crossing.
+
+**Conrad.** Keith Conrad, [Cyclotomic extensions](https://kconrad.math.uconn.edu/blurbs/galoistheory/cyclotomic.pdf#page=9),
+§5, especially identity (6). Irreducibility and the substitution rule
+for cyclotomic polynomials justify the reduction to Φ₃₀ in Skarn's
+[exact great-circle coplanarity test](src/sphere.rs).
+
+## Numerical methods
+
+**Kahan (1965).** William Kahan, [Further remarks on reducing truncation
+errors](https://doi.org/10.1145/363707.363723), *Communications of the ACM*
+8. [Lengths and perimeters](src/line_string.rs) share the compensated
+summation algorithm.
+
+**Ogita et al. (2005).** Takeshi Ogita, Siegfried M. Rump and Shin'ichi
+Oishi, [Accurate sum and dot product](https://doi.org/10.1137/030601818),
+*SIAM Journal on Scientific Computing* 26, 1955–1988.
+Algorithms 3.1 and 3.5 give Knuth's TwoSum and TwoProductFMA.
+Skarn uses the residuals in [interval arithmetic](src/numeric/interval.rs),
+[double-double arithmetic](src/numeric/double.rs) and
+[error propagation](src/numeric/ball.rs).
+
+**Rump (2010).** Siegfried M. Rump, [Verification methods: Rigorous
+results using floating-point arithmetic](https://doi.org/10.1017/S096249291000005X),
+*Acta Numerica* 19, 287–449. Algorithm 3.3 gives Dekker's FastTwoSum.
+It renormalises the [double-double result](src/numeric/double.rs)
+when the leading term dominates the correction.
+
+**Shewchuk (1997).** Jonathan Richard Shewchuk, [Adaptive precision
+floating-point arithmetic and fast robust geometric predicates](https://www.cs.cmu.edu/~quake/robust.html),
+*Discrete & Computational Geometry* 18, 305–363. The adaptive strategy
+informs [precision retries](src/numeric/mod.rs). Skarn uses interval
+enclosures and can report an unresolved decision.
+
+**Moore et al. (2009).** Ramon E. Moore, R. Baker Kearfott and Michael J.
+Cloud, *Introduction to Interval Analysis*, SIAM,
+[chapter 8, Interval Newton methods](https://doi.org/10.1137/1.9780898717716.ch8).
+The [inverse solver](src/geodesic/inverse.rs) encloses a scalar root.
+The [crossing solver](src/geodesic/topology.rs) tests inclusion in a
+box of two distance parameters.
+
+**Ziv (1991).** Abraham Ziv, [Fast evaluation of elementary mathematical
+functions with correctly rounded last bit](https://doi.org/10.1145/114697.116813),
+*ACM Transactions on Mathematical Software* 17, 410–423.
+[Short walks](src/geodesic/local.rs) and [constructed crossings](src/geodesic/topology.rs)
+test whether both ends of an enclosure round to the same coordinate.
+Other outputs have their own accuracy criteria.
+
+**DLMF.** NIST, [Digital Library of Mathematical Functions, §3.5(v)](https://dlmf.nist.gov/3.5#v),
+equations (3.5.19)–(3.5.21). The [short-arc quadrature](src/geodesic/local/quadrature.rs)
+uses Gauss–Legendre rules on the unit interval. The remainder formula
+supplies the polynomial norm factor. Skarn bounds derivatives and
+rounding separately for each integrand.

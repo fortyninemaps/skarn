@@ -1,5 +1,5 @@
-//! A closed-form spherical term and shared power moments for the
-//! longitude and area corrections. See ALGO.md.
+//! Danielsen's area split (1989), as given by Karney (2013), §6.
+//! See ALGO.md for Skarn's shared moments and longitude rescaling.
 use super::{Ball, Model, ONE, Point, Rotation, exact, radians, rotation};
 use std::sync::LazyLock;
 
@@ -161,8 +161,9 @@ impl Regional {
         if r > 1e-6 {
             return None;
         }
-        // Half-angle of the spherical azimuth difference. The short arc
-        // stays away from the poles, so this selects the small branch.
+        // Bessel (1825), §11, in the form of Karney (2013), eq. (64).
+        // m/(1−g₀) = sin((β₁+β₂)/2)/cos((β₂−β₁)/2). The short arc
+        // stays away from the poles, so take the small branch.
         let x = (m * sin).div((ONE - g0) * (ONE + cos))?;
         let trial = factor * correction.area - exact(2.) * self.h1 * small_atan(x)?;
 

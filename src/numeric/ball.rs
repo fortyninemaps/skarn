@@ -160,6 +160,8 @@ impl<T: Lanes> Mul for Ball<T> {
     #[inline(always)]
     fn mul(self, b: Self) -> Self {
         let h = self.value * b.value;
+        // TwoProductFMA (Ogita et al., 2005, Algorithm 3.5) recovers
+        // the leading product's residual up to underflow.
         let l = self.value.mul_add(b.value, -h);
         let error = self.error * (b.value.abs() + b.error) + self.value.abs() * b.error;
         Self::rounded(

@@ -100,8 +100,8 @@ impl<T: Endpoint> Pair<'_, T> {
         } else {
             discrepancy.sub(&correction)
         };
-        // Divide the ellipsoidal longitude derivative by the spherical
-        // one. The common cos(alpha2) cos(beta2) factor cancels.
+        // Divide dλ/dα₁ from Karney (2013), eq. (46), by its spherical
+        // counterpart dω/dα₁. The common cos(α₂) cos(β₂) factor cancels.
         let slope = line.reduced_length(&path, &rotation)?.div(&rotation.sin)?;
         Ok(Trial {
             residual,
@@ -141,8 +141,8 @@ impl<T: Endpoint> Pair<'_, T> {
         t
     }
 
-    /// First-order antipodal astroid in longitude coordinates. This
-    /// selects a starting guess only, never a side of the cut locus.
+    /// First-order antipodal astroid (Karney, 2013, §5), rewritten in
+    /// longitude coordinates. Use it only to initialise the iteration.
     fn guess(&self) -> f64 {
         let target = self.target.midpoint();
         if !self.reflected
@@ -178,8 +178,9 @@ impl<T: Endpoint> Pair<'_, T> {
     }
 
     fn solve(&self) -> Attempt<Solution<T>> {
-        // In this chart the unique shortest interior solution has an
-        // increasing zero. The longitude correction is < 0.07 radians.
+        // Adapt the bracket safeguard in Karney (2013), addendum 6,
+        // to auxiliary longitude. The shortest interior solution has
+        // an increasing zero. The longitude correction is < 0.07 radians.
         let mut lo = I::from(0.);
         let mut hi = I::from(2.);
         let mut x = I::from(self.guess());
@@ -201,6 +202,8 @@ impl<T: Endpoint> Pair<'_, T> {
                             return Ok(solution);
                         }
                     }
+                    // Scalar interval Newton inclusion (Moore et al.,
+                    // 2009, ch. 8). Bound the slope on the entire window.
                     let window = x.widen(&step.abs().times(2.0));
                     if window.positive() && window.below(&I::from(2.)) {
                         let slope = self.trial(&window)?.slope;
@@ -299,6 +302,8 @@ impl Shortest {
         Ok(Inverse::Multiple { length })
     }
 
+    // Karney (2024a), Appendix A.1, lists the symmetries that can give
+    // multiple shortest paths. We test for a tie before rounding azimuths.
     pub(super) fn route<T: Endpoint>(&self, model: &Model<T>) -> Attempt<Inverse<T>> {
         let (a, b) = (self.start, self.end);
         let delta = longitude_delta(a.longitude, b.longitude);

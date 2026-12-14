@@ -159,6 +159,8 @@ fn dot<T: Endpoint>(a: &Vector<T>, b: &Vector<T>) -> Interval<T> {
     a[0].mul(&b[0]).add(&a[1].mul(&b[1])).add(&a[2].mul(&b[2]))
 }
 
+// Signed unit-vector form of van Oosterom and Strackee (1983).
+// atan2 preserves the quadrant when the denominator is negative.
 fn triangle<T: Endpoint>(h: &Vector<T>, p: &Vector<T>, q: &Vector<T>) -> Attempt<Interval<T>> {
     // The determinant is unchanged by subtracting the anchor. This keeps
     // both factors small in a local fan and avoids cancellation in p x q.
@@ -214,6 +216,7 @@ pub(crate) fn solid_angle<T: Endpoint>(rings: &[crate::Ring]) -> Attempt<Interva
 /// enclosure contains zero. Every stored angle is an integral number
 /// of 2^-1074 degrees. With ζ that rotation, ζ^(12·2^1074) is a
 /// primitive 30th root and Φ_(360·2^1074)(x) = Φ_30(x^(12·2^1074)).
+/// See Conrad, §5, identity (6), for this cyclotomic reduction.
 /// Only the residues occurring in the 48 monomials need storage.
 pub(crate) fn coplanar(points: [Point; 3]) -> bool {
     use num_bigint::BigInt;

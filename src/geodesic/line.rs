@@ -1,4 +1,5 @@
 //! Position along a selected geodesic, parametrised by auxiliary arc.
+//! The line frame follows Karney (2013), eqs. (5)–(14).
 use super::{
     Problem,
     series::{Integrals, Model},
@@ -82,7 +83,7 @@ impl<'a, T: Endpoint> Line<'a, T> {
             .div(&self.d1.add(&path.d2))
     }
 
-    // Karney (2013), equations 38–40. Rewriting the leading difference
+    // Karney (2013), eqs. (38)–(40). Rewriting the leading difference
     // in terms of sin(sigma12) keeps the transverse displacement relative.
     pub fn reduced_length(&self, path: &Path<T>, rotation: &Angle<T>) -> Attempt<I<T>> {
         let a = &self.start;
@@ -97,8 +98,8 @@ impl<'a, T: Endpoint> Line<'a, T> {
         Ok(m.mul(&self.model.b))
     }
 
-    // The inverse only needs the reduced length. Keep the scale
-    // calculation available for checking composition and derivatives.
+    // Geodesic scales from Karney (2013), eq. (39), for testing composition
+    // and derivatives. The inverse only needs the reduced length.
     #[cfg(test)]
     pub fn scales(&self, path: &Path<T>, rotation: &Angle<T>) -> Attempt<(I<T>, I<T>)> {
         let a = &self.start;
@@ -220,7 +221,8 @@ impl Spheroid {
         // Before the cut the exact offset is already the shortest path.
         // Moving its endpoint by the two angular rounding allowances
         // changes distance by < 4e-15 a, below the 64ε a tolerance.
-        // The injectivity radius exceeds 0.96π a, including this margin.
+        // Klingenberg's bound gives at least 0.96π a, including this
+        // margin (Abresch and Meyer, 1997, Theorem 1.5).
         if radius / self.equatorial_radius() < 2.9 {
             if origin.same_position(vertex) {
                 return Err(Error::InvalidBufferRadius);
@@ -278,9 +280,8 @@ impl Problem for Offset {
     fn evaluate<T: Endpoint>(&self, model: &Model<T>, scale: Scale) -> Attempt<()> {
         let distance = scale.arc(self.radius)?;
         let invalid = || Failure::Error(Error::InvalidBufferRadius);
-        // For all supported shapes the first cut is farther than 2.9a.
-        // In particular K <= (0.96a)^-2, and on a convex spheroid
-        // the nearest cut is no closer than the first conjugate bound.
+        // K <= (0.96a)^-2, so the first cut is farther than 2.9a
+        // by Klingenberg's bound (Abresch and Meyer, 1997, Theorem 1.5).
         if !distance.below(&I::from(2.9)) {
             let (beta, _) = model.reduced_latitude(self.origin.latitude)?;
             let az = Angle::degrees(self.bearing)?;

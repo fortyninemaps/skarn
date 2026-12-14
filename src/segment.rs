@@ -31,7 +31,8 @@ impl Spheroid {
         let dx = longitude_delta(start.longitude, end.longitude).high * parallel;
         let dy = b - a;
         let bound = (dx * dx + dy * dy).sqrt() * 0.019 + 16. * f64::EPSILON;
-        // As in the buffer offset check, the cut locus is beyond 2.9 a.
+        // Klingenberg's injectivity radius estimate places the cut locus
+        // beyond 2.9 a (Abresch and Meyer, 1997, Theorem 1.5).
         // Long candidates still require a checked inverse and tie decision.
         let arc_bound = if bound < 2.9 {
             bound
@@ -529,7 +530,8 @@ impl Spheroid {
             Ok(Contact::Disjoint) | Err(Error::InsufficientPrecision { .. })
         ) {
             // A positive minimum between two geodesics on a positively
-            // curved surface must involve an endpoint (second variation).
+            // curved surface must involve an endpoint. Apply the second
+            // variation as in Petersen and Wilhelm (2003), Theorem 2.
             let mut unresolved = None;
             for (p, e) in [(a, y), (b, y), (c, x), (d, x)] {
                 match self.on_edge(p, e) {

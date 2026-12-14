@@ -457,8 +457,9 @@ impl Model {
                 && sine_error.lane(i) <= s.value.lane(i) * 0.125
                 && (input(i).dl.high == 0. || window.lane(i) < t.value.lane(i).abs())
         })?;
-        // First variation gives d(length/a)/dλ = spin. The check on
-        // sin(arc) above bounds the remainder by |residual|² / s.value.
+        // First variation along the endpoint parallel (Lang, Theorem
+        // 1.15) gives d(length/a)/dλ = spin. The check on sin(arc)
+        // above bounds the remainder by |residual|² / s.value.
         Some(Solution {
             length: (b * i1 - spin * residual).widen(bound * (bound / s.value)),
             east: east.widen(bound * 2.),
@@ -498,6 +499,8 @@ impl Spheroid {
         let lon = exact(base.high) + exact(base.low) + degrees(phase - drift)?;
         let lon = lon - exact(360. * (lon.value / 360.).round());
         let lat = degrees(atan2(z, (x * x + y * y).sqrt()? * m.b, rotation)?)?;
+        // Ziv's rounding test (1991). Both endpoints must give the same
+        // binary64 coordinate for this shortcut to succeed.
         let output = |value: Ball| {
             let range = value.interval::<Double>()?;
             let (a, b) = range.scaled_endpoints(0);
