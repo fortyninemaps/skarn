@@ -3,10 +3,10 @@ use super::{
     Problem,
     series::{Integrals, Model},
 };
-use crate::Point;
 use crate::numeric::{
     Angle, Attempt, Endpoint, Failure, Interval as I, Scale, atan2_degrees, rounded_angle,
 };
+use crate::{Error, Point};
 
 pub(super) struct Line<'a, T> {
     model: &'a Model<T>,
@@ -122,7 +122,7 @@ impl<'a, T: Endpoint> Line<'a, T> {
         Ok((m12, m21))
     }
 
-    fn advance(&self, distance: &I<T>) -> Attempt<(Angle<T>, I<T>)> {
+    pub(super) fn advance(&self, distance: &I<T>) -> Attempt<(Angle<T>, I<T>)> {
         let mut target = distance.div(&self.model.b)?;
         let mut secular = I::from(0.);
         if target.midpoint() > std::f64::consts::TAU {
@@ -165,6 +165,82 @@ impl<'a, T: Endpoint> Line<'a, T> {
             .mul(&self.sin_alpha0)
             .mul(&secular.add(&path.integrals.i3));
         Ok((angle, drift))
+    }
+}
+
+/// An offset must stop before the cut, even if travelling past it
+/// would shorten the return distance by less than the public tolerance.
+pub(crate) struct Offset {
+    pub origin: Point,
+    pub bearing: f64,
+    pub radius: f64,
+    pub vertex: Point,
+}
+
+impl Problem for Offset {
+    const NAME: &'static str = "buffer offset";
+    type Output = ();
+    fn evaluate<T: Endpoint>(&self, model: &Model<T>, scale: Scale) -> Attempt<()> {
+        let distance = scale.arc(self.radius)?;
+        let invalid = || Failure::Error(Error::InvalidBufferRadius);
+        // For all supported shapes the first cut is farther than 2.9a.
+        // In particular K <= (0.96a)^-2, and on a convex spheroid
+        // the nearest cut is no closer than the first conjugate bound.
+        if !distance.below(&I::from(2.9)) {
+            let (beta, _) = model.reduced_latitude(self.origin.latitude)?;
+            let az = Angle::degrees(self.bearing)?;
+            let line = Line::new(model, &beta, &az)?;
+            let half = model.b.mul(&model.half_turn(&line.k2)?.i1);
+            if half.below(&distance) {
+                return Err(invalid());
+            }
+            if !distance.below(&half) {
+                return Err(Failure::Retry("auxiliary half-turn"));
+            }
+            // On a prolate spheroid the cut can occur before sigma=pi.
+            // For an oblique geodesic it is the opposite meridian. For
+            // a meridian use the first zero of the reduced length.
+            if model.flattening < 0. && self.origin.latitude.abs() != 90. {
+                let (arc, drift) = line.advance(&distance)?;
+                let margin = if az.sin.is_zero() {
+                    let sigma = crate::numeric::atan2(&arc.sin, &arc.cos)?;
+                    line.reduced_length(&line.path(&sigma, &arc)?, &arc)?
+                } else {
+                    let correction = Angle::radians(&drift.abs())?;
+                    let x = beta
+                        .cos
+                        .mul(&arc.cos)
+                        .sub(&beta.sin.mul(&az.cos).mul(&arc.sin));
+                    let y = az.sin.abs().mul(&arc.sin);
+                    y.mul(&correction.cos).add(&x.mul(&correction.sin))
+                };
+                if margin.negative() {
+                    return Err(invalid());
+                }
+                if !margin.positive() {
+                    return Err(Failure::Retry("prolate cut point"));
+                }
+            }
+        }
+        // Check the sampled, rounded vertex as well as the ideal walk.
+        let route = super::Shortest {
+            start: self.origin,
+            end: self.vertex,
+        }
+        .solve(model)?;
+        let length = match route {
+            super::Inverse::Unique { length, .. } => length,
+            _ => return Err(invalid()),
+        };
+        let error = length.sub(&distance).abs();
+        let tolerance = I::from(64. * f64::EPSILON);
+        if error.below(&tolerance) {
+            Ok(())
+        } else if tolerance.below(&error) {
+            Err(invalid())
+        } else {
+            Err(Failure::Retry("sampled offset distance"))
+        }
     }
 }
 

@@ -11,10 +11,9 @@
 //! # Ok::<(), skarn::Error>(())
 //! ```
 
-use geographiclib_rs::{Geodesic, InverseGeodesic};
 use std::f64::consts::TAU;
 use std::fmt;
-use std::sync::{Arc, OnceLock};
+use std::sync::Arc;
 
 mod area;
 mod buffer;
@@ -49,6 +48,7 @@ pub enum Error {
     TooFewRingPoints,
     RepeatedVertex,
     SelfIntersection,
+    InvalidRegion,
     IndeterminateTopology,
     AreaOverflow,
     InsufficientPrecision {
@@ -75,6 +75,9 @@ impl fmt::Display for Error {
             Self::LengthOverflow => "length is outside the range of a finite positive float",
             Self::TooFewRingPoints => "a Ring requires at least three distinct points",
             Self::RepeatedVertex => "a ring cannot revisit a vertex",
+            Self::InvalidRegion => {
+                "region boundaries cross, overlap or have inconsistent nesting on this spheroid"
+            }
             Self::SelfIntersection => "ring edges cross, touch or double back",
             Self::IndeterminateTopology => "cannot resolve the boundary at this precision",
             Self::AreaOverflow => "surface area is outside the range of a finite positive float",
@@ -137,6 +140,24 @@ impl Point {
         self.latitude
     }
 
+    // Use only for position-based operations that do not need a
+    // bearing frame. Normalize signed zeros for exact graph keys.
+    fn position(self) -> Self {
+        Self {
+            longitude: if self.latitude.abs() == 90. {
+                0.
+            } else {
+                self.longitude + 0.
+            },
+            latitude: self.latitude + 0.,
+        }
+    }
+
+    fn position_key(self) -> (u64, u64) {
+        let p = self.position();
+        (p.longitude.to_bits(), p.latitude.to_bits())
+    }
+
     // At a pole different reference meridians still name the same position.
     fn same_position(self, other: Self) -> bool {
         self.latitude == other.latitude
@@ -151,8 +172,6 @@ pub struct Spheroid(Arc<SpheroidData>);
 struct SpheroidData {
     radius: f64,
     models: geodesic::Models,
-    // Only the remaining topology callers need this backend.
-    legacy: OnceLock<Geodesic>,
 }
 
 impl fmt::Debug for Spheroid {
@@ -179,7 +198,6 @@ impl Spheroid {
         Ok(Self(Arc::new(SpheroidData {
             radius: equatorial_radius,
             models: geodesic::Models::new(flattening),
-            legacy: OnceLock::new(),
         })))
     }
 
@@ -199,20 +217,5 @@ impl Spheroid {
 
     pub fn flattening(&self) -> f64 {
         self.0.models.flattening()
-    }
-
-    // Legacy topology calculations only. Never used on a retry.
-    fn legacy(&self) -> &Geodesic {
-        self.0
-            .legacy
-            .get_or_init(|| Geodesic::new(self.equatorial_radius(), self.flattening()))
-    }
-
-    fn legacy_inverse<T>(&self, start: Point, end: Point) -> T
-    where
-        Geodesic: InverseGeodesic<T>,
-    {
-        self.legacy()
-            .inverse(start.latitude, start.longitude, end.latitude, end.longitude)
     }
 }

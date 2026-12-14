@@ -1,5 +1,5 @@
 use crate::area::{Area, RingOrientation, SurfaceArea};
-use crate::segment::Segment;
+use crate::segment::{Contact, Segment};
 use crate::{Error, Point, Spheroid};
 use std::collections::HashSet;
 use std::ops::Deref;
@@ -21,13 +21,7 @@ impl Ring {
         }
         let mut seen = HashSet::with_capacity(points.len());
         for p in &points {
-            let lon = if p.latitude.abs() == 90.0 {
-                0.0
-            } else {
-                p.longitude
-            };
-            // Canonicalize signed zero for hashing just as Point equality does.
-            if !seen.insert(((lon + 0.0).to_bits(), (p.latitude + 0.0).to_bits())) {
+            if !seen.insert(p.position_key()) {
                 return Err(Error::RepeatedVertex);
             }
         }
@@ -201,20 +195,36 @@ pub(crate) struct Edge {
     radius: f64,
 }
 
-pub(crate) fn normal(p: Point) -> [f64; 3] {
-    let (sy, cy) = p.latitude.to_radians().sin_cos();
-    let (sx, cx) = p.longitude.to_radians().sin_cos();
-    [cy * cx, cy * sx, sy]
+// Bound each coordinate before using a normal for exclusion. A loose
+// enclosure can only disable pruning, never decide a contact.
+fn normal(p: Point) -> Option<[f64; 3]> {
+    use crate::numeric::Angle;
+    let a = Angle::<f64>::degrees(p.latitude).ok()?;
+    let b = Angle::<f64>::degrees(p.longitude).ok()?;
+    let coords = [a.cos.mul(&b.cos), a.cos.mul(&b.sin), a.sin];
+    let estimate = coords.each_ref().map(|v| v.midpoint());
+    coords
+        .iter()
+        .zip(estimate)
+        .all(|(v, x)| v.accepts(x, 16. * f64::EPSILON, 0.))
+        .then_some(estimate)
 }
 
 impl Edge {
-    pub fn new(s: &Spheroid, segment: Segment) -> Self {
-        let a = normal(segment.start);
-        let b = normal(segment.end);
+    pub fn new(segment: Segment) -> Self {
+        let Some((a, b)) = normal(segment.start).zip(normal(segment.end)) else {
+            return Self {
+                segment,
+                center: [0.; 3],
+                radius: 2.,
+            };
+        };
+        // Include uncertainty of both normals, length and scaling,
+        // arithmetic in this filter, and the public proximity radius.
         Self {
             segment,
             center: std::array::from_fn(|i| (a[i] + b[i]) * 0.5),
-            radius: segment.length / s.equatorial_radius() / 1.92 + 128.0 * f64::EPSILON,
+            radius: segment.arc / 1.92 + 192. * f64::EPSILON,
         }
     }
 
@@ -234,8 +244,24 @@ pub(crate) enum Location {
     Boundary,
 }
 
-type NonEmptyEdges = NonEmpty<Vec<Edge>>;
-pub(crate) type Boundary = Coverage<NonEmptyEdges>;
+pub(crate) struct Prepared {
+    edges: Vec<Edge>,
+    ranges: Vec<std::ops::Range<usize>>,
+    // Just to the right of any directed boundary this many of the
+    // individual ring interiors contain the point. To the left, one more.
+    background: usize,
+}
+
+pub(crate) type Boundary = Coverage<Prepared>;
+
+impl Boundary {
+    pub(crate) fn as_slice(&self) -> &[Edge] {
+        match self {
+            Self::Bounded(b) => &b.edges,
+            _ => &[],
+        }
+    }
+}
 
 impl Spheroid {
     /// Reject ambiguous edges, backtracking, crossings and non-adjacent touches.
@@ -250,38 +276,96 @@ impl Spheroid {
             Coverage::Bounded(rings) => rings,
         };
         let mut edges = Vec::new();
+        let mut ranges = Vec::new();
         for ring in rings.as_slice() {
             let base = edges.len();
             for (a, b) in ring.pairs() {
-                edges.push(Edge::new(self, self.segment(a, b)?));
+                edges.push(Edge::new(self.segment(a, b)?));
             }
             let current = &edges[base..];
-            for (i, &edge) in current.iter().enumerate() {
-                let ab = edge.segment;
-                let bc = current[(i + 1) % current.len()].segment;
-                // Adjacent arcs may share their endpoint, never a stretch.
-                if (bc.azimuth - ab.final_azimuth).to_radians().cos() < 0.0 {
-                    let overlaps = if ab.length < bc.length {
-                        self.on_edge(ab.start, bc)?
-                    } else {
-                        self.on_edge(bc.end, ab)?
-                    };
-                    if overlaps {
-                        return Err(Error::SelfIntersection);
-                    }
-                }
-                for (j, &other) in current.iter().take(i.saturating_sub(1)).enumerate() {
-                    if i + 1 == current.len() && j == 0 {
+            for (i, edge) in current.iter().enumerate() {
+                for (j, other) in current[..i].iter().enumerate() {
+                    let adjacent = j + 1 == i || (j == 0 && i + 1 == current.len());
+                    if !adjacent && !edge.may_meet(*other) {
                         continue;
                     }
-                    if edge.may_meet(other) && self.intersects(ab, other.segment)? {
-                        return Err(Error::SelfIntersection);
+                    match edge.segment.contact(self, other.segment)? {
+                        Contact::Touch(_) if adjacent => (),
+                        Contact::Disjoint if !adjacent => (),
+                        _ => return Err(Error::SelfIntersection),
                     }
+                }
+            }
+            ranges.push(base..edges.len());
+        }
+        let mut depth = vec![0; ranges.len()];
+        for (i, r) in ranges.iter().enumerate() {
+            for (j, t) in ranges[..i].iter().enumerate() {
+                let (a_in_b, b_in_a) = self.relationship(&edges[r.clone()], &edges[t.clone()])?;
+                depth[i] += usize::from(a_in_b);
+                depth[j] += usize::from(b_in_a);
+            }
+        }
+        let background = depth[0];
+        if depth.iter().any(|&d| d != background) {
+            return Err(Error::InvalidRegion);
+        }
+        Ok(Boundary::Bounded(Prepared {
+            edges,
+            ranges,
+            background,
+        }))
+    }
+
+    // At a point contact both incoming and outgoing rays must stay on
+    // the same side of the other boundary. Check the sectors even at
+    // contacts where the stored vertex belongs to only one of the rings.
+    fn relationship(&self, a: &[Edge], b: &[Edge]) -> Result<(bool, bool), Error> {
+        let mut contact = None;
+        for (i, x) in a.iter().enumerate() {
+            for (j, y) in b.iter().enumerate() {
+                if !x.may_meet(*y) {
+                    continue;
+                }
+                let p = match x.segment.contact(self, y.segment)? {
+                    Contact::Disjoint => continue,
+                    Contact::Touch(p) => p,
+                    _ => return Err(Error::InvalidRegion),
+                };
+                // Each vertex belongs to the edge leaving it.
+                if p.same_position(x.segment.end) || p.same_position(y.segment.end) {
+                    continue;
+                }
+                let rays = |edges: &[Edge], k: usize| {
+                    let e = edges[k].segment;
+                    let prev = if e.start.same_position(p) {
+                        edges[(k + edges.len() - 1) % edges.len()].segment.start
+                    } else {
+                        e.start
+                    };
+                    [prev, e.end]
+                };
+                let inside = |[prev, next]: [Point; 2], [u, v]: [Point; 2]| {
+                    let side = self.clockwise_first(p, prev, u, next)?;
+                    if side != self.clockwise_first(p, prev, v, next)? {
+                        return Err(Error::InvalidRegion);
+                    }
+                    Ok(side)
+                };
+                let (u, v) = (rays(a, i), rays(b, j));
+                let state = (inside(v, u)?, inside(u, v)?);
+                if contact.replace(state).is_some_and(|old| old != state) {
+                    return Err(Error::InvalidRegion);
                 }
             }
         }
-        let edges = NonEmptyEdges::new(edges).expect("each ring has at least three edges");
-        Ok(Boundary::Bounded(edges))
+        if let Some(rel) = contact {
+            return Ok(rel);
+        }
+        Ok((
+            self.in_ring(b, a[0].segment.start)?,
+            self.in_ring(a, b[0].segment.start)?,
+        ))
     }
 
     /// Total surface area in square metres.
@@ -317,7 +401,14 @@ impl Spheroid {
     /// Total length of all closed boundaries in metres.
     pub fn perimeter<'a>(&self, surface: impl Into<Surface<'a>>) -> Result<f64, Error> {
         let boundary = self.prepare(surface.into())?;
-        crate::line_string::sum_lengths(boundary.as_slice().iter().map(|e| Ok(e.segment.length)))
+        // Only the measurement needs metre-valued lengths. Include the
+        // final scaling and any subnormal rounding in their error tests.
+        crate::line_string::sum_lengths(
+            boundary
+                .as_slice()
+                .iter()
+                .map(|e| self.edge_length(e.segment.start, e.segment.end)),
+        )
     }
 
     /// Strict interior membership. Use [Self::covers] to include boundaries.
@@ -335,54 +426,109 @@ impl Spheroid {
         Ok(self.locate(&boundary, point)? != Location::Outside)
     }
 
-    pub(crate) fn locate(&self, boundary: &Boundary, point: Point) -> Result<Location, Error> {
-        use Location::*;
-        let edges = match boundary {
-            Coverage::Empty => return Ok(Outside),
-            Coverage::Full => return Ok(Inside),
-            Coverage::Bounded(edges) => edges.as_slice(),
-        };
-        let p = normal(point);
-        for &edge in edges {
-            if edge.near(p, edge.radius) && self.on_edge(point, edge.segment)? {
-                return Ok(Boundary);
+    fn locate(&self, boundary: &Boundary, p: Point) -> Result<Location, Error> {
+        let n = normal(p);
+        for edge in boundary.as_slice() {
+            if n.is_none_or(|n| edge.near(n, edge.radius)) && self.on_edge(p, edge.segment)? {
+                return Ok(Location::Boundary);
             }
         }
+        Ok(if self.off_boundary(boundary, p)? {
+            Location::Inside
+        } else {
+            Location::Outside
+        })
+    }
 
-        // Start inside an edge, so the outgoing ray's turn tells us which
-        // side it enters. Each transverse crossing toggles that state. A ray
-        // through a vertex or along an edge is retried from another anchor.
-        for fraction in [0.5, 0.25, 0.75] {
-            'anchor: for (i, edge) in edges.iter().enumerate() {
-                let (origin, tangent) =
-                    self.position(edge.segment, edge.segment.length * fraction)?;
-                let ray = match self.segment(origin, point) {
-                    Ok(ray) => ray,
-                    Err(Error::AmbiguousSegment | Error::CoincidentEndpoints) => continue,
-                    Err(error) => return Err(error),
+    // For graph vertices proved to be off the other input by the contact
+    // pass. Public proximity must never collapse a narrow component.
+    pub(crate) fn off_boundary(&self, boundary: &Boundary, p: Point) -> Result<bool, Error> {
+        let b = match boundary {
+            Boundary::Empty => return Ok(false),
+            Boundary::Full => return Ok(true),
+            Boundary::Bounded(b) => b,
+        };
+        let mut count = 0;
+        for range in &b.ranges {
+            count += usize::from(self.in_ring(&b.edges[range.clone()], p)?);
+        }
+        if count == b.background {
+            Ok(false)
+        } else if count == b.background + 1 {
+            Ok(true)
+        } else {
+            Err(Error::InvalidRegion)
+        }
+    }
+
+    // Use an exact stored vertex as anchor. The clockwise sector from
+    // its incoming back-azimuth to its outgoing tangent lies inside.
+    fn in_ring(&self, edges: &[Edge], p: Point) -> Result<bool, Error> {
+        let shoot = |target: Point| -> Result<Option<bool>, Error> {
+            'anchor: for (i, e) in edges.iter().enumerate() {
+                let origin = e.segment.start;
+                let prev = edges[(i + edges.len() - 1) % edges.len()].segment.start;
+                let ray = match self.segment(origin, target) {
+                    Ok(ray) => Edge::new(ray),
+                    Err(
+                        Error::AmbiguousSegment
+                        | Error::CoincidentEndpoints
+                        | Error::InsufficientPrecision { .. },
+                    ) => continue,
+                    Err(e) => return Err(e),
                 };
-                let turn = (ray.azimuth - tangent).to_radians().sin();
-                if turn.abs() <= 128.0 * f64::EPSILON {
-                    continue;
-                }
-                let mut inside = turn < 0.0;
-                let ray = Edge::new(self, ray);
-                for (j, &other) in edges.iter().enumerate() {
-                    if i == j || !ray.may_meet(other) {
+                let mut parity = false;
+                for other in edges {
+                    let s = other.segment;
+                    if s.start.same_position(origin)
+                        || s.end.same_position(origin)
+                        || !ray.may_meet(*other)
+                    {
                         continue;
                     }
-                    if self.intersects(ray.segment, other.segment)? {
-                        if self.on_edge(other.segment.start, ray.segment)?
-                            || self.on_edge(other.segment.end, ray.segment)?
-                        {
-                            continue 'anchor;
-                        }
-                        inside = !inside;
+                    match ray.segment.contact(self, s) {
+                        Ok(Contact::Disjoint) => (),
+                        Ok(Contact::Crossing | Contact::Pole(_)) => parity = !parity,
+                        Ok(_) | Err(Error::InsufficientPrecision { .. }) => continue 'anchor,
+                        Err(e) => return Err(e),
                     }
                 }
-                return Ok(if inside { Inside } else { Outside });
+                match self.clockwise_first(origin, prev, target, e.segment.end) {
+                    Ok(entered) => return Ok(Some(entered ^ parity)),
+                    Err(Error::InsufficientPrecision { .. }) => continue,
+                    Err(e) => return Err(e),
+                }
+            }
+            Ok(None)
+        };
+        if let Some(answer) = shoot(p)? {
+            return Ok(answer);
+        }
+        // For example, an antipode of a triangle vertex can make every
+        // single-leg ray ambiguous. Retry with a checked, off-edge bend.
+        'waypoint: for (lon, lat) in [(17., 23.), (-127., -37.), (71., -53.), (-63., 68.)] {
+            let q = Point {
+                longitude: lon,
+                latitude: lat,
+            };
+            let Ok(ray) = self.segment(q, p) else {
+                continue;
+            };
+            let mut parity = false;
+            for other in edges {
+                match ray.contact(self, other.segment) {
+                    Ok(Contact::Disjoint) => (),
+                    Ok(Contact::Crossing | Contact::Pole(_)) => parity = !parity,
+                    _ => continue 'waypoint,
+                }
+            }
+            if let Some(answer) = shoot(q)? {
+                return Ok(answer ^ parity);
             }
         }
-        Err(Error::IndeterminateTopology)
+        Err(Error::InsufficientPrecision {
+            operation: "ring membership",
+            decision: "transverse ray",
+        })
     }
 }

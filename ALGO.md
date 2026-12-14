@@ -1,7 +1,7 @@
 # Skarn's spheroidal geometry algorithms
 
-**Design and implementation plan.** Skarn will own the geometry in Rust.
-GeographicLib will serve as a test reference. The first priority is to
+**Design and implementation plan.** Skarn implements the geometry in Rust.
+GeographicLib serves as a test reference. The first priority is to
 detect when numerical uncertainty could change an answer, especially a
 choice of path, side or topology. Improving the number of cases we can
 resolve comes next.
@@ -555,35 +555,92 @@ the great-circle triangle formula.
 
 ### Finite arcs and issue 003
 
-Use a single finite-arc classifier for membership, intersection, overlap,
-validation and splitting. Keep the actual contact type separate from a
-proximity test. A near miss within the public tolerance can satisfy a
-Boolean query without proving a crossing or a common boundary.
+The [finite-arc classifier](src/segment.rs) distinguishes a proper
+crossing, an isolated touch, a shared interval and disjoint arcs.
+It uses the unrounded [inverse tangents](src/geodesic/topology.rs).
+Lengths in the topology code are in units of the equatorial radius.
+Changing that radius alone cannot change which edges meet. A separate
+measurement in metres or square metres can still fail a range check.
 
-1. Bound the search on the two parameter intervals. Use conservative
-   spatial bounds to discard distant pairs. A simple fallback uses the
-   triangle inequality. For midpoint separation `d` and half-lengths
-   `r₁, r₂`, the minimum is at least `max(0, d − r₁ − r₂)` and at most
-   `d`. Set one radius to zero for point membership. Include endpoints
-   and tighten bounds by subdivision.
-2. Use [Karney's geodesic intersections](https://arxiv.org/pdf/2308.00495)
-   to generate candidates. Refine transverse intersections in both line
-   parameters using positions and tangents in a common local frame.
-   Check existence and uniqueness with interval Newton where regular.
-   Check finite limits, endpoints and unexplored intervals before claiming
-   disjointness. Nearly parallel tangents need a separate coincidence
-   check. An unconverged iteration proves nothing about disjointness.
-3. Reuse a common parent line when available. Otherwise establish the
-   same geodesic from exact shared positions with a unique intervening
-   arc, or from a common position and collinear tangents. Intersect
-   oriented parameter ranges. One endpoint is a touch. Any proven
-   positive length counts, even below `τ`. A separated midpoint rules
-   out a proposed match. Matching samples alone cannot prove coincidence.
-4. Store split events on their parent lines. Refine overlapping parameter
-   intervals until the events are ordered or proven identical. Graph
-   fragments retain path identity even when vertex pairs match. If
-   rounding output coordinates would lose a branch, add a waypoint on
-   the selected path where compatible with the API or report uncertainty.
+#### Incidence and coincidence
+
+A shortest non-meridional arc is a graph of latitude over a longitude
+interval. Clairaut's constant fixes the sign of the longitude derivative.
+The interval spans less than 180° for a unique such arc. Use the low
+part of each longitude difference when deciding whether it is exactly
+180°. A meridian has one or two monotone latitude intervals, with an
+explicit pole between them if necessary.
+
+For two graphs, compare their latitudes at each end of the common
+longitude interval. One graph supplies an exact endpoint there.
+From the nearer end of the other graph, the query meridian lies at
+most 90° away. On this side of the cut locus the initial heading to
+the meridian varies monotonically with target latitude. Two distinct
+targets could have the same initial direction only if one geodesic
+visited that longitude twice. The determinant of the initial tangent
+components thus determines the ordering. A vertical interval uses
+the same comparisons at its latitude limits.
+
+Two distinct common positions force coincidence between them by
+uniqueness of the shortest subarc, and hence continuation along the
+same geodesic. A single common position at an interval limit is a
+touch. Opposite strict orderings establish one transverse crossing.
+Equal strict orderings exclude all crossings. This decides incidence
+before solving for any new vertex. The order test on stored endpoints
+also permits positive overlaps and gaps shorter than the query tolerance.
+
+Use identities for shared positions, meridians, the equator and
+equatorial midpoints fixed by half-turn symmetry. On a sphere there
+is also an [exact coplanarity check](src/sphere.rs) when a tangent
+determinant straddles zero. Every binary64 angle is an integer multiple
+of 2⁻¹⁰⁷⁴ degrees. Expand the Cartesian determinant in powers of the
+corresponding root of unity. There are only 48 terms. By the
+[cyclotomic polynomial identities](https://en.wikipedia.org/wiki/Cyclotomic_polynomial),
+with D = 12 × 2¹⁰⁷⁴ the minimal polynomial is Φ₃₀(xᴰ).
+Group exponents by residue modulo D and reduce each group modulo
+Φ₃₀. All remainders must vanish to establish coplanarity. Elsewhere
+an unresolved determinant requires refinement or a precision error.
+
+#### Proximity
+
+Only the public segment and boundary membership queries admit a gap
+of τ = 64 ε in radius units. For disjoint arcs a minimum positive
+separation must involve an endpoint. Otherwise the shortest connector
+is perpendicular to both geodesics. Varying it in a parallel normal
+direction moves both ends along the two arcs. The second variation is
+strictly negative on a positively curved surface, contradicting a
+minimum. See [Petersen and Wilhelm, theorem 2](https://doi.org/10.4153/CMB-2003-013-4).
+
+For a point Q and arc of length L starting at A, set
+t = min(distance(A,Q), L). By the reverse triangle inequality every
+point within τ is at a station in [t − τ, t + τ]. Project Q onto the
+Cartesian tangent at t, clamped to this window and the finite arc.
+The minimum principal radius exceeds 0.96, so the tangent remainder
+is bounded by 0.53 τ². For a chord of length at most τ the shortest
+surface arc is shorter than 2τ by mapping through the unit sphere.
+The same curvature bound then bounds the arc to chord difference.
+Widen the tangent distance by 4τ² and retry if the interval overlaps
+the threshold. Never turn a proximity result into a graph vertex.
+
+#### Constructing crossings
+
+For a proven crossing, use the two original arc lengths as parameters.
+Evaluate Cartesian positions and unit tangents by rotating the auxiliary
+great circle, subtracting the longitude drift and multiplying its vertical
+coordinate by 1 − f. This works at the poles. As in
+[Karney's geodesic intersections](https://arxiv.org/pdf/2308.00495),
+a great-circle approximation helps generate candidates on long arcs.
+
+Solve the position difference in two coordinates by Newton iteration.
+Drop the coordinate with the largest estimated tangent minor. Check that
+the omitted coordinates stay on the same side of zero in the search
+box, making the projection injective on that part of the ellipsoid.
+Over a box of radius r each component of either tangent varies by at
+most 1.05 r. Require a nonsingular interval Jacobian and a Newton
+image strictly inside the box and both parent arcs. Enclose the new
+vertex with the tangent remainder and check coordinate rounding.
+A known meridian or exact symmetry fixes its coordinate directly.
+Failure to prove a split aborts the operation.
 
 The baseline `segments_intersect` agreed with GeographicLib 2.5
 `IntersectTool -i` on 20,000 sampled pairs (seed 10103, 5,000 per shape,
@@ -600,31 +657,53 @@ on the same build exposed the following failures. Use longitude first.
 
 ### Regions, overlay and buffers
 
-* Validate each ring and the relationships between rings on the chosen
-  spheroid. Reject incompatible component crossings, overlaps or hole
-  nesting consistently across area, perimeter, membership and overlay.
-  Preserve legitimate point contacts. For issue 001, a union of disjoint
-  components on a sphere may overlap on WGS84. A change of radius alone
-  should preserve the topology.
-* Locate boundary points first. For other points, start on a directed
-  edge, determine which side a ray enters, then toggle at transverse
-  crossings. Retry ambiguous rays through vertices or along edges.
-  Keep this independent of computed area.
-* Split at classified events. Evaluate the Boolean truth table on both
-  sides of each fragment. Retain changes, orient with the result on the
-  left and trace cycles in tangent order. Preserve empty versus full
-  coverage if no cycle remains. Verify rounded output on the same
-  spheroid before exposing it.
-* Sample discs by walking at successive azimuths. Build corridors from
-  sampled offsets and round caps, combining pieces by balanced unions.
-  Check that each offset remains shortest to its source. Exercise
-  self-crossings, retracing and the wide-corridor disc fallback. Keep
-  `segments` as the user's sampling control and test convergence against
-  analytic spherical caps where applicable.
+[Preparation](src/ring.rs) validates each simple ring and checks the
+relationships between rings on the requested spheroid. Reject crossings
+and shared intervals within one region. At isolated contacts, both rays
+of one ring must remain on the same side of the other. For each ring,
+count how many other directed interiors contain its boundary away from
+contacts. All counts must be equal to a common background k. Otherwise
+some faces have inconsistent coverage, even when no two edges cross.
+A point off the boundaries is selected if its count is k + 1 and
+excluded if it is k. This admits nested holes, islands, complements
+and point contacts. An invalid combination raises `InvalidRegion`.
+
+Locate a point in a single ring by starting a ray at an exact vertex.
+The sector clockwise from the reverse incoming tangent to the outgoing
+tangent is inside. Toggle at transverse crossings. Retry a ray through
+a vertex or along an edge with another starting vertex or an intermediate
+waypoint. The computation is independent of the signed area.
+
+The [overlay graph](src/overlay.rs) retains the two parents of a crossing.
+Order cuts by monotone longitude or latitude. If rounded values tie,
+reconstruct and compare the enclosed stations on the parent. Only merge
+fragments whose parents shared a proven interval. Two distinct events
+collapsing to one stored point, a change of geodesic branch near the
+cut, or an inversion of tangent order requires a precision error.
+Check the cyclic order both at new crossings and at original junctions
+affected by rounding. A rounded sliver can otherwise select almost
+the entire surface. The [regression](tests/topology.rs) exercises all
+18 orderings of one such pair of triangles.
+
+Apply the Boolean truth table to the left and right sides of each
+fragment, checking membership from both ends. Keep a change of state
+with the selected face on the left. Follow exits in clockwise order
+from the reverse incoming tangent, preserve empty or full coverage
+when no boundary remains, and validate the rounded result.
+
+[Buffers](src/buffer.rs) sample the requested number of azimuths per
+circle. Each [offset](src/geodesic/line.rs) must remain shortest along
+the requested heading. Check the auxiliary half-turn limit. On prolate
+bodies also check the opposite meridian or the first conjugate point
+for meridional travel. Check the distance to each rounded vertex
+separately. A retraced edge contributes one corridor in a canonical
+direction. Combine corridors and wide-offset fallback discs by balanced
+unions. Increasing the resolution controls sampling error separately
+from arithmetic precision.
 
 ## Implementation plan
 
-**Steps 1–4 are implemented.** The [frozen vertices](tests/fixtures/polar.txt)
+**Steps 1–5 are implemented.** The [frozen vertices](tests/fixtures/polar.txt)
 exercise both sides of the old cutoff through Rust and Python. The
 [polar integral](src/polar.rs) remains an independent test reference.
 The [general integral](src/geodesic/area.rs) applies throughout the
@@ -643,11 +722,17 @@ Point queries and edge lengths use the [native kernel](src/geodesic/mod.rs).
 The [integrals](src/geodesic/series.rs) use degrees 12, 21, 25 and 50
 for the four arithmetic levels. The [line](src/geodesic/line.rs) shares
 its frame and constants across the direct solve. Subsegments retain the
-original origin, heading and distance offset. The legacy solver is
-initialised on demand by topology, including some boundary validation
-performed before area queries. Step 5 will migrate those predicates.
-Bounds on the area of stored vertices assume a valid boundary and
-do not certify the preceding overlay.
+original origin, heading and distance offset. GeographicLib is now a
+test-only dependency. The [topology regressions](tests/topology.rs) and
+[Python tests](python/tests/test_topology.py) cover issues 001, 003,
+005, 006 and 007. The public polar bands still cover issue 002.
+Area bounds apply to the stored vertices. Sampling and rounding of
+constructed geometries remain separate sources of error.
+
+Step 5 repeated the 20,000 segment pairs and 12,000 contact groups
+above. The independent review also tested 840 offset cut decisions
+against GeographicLib 2.5 and 1,200 pairs of spherical triangles
+against Boolean area and membership identities.
 
 Step 3 tests include [20 WGS84 cases](tests/fixtures/geodesics.txt)
 and [14 oblate and prolate cases](tests/fixtures/limits.txt). They check
@@ -655,10 +740,9 @@ both forward azimuths, endpoint reconstruction, path reversal, reduced
 length and scales. Additional tests cover derivative composition,
 multi-turn walks, cut thresholds, opposite poles and precision exhaustion.
 
-Each stage should be independently testable. Keep the existing backend
-available for comparisons during development. Switch a caller only when
-its full dependency chain can propagate uncertainty. Never use
-GeographicLib to resolve an inconclusive native calculation.
+Each stage should be independently testable. Use GeographicLib for
+comparisons in tests. Never use it to resolve an inconclusive native
+calculation.
 
 1. **Demonstrate detection first.** Freeze the actual vertices for the
    polar bands as exact binary inputs, independent of future `walk`
@@ -697,13 +781,13 @@ GeographicLib to resolve an inconclusive native calculation.
    operand permutations, Boolean identities, area conservation, nested
    holes, tangent contacts and reversed genuine overlaps. Force precision
    exhaustion inside a split and verify that no partial geometry escapes.
-6. **Optimise and remove the runtime dependency.** Benchmark in release
+6. **Optimise and verify the distribution.** Benchmark in release
    mode against the current version, then optimise coefficient reuse,
    repeated line positions, fast series and spatial pruning. Track
    latency, throughput, allocations, retry rate and failures for ordinary
    and difficult inputs separately. Include Rust kernels and Python calls,
    varying vertex count and buffer resolution. Require unchanged decision
-   tests. Move `geographiclib-rs` to dev dependencies only and check
+   tests. Keep `geographiclib-rs` test-only and recheck
    `cargo tree --workspace -e normal,build` and a clean wheel install.
    Update the README with measured accuracy and the new API conventions.
 

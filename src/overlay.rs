@@ -1,8 +1,10 @@
 //! Boolean operations on directed geodesic boundaries.
-use crate::ring::{Boundary, Edge, Location, normal};
-use crate::segment::Segment;
+use crate::geodesic::topology::{Crossing, Cut, CutOrder};
+use crate::numeric::{Budget, Scale};
+use crate::ring::{Boundary, Edge};
+use crate::segment::{Contact, Segment};
 use crate::{Error, LineString, Point, Region, Ring, Spheroid, Surface};
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 
 #[derive(Clone, Copy)]
 enum Op {
@@ -26,16 +28,18 @@ impl Op {
 impl Spheroid {
     pub(crate) fn line_edges(&self, line: &LineString) -> Result<Vec<Edge>, Error> {
         line.windows(2)
-            .map(|w| Ok(Edge::new(self, self.segment(w[0], w[1])?)))
+            .map(|w| Ok(Edge::new(self.segment(w[0], w[1])?)))
             .collect()
     }
 
     /// Whether the two line strings share any stretch of positive length.
     pub fn overlaps(&self, a: &LineString, b: &LineString) -> Result<bool, Error> {
         let (a, b) = (self.line_edges(a)?, self.line_edges(b)?);
-        for &x in &a {
-            for &y in &b {
-                if x.may_meet(y) && self.shared_endpoints(x.segment, y.segment)?.len() == 2 {
+        for x in a {
+            for y in &b {
+                if x.may_meet(*y)
+                    && matches!(x.segment.contact(self, y.segment)?, Contact::Shared(..))
+                {
                     return Ok(true);
                 }
             }
@@ -47,52 +51,45 @@ impl Spheroid {
     pub fn overlap(&self, a: &LineString, b: &LineString) -> Result<Vec<LineString>, Error> {
         let (a, b) = (self.line_edges(a)?, self.line_edges(b)?);
         let mut parts = Vec::new();
-        let mut path = Vec::new();
-        for &x in &a {
-            let mut intervals = Vec::new();
-            for &y in &b {
-                if !x.may_meet(y) {
+        let mut path: Vec<Point> = Vec::new();
+        for x in a {
+            let edge = x.segment;
+            let mut spans = Vec::new();
+            for y in &b {
+                if !x.may_meet(*y) {
                     continue;
                 }
-                let hits = self.shared_endpoints(x.segment, y.segment)?;
-                if let [u, v] = hits[..] {
-                    let from = self.distance(x.segment.start, u)?;
-                    let to = self.distance(x.segment.start, v)?;
-                    intervals.push(if from < to {
-                        (from, to, u, v)
+                if let Contact::Shared(u, v) = edge.contact(self, y.segment)? {
+                    spans.push(if edge.order(u, v).is_lt() {
+                        (u, v)
                     } else {
-                        (to, from, v, u)
+                        (v, u)
                     });
                 }
             }
-            intervals.sort_unstable_by(|a, b| a.0.total_cmp(&b.0));
+            spans.sort_by(|a, b| edge.order(a.0, b.0));
             let mut last = None;
-            for (lo, hi, start, end) in intervals {
+            for (u, v) in spans {
                 if let Some(previous) = last {
-                    if lo <= previous + self.tolerance() {
-                        if hi > previous {
+                    if edge.order(u, previous).is_le() {
+                        if edge.order(v, previous).is_gt() {
                             path.pop();
-                            path.push(end);
-                            last = Some(hi);
+                            path.push(v);
+                            last = Some(v);
                         }
                         continue;
                     }
                 }
-                if path
-                    .last()
-                    .map(|&p| self.distance(p, start))
-                    .transpose()?
-                    .is_some_and(|d| d > self.tolerance())
-                {
+                if path.last().is_some_and(|p| !p.same_position(u)) {
                     parts.push(LineString::new(std::mem::take(&mut path))?);
                 }
                 if path.is_empty() {
-                    path.push(start);
+                    path.push(u);
                 }
-                path.push(end);
-                last = Some(hi);
+                path.push(v);
+                last = Some(v);
             }
-            if !path.is_empty() && last.is_none_or(|d| d + self.tolerance() < x.segment.length) {
+            if !path.is_empty() && last.is_none_or(|p| !edge.end.same_position(p)) {
                 parts.push(LineString::new(std::mem::take(&mut path))?);
             }
         }
@@ -100,77 +97,6 @@ impl Spheroid {
             parts.push(LineString::new(path)?);
         }
         Ok(parts)
-    }
-
-    // Coincident subarcs have two distinct common endpoints. A single
-    // common endpoint represents a touch, including a T-junction.
-    fn shared_endpoints(&self, a: Segment, b: Segment) -> Result<Vec<Point>, Error> {
-        let mut hits = Vec::new();
-        for (p, edge) in [(a.start, b), (a.end, b), (b.start, a), (b.end, a)] {
-            if !self.on_edge(p, edge)? {
-                continue;
-            }
-            let mut distinct = true;
-            for &q in &hits {
-                if self.distance(p, q)? <= self.tolerance() {
-                    distinct = false;
-                    break;
-                }
-            }
-            if distinct {
-                hits.push(p);
-            }
-        }
-        Ok(hits)
-    }
-
-    /// Locate an already established proper crossing. Subdivide long arcs as
-    /// in the predicate, then bracket the change of side on the actual geodesic.
-    fn crossing(&self, a: Segment, b: Segment) -> Result<Point, Error> {
-        if a.length + b.length > 1.5 * self.equatorial_radius() {
-            let (long, short) = if a.length >= b.length { (a, b) } else { (b, a) };
-            let (left, right) = self.bisect(long)?;
-            if self.on_edge(left.end, short)? {
-                return Ok(left.end);
-            }
-            let half = if self.intersects(left, short)? {
-                left
-            } else {
-                right
-            };
-            return self.crossing(half, short);
-        }
-        let side = |p| {
-            let (d, az, _, _): (f64, f64, f64, f64) = self.legacy_inverse(b.start, p);
-            d * (az - b.azimuth).to_radians().sin()
-        };
-        let (mut lo, mut hi) = (0., a.length);
-        let (mut flo, mut fhi) = (side(a.start), side(a.end));
-        for step in 0..64 {
-            // Use secant steps first, with bisection to guarantee progress.
-            let fraction = if step < 6 && flo != fhi {
-                (flo / (flo - fhi)).clamp(0.0, 1.0)
-            } else {
-                0.5
-            };
-            let x = lo + fraction * (hi - lo);
-            let (p, _) = self.position(a, x)?;
-            let f = side(p);
-            if f == 0.0
-                || hi - lo < self.tolerance() / 8.0
-                || (step < 6 && f.abs() < self.tolerance() / 32.0)
-            {
-                return Ok(p);
-            }
-            if f.is_sign_negative() == flo.is_sign_negative() {
-                lo = x;
-                flo = f;
-            } else {
-                hi = x;
-                fhi = f;
-            }
-        }
-        Err(Error::IndeterminateTopology)
     }
 
     /// Combine the interiors, discarding internal boundaries.
@@ -210,85 +136,219 @@ impl Spheroid {
     }
 
     fn overlay(&self, a: Surface<'_>, b: Surface<'_>, op: Op) -> Result<Region, Error> {
+        self.overlay_with_budget(a, b, op, Budget::Extended)
+    }
+
+    fn overlay_with_budget(
+        &self,
+        a: Surface<'_>,
+        b: Surface<'_>,
+        op: Op,
+        budget: Budget,
+    ) -> Result<Region, Error> {
         let (a, b) = (self.prepare(a)?, self.prepare(b)?);
-        let (edges_a, edges_b) = (a.as_slice(), b.as_slice());
-        let mut cuts = vec![Vec::new(); edges_a.len() + edges_b.len()];
-        for (i, &x) in edges_a.iter().enumerate() {
-            for (j, &y) in edges_b.iter().enumerate() {
-                if !x.may_meet(y) || !self.intersects(x.segment, y.segment)? {
+        let (left, right) = (a.as_slice(), b.as_slice());
+        let mut cuts = vec![Vec::new(); left.len() + right.len()];
+        let mut graph = Graph::default();
+        let mut occupied: BTreeSet<_> = left
+            .iter()
+            .chain(right)
+            .map(|e| e.segment.start.position_key())
+            .collect();
+        for (i, x) in left.iter().enumerate() {
+            for (j, y) in right.iter().enumerate() {
+                if !x.may_meet(*y) {
                     continue;
                 }
-                let mut hits = self.shared_endpoints(x.segment, y.segment)?;
-                if hits.is_empty() {
-                    hits.push(self.crossing(x.segment, y.segment)?);
-                }
-                for p in hits {
-                    cuts[i].push(p);
-                    cuts[edges_a.len() + j].push(p);
+                let j = j + left.len();
+                let mut split = |p| {
+                    cuts[i].push(Cut::Vertex(p));
+                    cuts[j].push(Cut::Vertex(p));
+                };
+                match x.segment.contact(self, y.segment)? {
+                    Contact::Disjoint => (),
+                    Contact::Touch(p) | Contact::Pole(p) => split(p),
+                    Contact::Shared(p, q) => {
+                        graph.shared.insert((i, j));
+                        split(p);
+                        split(q);
+                    }
+                    Contact::Crossing => {
+                        let (p, left) = self.0.models.solve(
+                            Scale::new(self.equatorial_radius()),
+                            Crossing(x.segment, y.segment),
+                            budget,
+                        )?;
+                        // A new transverse vertex must survive projection
+                        // to the public coordinates as a distinct event.
+                        if !occupied.insert(p.position_key()) {
+                            return Err(unresolved("rounded crossings coincide"));
+                        }
+                        let v = graph.vertex(p);
+                        graph.crossings.push((v, left));
+                        cuts[i].push(Cut::Transverse {
+                            point: p,
+                            other: y.segment,
+                        });
+                        cuts[j].push(Cut::Transverse {
+                            point: p,
+                            other: x.segment,
+                        });
+                    }
                 }
             }
         }
-        let mut graph = Graph::default();
-        for (i, edge) in edges_a.iter().chain(edges_b).enumerate() {
+        for (i, edge) in left.iter().chain(right).enumerate() {
             graph.split(
                 self,
                 edge.segment,
                 &mut cuts[i],
-                usize::from(i >= edges_a.len()),
+                i,
+                usize::from(i >= left.len()),
             )?;
         }
-        graph.finish(self, &a, &b, op)
+        let region = graph.finish(self, &a, &b, op)?;
+        // Never let a rounding-induced invalid graph escape.
+        self.prepare((&region).into())?;
+        Ok(region)
     }
 }
 
-// Each undirected fragment records whether each input traverses it forwards,
-// backwards, or not at all. This also handles shared edges with unequal splits.
+fn unresolved(decision: &'static str) -> Error {
+    Error::InsufficientPrecision {
+        operation: "overlay",
+        decision,
+    }
+}
+
+#[derive(Default)]
+struct Piece {
+    directions: [Option<bool>; 2],
+    parent: usize,
+}
+
 #[derive(Default)]
 struct Graph {
     vertices: Vec<Point>,
-    normals: Vec<[f64; 3]>,
-    pieces: BTreeMap<(usize, usize), [Option<bool>; 2]>,
+    index: BTreeMap<(u64, u64), usize>,
+    pieces: BTreeMap<(usize, usize), Piece>,
+    shared: BTreeSet<(usize, usize)>,
+    crossings: Vec<(usize, bool)>,
 }
 
 impl Graph {
-    fn vertex(&mut self, s: &Spheroid, p: Point) -> Result<usize, Error> {
-        let n = normal(p);
-        for (i, u) in self.normals.iter().enumerate() {
-            if (0..3).all(|k| (n[k] - u[k]).abs() <= 128.0 * f64::EPSILON)
-                && (p.same_position(self.vertices[i])
-                    || s.distance(p, self.vertices[i])? <= s.tolerance())
-            {
-                return Ok(i);
-            }
-        }
-        self.normals.push(n);
-        self.vertices.push(p);
-        Ok(self.vertices.len() - 1)
+    fn vertex(&mut self, p: Point) -> usize {
+        *self.index.entry(p.position_key()).or_insert_with(|| {
+            self.vertices.push(p);
+            self.vertices.len() - 1
+        })
     }
 
     fn split(
         &mut self,
         s: &Spheroid,
         edge: Segment,
-        cuts: &mut [Point],
+        cuts: &mut Vec<Cut>,
+        parent: usize,
         input: usize,
     ) -> Result<(), Error> {
-        let mut ordered = cuts
-            .iter()
-            .map(|&p| Ok((s.distance(edge.start, p)?, p)))
-            .collect::<Result<Vec<_>, Error>>()?;
-        ordered.sort_by(|a, b| a.0.total_cmp(&b.0));
-        let mut u = self.vertex(s, edge.start)?;
-        for p in ordered.into_iter().map(|(_, p)| p).chain([edge.end]) {
-            let v = self.vertex(s, p)?;
-            if u == v {
-                continue;
+        // The crossing enclosure already proves strict interiority on
+        // each parent. Its rounded longitude may equal that of an end,
+        // particularly for a nearly vertical edge.
+        cuts.retain(|cut| {
+            !cut.point().same_position(edge.start) && !cut.point().same_position(edge.end)
+        });
+        cuts.sort_by(|a, b| edge.order(a.point(), b.point()));
+        cuts.dedup_by(|a, b| a.point().same_position(b.point()));
+        // Distinct correctly rounded monotone coordinates certify order.
+        // For a tie, compare the original enclosed distances along the
+        // parent. Never infer the order from the other rounded coordinate.
+        for i in 1..cuts.len() {
+            let mut j = i;
+            while j > 0 && edge.order(cuts[j - 1].point(), cuts[j].point()).is_eq() {
+                if s.solve(CutOrder(edge, cuts[j - 1], cuts[j]))?.is_lt() {
+                    break;
+                }
+                cuts.swap(j - 1, j);
+                j -= 1;
             }
-            let piece = self.pieces.entry((u.min(v), u.max(v))).or_default();
-            if piece[input].replace(u < v).is_some() {
+        }
+        cuts.insert(0, Cut::Vertex(edge.start));
+        cuts.push(Cut::Vertex(edge.end));
+        for pair in cuts.windows(2) {
+            let (p, q) = (pair[0].point(), pair[1].point());
+            // A perturbation at the cut locus can select a different
+            // route even if the rounded endpoints are extremely close.
+            if cuts.len() > 2 && edge.arc > 2.9 {
+                let part = s.segment(p, q)?;
+                if part.arc > 2.9 {
+                    let (mid, _) = s.position(part, part.arc * 0.5)?;
+                    if !s.on_edge(mid, edge)? {
+                        return Err(unresolved("rounded fragment changed path"));
+                    }
+                }
+            }
+            let (u, v) = (self.vertex(p), self.vertex(q));
+            let piece = self
+                .pieces
+                .entry((u.min(v), u.max(v)))
+                .or_insert_with(|| Piece {
+                    parent,
+                    ..Piece::default()
+                });
+            if piece.parent != parent && !self.shared.contains(&(piece.parent, parent)) {
+                return Err(unresolved("distinct paths have the same rounded vertices"));
+            }
+            if piece.directions[input].replace(u < v).is_some() {
                 return Err(Error::IndeterminateTopology);
             }
-            u = v;
+        }
+        Ok(())
+    }
+
+    // At an original vertex, each incidence still has a known tangent
+    // on its original parent. Check the circular order against the
+    // rounded fragments relative to one fixed ray.
+    fn check_junction(
+        &self,
+        s: &Spheroid,
+        a: &Boundary,
+        b: &Boundary,
+        at: usize,
+        neighbors: &BTreeSet<usize>,
+    ) -> Result<(), Error> {
+        let rays = neighbors
+            .iter()
+            .map(|&v| {
+                let piece = &self.pieces[&(at.min(v), at.max(v))];
+                let n = a.as_slice().len();
+                let (input, edge) = if piece.parent < n {
+                    (0, a.as_slice()[piece.parent])
+                } else {
+                    (1, b.as_slice()[piece.parent - n])
+                };
+                let forward =
+                    piece.directions[input].expect("piece belongs to its parent") == (at < v);
+                let original = if forward {
+                    edge.segment.end
+                } else {
+                    edge.segment.start
+                };
+                (original, self.vertices[v])
+            })
+            .collect::<Vec<_>>();
+        if rays.iter().all(|(p, q)| p.same_position(*q)) {
+            return Ok(());
+        }
+        let origin = self.vertices[at];
+        for i in 1..rays.len() {
+            for j in 1..i {
+                if s.clockwise_first(origin, rays[0].0, rays[i].0, rays[j].0)?
+                    != s.clockwise_first(origin, rays[0].1, rays[i].1, rays[j].1)?
+                {
+                    return Err(unresolved("rounded junction changed tangent order"));
+                }
+            }
         }
         Ok(())
     }
@@ -298,12 +358,47 @@ impl Graph {
         // If neither input has edges, there are no pieces to classify below.
         let mut inside = op.eval(a.is_full(), b.is_full());
         let mut incident = vec![[Vec::new(), Vec::new()]; self.vertices.len()];
-        for (&(u, v), directions) in &self.pieces {
+        for (&(u, v), piece) in &self.pieces {
+            let directions = &piece.directions;
             for (i, &direction) in directions.iter().enumerate() {
                 if let Some(forward) = direction {
                     incident[u][i].push((v, forward));
                     incident[v][i].push((u, !forward));
                 }
+            }
+        }
+
+        // Rounding a shallow crossing must preserve the cyclic order
+        // of all four incident arcs. Checking only the final rings could
+        // miss a switch between two individually simple outputs.
+        for &(v, enters_left) in &self.crossings {
+            let neighbors = |input: usize| -> Result<(Point, Point), Error> {
+                let pair = &incident[v][input];
+                match pair.as_slice() {
+                    &[(u, false), (w, true)] | &[(w, true), (u, false)] => {
+                        Ok((self.vertices[u], self.vertices[w]))
+                    }
+                    _ => Err(unresolved("crossing incidence")),
+                }
+            };
+            let (prev, next) = neighbors(0)?;
+            let (from, to) = neighbors(1)?;
+            let at = self.vertices[v];
+            if s.clockwise_first(at, prev, to, next)? != enters_left
+                || s.clockwise_first(at, prev, from, next)? == enters_left
+            {
+                return Err(unresolved("rounded crossing changed tangent order"));
+            }
+        }
+
+        let transverse: BTreeSet<_> = self.crossings.iter().map(|&(i, _)| i).collect();
+        for (at, sides) in incident.iter().enumerate() {
+            if sides.iter().any(Vec::is_empty) || transverse.contains(&at) {
+                continue;
+            }
+            let rays: BTreeSet<_> = sides.iter().flatten().map(|&(v, _)| v).collect();
+            if rays.len() > 2 && !rays.is_disjoint(&transverse) {
+                self.check_junction(s, a, b, at, &rays)?;
             }
         }
 
@@ -320,11 +415,7 @@ impl Graph {
                 (true, false) => (1, a),
                 _ => continue,
             };
-            let member = match s.locate(other, self.vertices[v])? {
-                Location::Inside => true,
-                Location::Outside => false,
-                Location::Boundary => return Err(Error::IndeterminateTopology),
-            };
+            let member = s.off_boundary(other, self.vertices[v])?;
             let mut stack = vec![v];
             while let Some(at) = stack.pop() {
                 if membership[at].is_some() || !incident[at][1 - owner].is_empty() {
@@ -335,7 +426,27 @@ impl Graph {
             }
         }
 
-        for ((u, v), directions) in self.pieces {
+        // At a junction, the first ray clockwise from the fragment
+        // exits the other interior if it points out of the vertex.
+        let member_at = |u: usize, v: usize, input: usize| -> Result<bool, Error> {
+            if let Some(value) = membership[u] {
+                return Ok(value);
+            }
+            let mut choices = incident[u][input].iter().copied();
+            let mut first = choices.next().ok_or(Error::IndeterminateTopology)?;
+            for candidate in choices {
+                if s.clockwise_first(
+                    self.vertices[u],
+                    self.vertices[v],
+                    self.vertices[candidate.0],
+                    self.vertices[first.0],
+                )? {
+                    first = candidate;
+                }
+            }
+            Ok(first.1)
+        };
+        for ((u, v), Piece { directions, .. }) in self.pieces {
             let mut left = [false; 2];
             let mut right = [false; 2];
             for (i, direction) in directions.into_iter().enumerate() {
@@ -343,25 +454,10 @@ impl Graph {
                     left[i] = forward;
                     right[i] = !forward;
                 } else {
-                    let member = match membership[u].or(membership[v]) {
-                        Some(value) => value,
-                        // Both endpoints are junctions. The first ray clockwise
-                        // from UV exits the interior if it points out from U.
-                        None => {
-                            let az = |p| s.bearing(self.vertices[u], self.vertices[p]);
-                            let heading = az(v)?;
-                            let mut nearest = 360.0;
-                            let mut selected = None;
-                            for &(next, forward) in &incident[u][i] {
-                                let turn = (az(next)? - heading).rem_euclid(360.0);
-                                if turn < nearest {
-                                    nearest = turn;
-                                    selected = Some(forward);
-                                }
-                            }
-                            selected.ok_or(Error::IndeterminateTopology)?
-                        }
-                    };
+                    let member = member_at(u, v, i)?;
+                    if member != member_at(v, u, i)? {
+                        return Err(unresolved("fragment sides disagree at its endpoints"));
+                    }
                     left[i] = member;
                     right[i] = member;
                 }
@@ -391,13 +487,14 @@ fn trace(s: &Spheroid, points: &[Point], outgoing: &mut [Vec<usize>]) -> Result<
                 if choices.len() > 1 && path.len() > 1 {
                     // Follow the first exit clockwise from the reverse of
                     // the incoming edge to keep the selected face on the left.
-                    let az = |v: usize| s.bearing(points[at], points[v]);
-                    let reverse = az(path[path.len() - 2])?;
-                    let mut best = 360.0;
-                    for (i, &v) in choices.iter().enumerate() {
-                        let turn = (az(v)? - reverse).rem_euclid(360.0);
-                        if turn < best {
-                            best = turn;
+                    let reverse = points[path[path.len() - 2]];
+                    for i in 1..choices.len() {
+                        if s.clockwise_first(
+                            points[at],
+                            reverse,
+                            points[choices[i]],
+                            points[choices[index]],
+                        )? {
                             index = i;
                         }
                     }
@@ -415,4 +512,33 @@ fn trace(s: &Spheroid, points: &[Point], outgoing: &mut [Vec<usize>]) -> Result<
         }
     }
     Ok(rings)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn an_inconclusive_split_aborts_the_entire_overlay() {
+        let s = Spheroid::wgs84();
+        let ring = |x: f64, y: f64| {
+            Ring::new(
+                [(x, y), (x + 5., y), (x + 5., y + 5.), (x, y + 5.)]
+                    .map(|(x, y)| Point::new(x, y).unwrap()),
+            )
+            .unwrap()
+        };
+        let a = ring(0., 0.);
+        let b = ring(2., 2.);
+        assert!(matches!(
+            s.overlay_with_budget((&a).into(), (&b).into(), Op::Union, Budget::Binary64),
+            Err(Error::InsufficientPrecision {
+                operation: "geodesic intersection",
+                ..
+            })
+        ));
+        let whole = s.union(&a, &b).unwrap();
+        assert_eq!(whole.rings().len(), 1);
+        assert_eq!(whole.rings()[0].len(), 8);
+    }
 }

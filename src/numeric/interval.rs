@@ -328,6 +328,20 @@ impl<T: Endpoint> Interval<T> {
         }
     }
 
+    pub(crate) fn min(&self, rhs: &Self) -> Self {
+        Self {
+            lo: smaller(self.lo.clone(), rhs.lo.clone()),
+            hi: smaller(self.hi.clone(), rhs.hi.clone()),
+        }
+    }
+
+    pub(crate) fn max(&self, rhs: &Self) -> Self {
+        Self {
+            lo: larger(self.lo.clone(), rhs.lo.clone()),
+            hi: larger(self.hi.clone(), rhs.hi.clone()),
+        }
+    }
+
     pub(crate) fn square(&self) -> Self {
         let x = self.abs();
         x.mul(&x)

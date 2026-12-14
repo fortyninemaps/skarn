@@ -103,7 +103,7 @@ impl<T: Endpoint> Model<T> {
             // Polar buffers in particular have many repeated wedges.
             let mut parallel = BTreeMap::new();
             for (a, b) in ring.pairs() {
-                let (a, b) = (area_vertex(a), area_vertex(b));
+                let (a, b) = (a.position(), b.position());
                 let delta = longitude_delta(a.longitude, b.longitude);
                 if delta.high > 0. && b.longitude < a.longitude {
                     turns += 1;
@@ -132,16 +132,6 @@ impl<T: Endpoint> Model<T> {
         };
         sum.push(&total.over(2).times(sign * turns as f64));
         Ok((sum.finish(), total))
-    }
-}
-
-// Longitude is a frame convention at a pole. Use a fixed meridian for
-// the two incident edges, independent of the stored bearing reference.
-fn area_vertex(p: Point) -> Point {
-    if p.latitude.abs() == 90. {
-        Point { longitude: 0., ..p }
-    } else {
-        p
     }
 }
 

@@ -9,7 +9,7 @@ use crate::numeric::{
 use crate::{Error, Point, Spheroid};
 
 #[derive(Clone, Copy)]
-pub(crate) struct Sphere(Scale);
+pub(crate) struct Sphere(pub(crate) Scale);
 
 impl Spheroid {
     pub(crate) fn spherical(&self) -> Option<Sphere> {
@@ -210,6 +210,51 @@ pub(crate) fn solid_angle<T: Endpoint>(rings: &[crate::Ring]) -> Attempt<Interva
     Err(Failure::Retry("solid angle anchor"))
 }
 
+/// Prove equality in the great-circle determinant when a numerical
+/// enclosure contains zero. Every stored angle is an integral number
+/// of 2^-1074 degrees. With ζ that rotation, ζ^(12·2^1074) is a
+/// primitive 30th root and Φ_(360·2^1074)(x) = Φ_30(x^(12·2^1074)).
+/// Only the residues occurring in the 48 monomials need storage.
+pub(crate) fn coplanar(points: [Point; 3]) -> bool {
+    use num_bigint::BigInt;
+    use num_integer::Integer;
+    use num_traits::ToPrimitive;
+    use std::collections::BTreeMap;
+
+    let units = |degrees: f64| {
+        let bits = degrees.abs().to_bits();
+        let exponent = (bits >> 52) as usize;
+        let significand = (bits & ((1 << 52) - 1)) | (u64::from(exponent != 0) << 52);
+        let n = BigInt::from(significand) << exponent.saturating_sub(1);
+        if degrees < 0. { -n } else { n }
+    };
+    let lat = points.map(|p| units(p.latitude));
+    let lon = points.map(|p| units(p.longitude));
+    let stride = BigInt::from(12) << 1074;
+    let mut terms = BTreeMap::new();
+    // Expand sum_cyclic sin φi cos φj cos φk sin(λk - λj)
+    // into exponentials, omitting the common factor -1/16.
+    for i in 0..3 {
+        let (j, k) = ((i + 1) % 3, (i + 2) % 3);
+        for signs in 0..16 {
+            let [a, b, c, d] = [1, 2, 4, 8].map(|mask| if signs & mask == 0 { 1_i32 } else { -1 });
+            let power = &lat[i] * a + &lat[j] * b + &lat[k] * c + (&lon[k] - &lon[j]) * d;
+            let (degree, residue) = power.div_mod_floor(&stride);
+            let degree = degree.to_i32().unwrap().rem_euclid(30) as usize;
+            terms.entry(residue).or_insert([0_i32; 30])[degree] += a * d;
+        }
+    }
+    terms.into_values().all(|mut coefficients| {
+        // Φ_30(x) = x^8 + x^7 - x^5 - x^4 - x^3 + x + 1.
+        for j in (8..30).rev() {
+            for (k, c) in [(7, 1), (5, -1), (4, -1), (3, -1), (1, 1), (0, 1)] {
+                coefficients[j - 8 + k] -= c * coefficients[j];
+            }
+        }
+        coefficients[..8] == [0; 8]
+    })
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -235,10 +280,10 @@ mod tests {
             let line = sphere.segment(start, end).unwrap();
             let (distance, initial, terminal, _): (f64, f64, f64, f64) =
                 reference.inverse(lat1, lon1, lat2, lon2);
-            assert!((line.length - distance).abs() < 1e-14);
+            assert!((line.arc - distance).abs() < 1e-14);
             same_angle(line.azimuth, initial);
             same_angle(line.final_azimuth, terminal);
-            let (middle, tangent) = sphere.position(line, line.length / 2.).unwrap();
+            let (middle, tangent) = sphere.position(line, line.arc / 2.).unwrap();
             let (lat, lon, heading): (f64, f64, f64) =
                 reference.direct(lat1, lon1, initial, distance / 2.);
             same_angle(middle.longitude, lon);

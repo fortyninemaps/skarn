@@ -1,6 +1,8 @@
 //! Sample circular caps and equidistant offsets directly on the spheroid.
+use crate::geodesic::Offset;
 use crate::segment::Segment;
 use crate::{Error, LineString, Point, Region, Ring, Spheroid};
+use std::collections::BTreeMap;
 use std::f64::consts::{FRAC_PI_2, TAU};
 
 struct Buffer<'a> {
@@ -34,11 +36,24 @@ impl Spheroid {
         segments: usize,
     ) -> Result<Region, Error> {
         let buffer = Buffer::new(self, radius, segments)?;
-        let edges = self.line_edges(line)?;
-        let mut parts = edges
-            .into_iter()
-            .map(|edge| buffer.corridor(edge.segment))
+        // A corridor is undirected. Sample a retraced arc exactly once
+        // in a canonical direction, including when a pole has two frames.
+        let mut edges = BTreeMap::new();
+        for pair in line.windows(2) {
+            let (mut a, mut b) = (pair[0].position(), pair[1].position());
+            if a.position_key() > b.position_key() {
+                std::mem::swap(&mut a, &mut b);
+            }
+            edges.insert((a.position_key(), b.position_key()), (a, b));
+        }
+        let parts = edges
+            .into_values()
+            .map(|(a, b)| buffer.corridor(self.segment(a, b)?))
             .collect::<Result<Vec<_>, _>>()?;
+        self.merge_parts(parts)
+    }
+
+    fn merge_parts(&self, mut parts: Vec<Region>) -> Result<Region, Error> {
         // Merge in balanced pairs so early edges aren't reprocessed for
         // every subsequent vertex along a long line.
         while parts.len() > 1 {
@@ -58,7 +73,7 @@ impl Spheroid {
 
 impl<'a> Buffer<'a> {
     fn new(spheroid: &'a Spheroid, radius: f64, segments: usize) -> Result<Self, Error> {
-        if !radius.is_finite() || radius <= 0.0 {
+        if !radius.is_finite() || radius <= 0.0 || radius / spheroid.equatorial_radius() > 3.3 {
             return Err(Error::InvalidBufferRadius);
         }
         if segments < 4 || segments > isize::MAX as usize / std::mem::size_of::<Point>() {
@@ -73,21 +88,19 @@ impl<'a> Buffer<'a> {
 
     fn offset(&self, origin: Point, bearing: f64) -> Result<Point, Error> {
         let p = self.spheroid.walk(origin, bearing, self.radius)?;
-        // A direct geodesic can continue past its cut point. Its endpoint
-        // would then be closer to the source than the requested radius.
-        if (self.spheroid.distance(origin, p)? - self.radius).abs() > self.spheroid.tolerance() {
-            return Err(Error::InvalidBufferRadius);
-        }
+        self.spheroid.solve(Offset {
+            origin,
+            bearing,
+            radius: self.radius,
+            vertex: p,
+        })?;
         Ok(p)
     }
 
     fn corridor(&self, edge: Segment) -> Result<Region, Error> {
         let half = self.segments.div_ceil(2);
         // Sample long sides too. An offset of a geodesic is generally curved.
-        let intervals = ((edge.length / self.spheroid.equatorial_radius() / TAU
-            * self.segments as f64)
-            .ceil() as usize)
-            .max(1);
+        let intervals = ((edge.arc / TAU * self.segments as f64).ceil() as usize).max(1);
         // Near a quarter circumference the two offsets can collapse or
         // fold back past the poles of the geodesic. Sample discs along the
         // segment instead. On a sphere, once the radius reaches a quadrant
@@ -95,18 +108,18 @@ impl<'a> Buffer<'a> {
         let s = self.spheroid;
         let quadrant = FRAC_PI_2 * s.equatorial_radius() * (1.0 - s.flattening().abs());
         if self.radius >= quadrant {
-            let disc = |p| s.buffer_point(p, self.radius, self.segments);
-            let mut region = s.union(&disc(edge.start)?, &disc(edge.end)?)?;
-            if s.flattening() != 0.0 {
+            let disc = |p| {
+                s.buffer_point(p, self.radius, self.segments)
+                    .map(Region::from)
+            };
+            let mut discs = vec![disc(edge.start)?, disc(edge.end)?];
+            if s.flattening() != 0. {
                 for i in 1..intervals {
-                    if region.is_full() {
-                        break;
-                    }
-                    let (p, _) = s.position(edge, edge.length * (i as f64 / intervals as f64))?;
-                    region = s.union(&region, &disc(p)?)?;
+                    let (p, _) = s.position(edge, edge.arc * (i as f64 / intervals as f64))?;
+                    discs.push(disc(p)?);
                 }
             }
-            return Ok(region);
+            return s.merge_parts(discs);
         }
         let mut vertices = Vec::new();
         vertices
@@ -121,7 +134,7 @@ impl<'a> Buffer<'a> {
         for i in 1..intervals {
             let (p, az) = self
                 .spheroid
-                .position(edge, edge.length * (i as f64 / intervals as f64))?;
+                .position(edge, edge.arc * (i as f64 / intervals as f64))?;
             vertices.push(self.offset(p, az + 90.0)?);
             left.push(self.offset(p, az - 90.0)?);
         }

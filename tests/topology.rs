@@ -1,0 +1,292 @@
+use skarn::{Error, LineString, Point, Ring, Spheroid};
+use std::f64::consts::{PI, TAU};
+
+fn p(x: f64, y: f64) -> Point {
+    Point::new(x, y).unwrap()
+}
+fn rect(w: f64, s: f64, e: f64, n: f64) -> Ring {
+    Ring::new([p(w, s), p(e, s), p(e, n), p(w, n)]).unwrap()
+}
+fn line(v: impl Into<Box<[Point]>>) -> LineString {
+    LineString::new(v).unwrap()
+}
+
+fn shapes() -> [Spheroid; 4] {
+    [
+        Spheroid::wgs84(),
+        Spheroid::sphere(1.).unwrap(),
+        Spheroid::new(1., -0.02).unwrap(),
+        Spheroid::new(1., 0.02).unwrap(),
+    ]
+}
+
+#[test]
+fn changing_flattening_revalidates_the_whole_region() {
+    let a = rect(-60., 0., 60., 60.);
+    let b = rect(-1., 73.9, 1., 75.);
+    let q = p(0., 73.905);
+    let sphere = Spheroid::sphere(1.).unwrap();
+    let pair = sphere.union(&a, &b).unwrap();
+    assert_eq!(pair.rings().len(), 2);
+    let large = Spheroid::sphere(6_378_137.).unwrap();
+    assert_eq!(large.contains(&pair, q), sphere.contains(&pair, q));
+    assert!(
+        (large.area(&pair).unwrap() / large.equatorial_radius().powi(2)
+            - sphere.area(&pair).unwrap())
+        .abs()
+            < 1e-14
+    );
+    let s = Spheroid::wgs84();
+    assert_eq!(s.contains(&a, q), Ok(true));
+    assert_eq!(s.contains(&b, q), Ok(true));
+    assert_eq!(s.contains(&pair, q), Err(Error::InvalidRegion));
+    assert_eq!(s.covers(&pair, q), Err(Error::InvalidRegion));
+    assert_eq!(s.area(&pair), Err(Error::InvalidRegion));
+    assert_eq!(s.perimeter(&pair), Err(Error::InvalidRegion));
+    assert_eq!(s.intersection(&pair, &a), Err(Error::InvalidRegion));
+    assert_eq!(s.union(&b, &pair), Err(Error::InvalidRegion));
+    assert_eq!(s.contains(&s.union(&a, &b).unwrap(), q), Ok(true));
+    // A smaller component is entirely swallowed. There are no edge
+    // intersections to detect the invalid nesting on the new body.
+    let small = rect(-0.01, 73.901, 0.01, 73.902);
+    let two = sphere.union(&a, &small).unwrap();
+    assert_eq!(two.rings().len(), 2);
+    assert_eq!(s.area(&two), Err(Error::InvalidRegion));
+}
+
+#[test]
+fn nesting_and_tangent_contacts_preserve_directed_membership() {
+    let s = Spheroid::wgs84();
+    let outer = rect(0., 0., 10., 10.);
+    let lake = rect(1., 1., 9., 9.);
+    let island = rect(2., 2., 8., 8.);
+    let pond = rect(3., 3., 7., 7.);
+    let a = s.difference(&outer, &lake).unwrap();
+    let b = s.difference(&island, &pond).unwrap();
+    for (u, v) in [(&a, &b), (&b, &a)] {
+        let r = s.union(u, v).unwrap();
+        assert_eq!(r.rings().len(), 4);
+        for (x, inside) in [
+            (-1., false),
+            (0.5, true),
+            (1.5, false),
+            (2.5, true),
+            (5., false),
+        ] {
+            assert_eq!(s.contains(&r, p(x, 5.)), Ok(inside));
+        }
+        assert!(s.intersection(u, v).unwrap().is_empty());
+    }
+    let touch = Ring::new([p(10., 5.), p(12., 4.), p(12., 6.)]).unwrap();
+    let pair = s.union(&outer, &touch).unwrap();
+    assert_eq!(pair.rings().len(), 2);
+    assert!(s.intersection(&touch, &outer).unwrap().is_empty());
+    assert_eq!(s.contains(&pair, p(10., 5.)), Ok(false));
+    assert_eq!(s.covers(&pair, p(10., 5.)), Ok(true));
+}
+
+#[test]
+fn endpoints_inside_tolerance_can_select_opposite_hemispheres() {
+    let s = Spheroid::wgs84();
+    let (o, q, a, b) = (p(0., 0.), p(90., 0.), p(179.9, 1e-13), p(179.9, -1e-13));
+    for x in [line([o, a]), line([a, o])] {
+        for y in [line([o, b]), line([b, o])] {
+            assert_eq!(s.overlaps(&x, &y), Ok(false));
+            assert!(s.overlap(&y, &x).unwrap().is_empty());
+        }
+        assert_eq!(s.overlap(&x, &line([a, o])).unwrap(), [x]);
+    }
+    let upper = Ring::new([o, a, q]).unwrap();
+    let lower = Ring::new([o, b, q]).unwrap();
+    for (x, y) in [(&upper, &lower), (&lower, &upper)] {
+        let both = s.intersection(x, y).unwrap();
+        let either = s.union(x, y).unwrap();
+        let xor = s.symmetric_difference(x, y).unwrap();
+        assert_eq!(s.area(&both), s.area(&lower));
+        assert_eq!(s.area(&either), s.area(&upper));
+        assert!(s.area(&xor).unwrap() > s.surface_area().unwrap() / 2.);
+        assert!(
+            (s.area(&xor).unwrap() + s.area(&both).unwrap() - s.area(&either).unwrap()).abs()
+                < 0.25
+        );
+    }
+}
+
+#[test]
+fn pole_membership_is_independent_of_traversal() {
+    let n = p(0., 90.);
+    let a = p(1e-20, 10.);
+    let b = p(180., -10.);
+    for s in [
+        Spheroid::sphere(1.).unwrap(),
+        Spheroid::new(1., -0.02).unwrap(),
+    ] {
+        for (a, b) in [(a, b), (b, a)] {
+            assert_eq!(s.point_on_segment(n, a, b), Ok(false));
+        }
+    }
+    let s = Spheroid::wgs84();
+    let (a, b) = (p(0., -1e-18), p(180., 0.));
+    for (u, v) in [(a, b), (b, a)] {
+        assert_eq!(s.point_on_segment(n, u, v), Ok(false));
+        assert_eq!(s.point_on_segment(p(80., -90.), u, v), Ok(true));
+    }
+}
+
+#[test]
+fn proximity_is_symmetric_but_does_not_join_disjoint_regions() {
+    let s = Spheroid::wgs84();
+    for span in [80., 160.] {
+        for (dy, expected) in [(7e-13, true), (9e-13, false)] {
+            let (a, b, c, d) = (p(0., 0.), p(span, 0.), p(60., dy), p(60., 1.));
+            for (x, y) in [(a, b), (b, a)] {
+                assert_eq!(s.point_on_segment(c, x, y), Ok(expected));
+                for (u, v) in [(c, d), (d, c)] {
+                    assert_eq!(s.segments_intersect(x, y, u, v), Ok(expected));
+                    assert_eq!(s.segments_intersect(u, v, x, y), Ok(expected));
+                }
+            }
+        }
+    }
+    let a = rect(0., -2., 80., 0.);
+    let b = rect(59., 7e-13, 61., 1.);
+    assert!(s.intersection(&a, &b).unwrap().is_empty());
+    assert_eq!(s.union(&b, &a).unwrap().rings().len(), 2);
+}
+
+#[test]
+fn arbitrarily_short_positive_overlaps_and_gaps_survive() {
+    for s in shapes() {
+        let [a, b, c, d] = [0., 1e-14, 2e-14, 1e-13].map(|x| p(x, 0.));
+        let x = line([a, d]);
+        for y in [line([a, d]), line([d, a]), line([d, c, b, a])] {
+            assert_eq!(s.overlaps(&x, &y), Ok(true));
+            assert_eq!(s.overlap(&x, &y).unwrap(), std::slice::from_ref(&x));
+        }
+        assert_eq!(
+            s.overlap(&line([d, b]), &line([a, c])).unwrap(),
+            [line([c, b])]
+        );
+        let y = line([a, b, p(15., 2.), c, d]);
+        assert_eq!(s.overlap(&x, &y).unwrap(), [line([a, b]), line([c, d])]);
+        let near = line([p(0., 1e-14), p(1e-13, 1e-14)]);
+        assert_eq!(s.overlaps(&x, &near), Ok(false));
+    }
+}
+
+#[test]
+fn a_split_great_circle_can_be_proved_exactly() {
+    let sphere = Spheroid::sphere(1.).unwrap();
+    // tan φ = 2 sin λ / √3. The middle vertex is exactly on the
+    // great circle despite unequal lengths of the two subarcs.
+    let (a, b, c) = (p(0., 0.), p(30., 30.), p(60., 45.));
+    let arc = line([a, c]);
+    assert_eq!(
+        sphere.overlap(&arc, &line([c, b, a])).unwrap(),
+        std::slice::from_ref(&arc)
+    );
+    let next = p(30., f64::from_bits(30.0_f64.to_bits() + 1));
+    assert_eq!(sphere.overlaps(&arc, &line([a, next])), Ok(false));
+    assert_eq!(Spheroid::wgs84().overlaps(&arc, &line([a, b])), Ok(false));
+}
+
+#[test]
+fn rounded_junctions_preserve_tiny_longitudes_and_exact_symmetries() {
+    let d = 1e-26;
+    let a = rect(-1., -1., 2. * d, 1.);
+    let b = rect(d, -2., 2., 2.);
+    let expected = rect(d, -1., 2. * d, 1.);
+    for s in shapes() {
+        for (x, y) in [(&a, &b), (&b, &a)] {
+            let result = s.intersection(x, y).unwrap();
+            assert_eq!(s.area(&result), s.area(&expected));
+            assert!(result.rings()[0].iter().all(|p| p.longitude() >= d));
+        }
+        let diagonal = Ring::new([p(-1., -1.), p(1., 1.), p(-2., 1.)]).unwrap();
+        let other = Ring::new([p(-1., 1.5), p(1., -1.5), p(2., 2.)]).unwrap();
+        for y in [other, rect(0., -2., 2., 2.)] {
+            let result = s.intersection(&diagonal, &y).unwrap();
+            assert!(result.rings().iter().any(|r| r.contains(&p(0., 0.))));
+            assert_eq!(
+                s.area(&result),
+                s.area(&s.intersection(&y, &diagonal).unwrap())
+            );
+        }
+    }
+}
+
+#[test]
+fn corridors_handle_self_crossings_retracing_and_pole_frames() {
+    for s in shapes() {
+        let (a, b) = (p(1., 2.), p(2., 3.));
+        let radius = 0.01 * s.equatorial_radius();
+        let single = s.buffer_line(&line([a, b]), radius, 8).unwrap();
+        assert_eq!(s.buffer_line(&line([a, b, a]), radius, 8), Ok(single));
+        let north = p(40., 90.);
+        assert_eq!(
+            s.buffer_line(&line([a, north]), radius, 8).unwrap(),
+            s.buffer_line(&line([a, north, a, p(-70., 90.)]), radius, 8)
+                .unwrap()
+        );
+        let path = line([p(-2., -2.), p(2., 2.), p(-2., 2.), p(2., -2.)]);
+        let corridor = s.buffer_line(&path, radius, 12).unwrap();
+        assert!(s.contains(&corridor, p(0., 0.)).unwrap());
+        assert!(!s.contains(&corridor, p(0., 5.)).unwrap());
+    }
+}
+
+#[test]
+fn disc_samples_converge_and_cannot_round_past_the_cut() {
+    let s = Spheroid::sphere(1.).unwrap();
+    let origin = p(0., 0.);
+    assert_eq!(
+        s.buffer_point(origin, PI + 3e-15, 8),
+        Err(Error::InvalidBufferRadius)
+    );
+    let mut previous = f64::INFINITY;
+    for n in [8, 16, 32, 64] {
+        let r = s.buffer_point(origin, 0.6, n).unwrap();
+        let error = (s.area(&r).unwrap() - TAU * (1. - 0.6_f64.cos())).abs();
+        assert!(error < previous * 0.3);
+        previous = error;
+    }
+}
+
+#[test]
+fn rounding_cannot_flip_a_sliver_into_the_whole_sphere() {
+    // The true crossing is (9.9999999999999621329, 45.0000000000000029976).
+    // Its rounded latitude inverts the orientation of this tiny triangle.
+    let s = Spheroid::sphere(1.).unwrap();
+    let mut x = [p(0., 45.), p(10., 45.), p(2., 45.35027520853276)];
+    let mut y = [p(0., 45.), p(6., 40.), p(22., 43.829598944789744)];
+    for _ in 0..3 {
+        x.rotate_left(1);
+        for _ in 0..3 {
+            y.rotate_left(1);
+            let (a, b) = (Ring::new(x).unwrap(), Ring::new(y).unwrap());
+            for (u, v) in [(&a, &b), (&b, &a)] {
+                assert!(matches!(
+                    s.intersection(u, v),
+                    Err(Error::InsufficientPrecision { .. })
+                ));
+            }
+        }
+    }
+}
+
+#[test]
+fn topology_does_not_require_a_representable_length_in_metres() {
+    let a = rect(0., 0., 2., 2.);
+    let b = rect(1., 1., 3., 3.);
+    for radius in [1e-320, 1., 1e307] {
+        let s = Spheroid::sphere(radius).unwrap();
+        s.validate(&a).unwrap();
+        let shared = s.intersection(&a, &b).unwrap();
+        assert_eq!(s.contains(&shared, p(1.5, 1.5)), Ok(true));
+        assert_eq!(s.point_on_segment(p(1., 0.), a[0], a[1]), Ok(true));
+        assert_eq!(
+            s.overlaps(&line([a[0], a[1]]), &line([a[1], a[0]])),
+            Ok(true)
+        );
+    }
+}

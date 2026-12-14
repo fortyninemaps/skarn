@@ -4,6 +4,7 @@ mod area;
 mod inverse;
 mod line;
 mod series;
+pub(crate) mod topology;
 
 use crate::numeric::{
     self, Attempt, Budget, Double, Endpoint, Failure, Fixed, Interval as I, Scale, atan2_degrees,
@@ -13,6 +14,7 @@ use crate::segment::Segment;
 use crate::{Error, Point, Spheroid};
 pub(crate) use area::Anchor;
 use inverse::Shortest;
+pub(crate) use line::Offset;
 pub(crate) use series::Model;
 use std::sync::OnceLock;
 
@@ -296,7 +298,32 @@ impl Spheroid {
     }
 
     pub(crate) fn segment(&self, start: Point, end: Point) -> Result<Segment, Error> {
-        self.solve(Edge(Shortest { start, end }))
+        self.0.models.solve(
+            Scale::new(1.),
+            Edge(Shortest { start, end }),
+            Budget::Extended,
+        )
+    }
+
+    pub(crate) fn at_station(
+        &self,
+        start: Point,
+        bearing: f64,
+        arc: f64,
+    ) -> Result<(Point, f64), Error> {
+        let scale = Scale::new(1.);
+        if self.flattening() == 0. {
+            return crate::sphere::Sphere(scale).position(start, bearing, arc);
+        }
+        self.0.models.solve(
+            scale,
+            line::Direct {
+                start,
+                bearing,
+                distance: arc,
+            },
+            Budget::Extended,
+        )
     }
 
     pub(crate) fn direct(
@@ -325,7 +352,7 @@ mod tests {
     use crate::LineString;
 
     #[test]
-    fn point_and_length_queries_never_initialise_the_legacy_backend() {
+    fn a_near_tie_can_resolve_distance_without_bearing() {
         let s = Spheroid::wgs84();
         let a = Point::new(0., 0.).unwrap();
         let b = Point::new(179.8, 1e-200).unwrap();
@@ -337,6 +364,5 @@ mod tests {
             s.bearing(a, b),
             Err(Error::InsufficientPrecision { .. })
         ));
-        assert!(s.0.legacy.get().is_none());
     }
 }

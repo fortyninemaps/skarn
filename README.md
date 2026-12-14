@@ -78,6 +78,8 @@ zero-length segments. To account for roundoff, they use a tolerance of
 `overlaps(a, b)` requires a shared stretch of positive length. A crossing or
 single shared endpoint is insufficient. `overlap(a, b)` returns those stretches
 as a list of line strings, following the order and direction of `a`.
+The contact tolerance never joins distinct vertices or fills gaps between
+overlaps. A shared stretch shorter than that tolerance still counts.
 
 ## Rings
 
@@ -110,7 +112,7 @@ Under the **right-hand rule**, the interior lies to your left as you follow
 the vertices. `ring.reversed()` selects the other side of the same boundary.
 
 - `contains(geometry, point)` tests the strict interior. `covers` includes the
-  boundary.
+  boundary. Both use the segment tolerance for point-to-boundary distance.
 - `perimeter(geometry)` measures the boundary in metres. `area(geometry)`
   measures the selected interior in square metres, which can exceed half of
   `WGS84.surface_area` on Earth.
@@ -157,7 +159,10 @@ components. Both an empty region and the whole spheroid have no boundaries.
 Use `region.is_empty` and `region.is_full` to distinguish them. You can pass
 a region directly to `area`, `perimeter`, `contains`, `covers` and subsequent
 Boolean operations. Reuse the same spheroid for a chain of operations since
-changing it can change how boundaries meet.
+changing it can change how boundaries meet. Skarn checks the entire region
+on each spheroid. If a change in flattening causes component crossings,
+shared stretches or incompatible nesting, Rust returns `Error::InvalidRegion`
+and Python raises `ValueError`. Changing only the radius preserves topology.
 
 ## Rust
 
@@ -238,15 +243,14 @@ rounding, including holes. For example, measure a thin band with
 `s.area(s.difference(outer, inner))` on the same spheroid `s`.
 Subtracting two rounded areas can lose most of the significant digits.
 
-Area accuracy applies to the stored boundaries of a valid region.
-Validation and topology still use the
-[Rust port of GeographicLib](https://docs.rs/geographiclib-rs/) for
-some predicates. The accuracy targets do not cover the construction of
-intersections, overlays or sampled buffers.
-
-Nearly coincident boundaries can merge within the segment tolerance or
-raise `Error::IndeterminateTopology` (`ValueError` in Python). Ring validation
-and boundary intersection checks can take quadratic time in the vertex count.
+[Topology and buffers](ALGO.md#predicates-and-constructed-geometries)
+also use Skarn's Rust kernel. GeographicLib is a test-only dependency.
+If Skarn cannot resolve a contact, order two crossings, or preserve the
+direction of a narrow region after rounding its vertices, it can report
+insufficient precision. Area accuracy applies to the stored boundaries.
+It excludes changes introduced by rounding intersection coordinates and
+the sampling error of a buffer. Ring validation and boundary intersection
+checks can take quadratic time in the vertex count.
 
 ## Development
 
@@ -265,5 +269,5 @@ Use `maturin build --release` to create a wheel in `target/wheels/`.
 ## Planned operations
 
 - Compute a convex hull from points or line strings
-- Extend [checked arithmetic](ALGO.md#implementation-plan) to topology
-  and buffers. Keep GeographicLib as a test reference after the migration.
+- [Benchmark and optimise](ALGO.md#implementation-plan) the Rust kernel
+  and Python calls while preserving the precision checks.
