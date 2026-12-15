@@ -313,6 +313,14 @@ fn both_poles_have_arbitrary_reference_meridians() {
                 close(s.signed_area(&r).unwrap().abs(), total / 2.);
                 assert_eq!(s.orientation(&r), Ok(Orientation::Hemisphere));
             }
+            // The selected lune spans 180° − x. Rounding the difference
+            // of the meridians to one binary64 value erases its sign.
+            for x in [-1e-100_f64, 1e-100] {
+                let r = ring(&[(north, 90.), (x, 0.), (south, -90.), (180., 0.)]);
+                let expected = x.signum() * (total / 2.);
+                assert_eq!(s.signed_area(&r), Ok(expected));
+                assert_eq!(s.signed_area(&r.reversed()), Ok(-expected));
+            }
         }
     }
 }
@@ -336,6 +344,87 @@ fn hemisphere_label_does_not_decide_the_smaller_side() {
                 Orientation::CounterClockwise
             })
         );
+    }
+}
+
+#[test]
+fn near_half_sign_survives_rotation_reversal_and_exact_subdivision() {
+    let sphere = Spheroid::sphere(1.).unwrap();
+    let spheroids = earths();
+    let t = 1e-74;
+    // The first two rings enclose the north plus a strip south of the
+    // equator. In the third the 120° southern arc outweighs the 30°
+    // northern arc. The middle arc has exact midpoint (60°, 0°).
+    // Checked on all four bodies by 384-bit auxiliary-arc quadrature.
+    for vertices in [
+        &[(0., 0.), (120., -2_f64.powi(-248)), (-120., 0.)][..],
+        &[(-120., 0.), (0., -3. * 2_f64.powi(-249)), (90., 0.)],
+        &[(-120., 0.), (0., -t), (120., t), (150., 0.)],
+        &[(-120., 0.), (0., -t), (60., 0.), (120., t), (150., 0.)],
+    ] {
+        for sign in [-1., 1.] {
+            for s in std::iter::once(&sphere).chain(&spheroids) {
+                let reflected = vertices.iter().map(|&(x, y)| (x, y * sign)).collect();
+                check_half(s, reflected, -sign);
+            }
+        }
+    }
+}
+
+fn check_half(s: &Spheroid, mut vertices: Vec<(f64, f64)>, sign: f64) {
+    let half = s.surface_area().unwrap() / 2.;
+    let north = Point::new(0., 90.).unwrap();
+    for _ in 0..vertices.len() {
+        let r = ring(&vertices);
+        for (r, direction) in [(&r, 1.), (&r.reversed(), -1.)] {
+            assert_eq!(s.orientation(r), Ok(Orientation::Hemisphere));
+            assert_eq!(s.contains(r, north), Ok(direction > 0.));
+            close(s.area(r).unwrap(), half);
+            assert_eq!(s.signed_area(r), Ok(direction * sign * half));
+        }
+        vertices.rotate_left(1);
+    }
+}
+
+#[test]
+fn exact_halves_use_the_polar_sign() {
+    for s in [
+        Spheroid::sphere(1.).unwrap(),
+        Spheroid::wgs84(),
+        Spheroid::new(1., -0.02).unwrap(),
+        Spheroid::new(1., 0.02).unwrap(),
+    ] {
+        check_half(&s, vec![(0., 0.), (120., 0.), (-120., 0.)], 1.);
+        check_half(&s, vec![(0., 0.), (90., 30.), (180., 0.), (-90., -30.)], 1.);
+    }
+    // tan φ = 2 sin λ / √3. One semicircle has an extra vertex,
+    // so pairwise cancellation alone cannot prove this equality.
+    check_half(
+        &Spheroid::sphere(1.).unwrap(),
+        vec![(0., 0.), (30., 30.), (60., 45.), (180., 0.), (-150., -30.)],
+        1.,
+    );
+}
+
+#[test]
+fn unresolved_smaller_side_does_not_choose_the_polar_sign() {
+    let s = Spheroid::sphere(1.).unwrap();
+    // Perturb an exact tilted great circle well below the final grid.
+    let mut vertices = [(0., -1e-120), (90., 30.), (180., 0.), (-90., -30.)];
+    for _ in 0..vertices.len() {
+        let r = ring(&vertices);
+        for r in [&r, &r.reversed()] {
+            assert_eq!(s.orientation(r), Ok(Orientation::Hemisphere));
+            close(s.area(r).unwrap(), std::f64::consts::TAU);
+            assert!(matches!(
+                s.signed_area(r),
+                Err(Error::InsufficientPrecision {
+                    decision: "smaller side of the boundary",
+                    ..
+                })
+            ));
+        }
+        vertices.rotate_left(1);
     }
 }
 

@@ -120,12 +120,13 @@ impl Scale {
     ) -> Attempt<f64> {
         let scaled = angle.times(self.mantissa).times(self.mantissa);
         // Require consistent rounding for the large side and the whole
-        // surface. Otherwise a small hole could increase the returned area.
+        // surface. Compare magnitudes so reversing an equal half cannot
+        // relax this requirement for a negative signed area.
         Self::measure(
             scaled,
             2 * self.exponent,
             Error::AreaOverflow,
-            !angle.below(&total.over(2)),
+            !angle.abs().below(&total.over(2)),
         )
     }
 

@@ -120,9 +120,11 @@ the vertices. `ring.reversed()` selects the other side of the same boundary.
   `"counterclockwise"` and negative for `"clockwise"`. If the sides have equal
   area within eight times binary64 machine epsilon relative to half the
   surface, `orientation(ring)` returns `"hemisphere"`. The signed area still
-  uses the smaller side when it can be distinguished. At an exact half the
-  sign follows a fixed pole convention and flips on reversal. Direction
-  still determines membership.
+  uses the smaller side when it can be distinguished. At a proven exact
+  half the sign follows a fixed pole convention and flips on reversal.
+  If Skarn cannot establish either equality or which side is smaller,
+  `signed_area` raises `InsufficientPrecisionError`. You can still query
+  area, orientation and membership independently.
 
 ## Buffers and Boolean operations
 

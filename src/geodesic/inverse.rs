@@ -45,7 +45,7 @@ impl<T: Endpoint> Trial<T> {
     // For sigma < pi/2, m/(a sin sigma) > 0.8 (ALGO.md).
     // cos(sigma) is 1-Lipschitz in t. Keep the whole window on
     // this branch, then the residual proves the root is inside.
-    fn local_solution(&self, x: &I<T>) -> Option<Solution<T>> {
+    fn local_solution(&self, x: &I<T>, pair: &Pair<T>) -> Option<Solution<T>> {
         let radius = self.residual.abs().times(2.);
         let window = x.widen(&radius);
         if !window.positive() || !window.below(&I::from(2.)) || !radius.below(&self.cos_arc) {
@@ -54,15 +54,17 @@ impl<T: Endpoint> Trial<T> {
         // Both paths are shorter than the cut distance. Moving the
         // endpoint along its parallel costs at most 1.05 a |F|.
         // The tangent components are 1-Lipschitz. The north components
-        // vary only through 1 - cos(t), whose derivative is at most t.
-        let north_error = radius.mul(&window).min(&radius);
+        // vary only through 1 - cos(t), whose derivative is at most
+        // min(t, 1). Keep its respective sin(βᵢ) factors so the area
+        // integral can resolve tiny excursions from the equator.
+        let cosine_error = radius.mul(&window).min(&radius);
         let s = &self.solution;
         Some(Solution {
             length: s.length.widen(&radius),
             east: s.east.widen(&radius),
-            north: s.north.widen(&north_error),
+            north: s.north.widen(&cosine_error.mul(&pair.p.beta.sin)),
             end_east: s.end_east.widen(&radius),
-            end_north: s.end_north.widen(&north_error),
+            end_north: s.end_north.widen(&cosine_error.mul(&pair.q.beta.sin)),
         })
     }
 }
@@ -198,7 +200,7 @@ impl<T: Endpoint> Pair<'_, T> {
                 if (!f.positive() && !f.negative()) || step.midpoint().abs() < 1e-18 * x.midpoint()
                 {
                     if !self.reflected && T::BITS <= 100 {
-                        if let Some(solution) = value.local_solution(&x) {
+                        if let Some(solution) = value.local_solution(&x, self) {
                             return Ok(solution);
                         }
                     }

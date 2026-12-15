@@ -349,10 +349,12 @@ at most one. The slope bound then brackets a unique zero in the window.
 Both paths are shorter than the cut distance. Their endpoints differ
 only in longitude, so the parallel gives a distance error bound of
 `1.05 a |F(x)| ≤ a r`. The unnormalised east components change by
-at most `r`. The north components depend on `1−cos t` and change by
-at most `r min(1,x+r)`. Widen by these amounts before testing the
-outputs. If the window test fails, use the general interval Newton
-test. The fixed-point retries always use the general test.
+at most `r`. The north components depend on `1−cos t` with coefficients
+`sin β₁ cos β₂` and `−cos β₁ sin β₂`. Since `|sin t| ≤ min(1,x+r)`
+on the window, widen north component `i` by `r min(1,x+r) |sin βᵢ|`.
+Keeping this factor matters when comparing areas near the equator.
+If the window test fails, use the general interval Newton test. The
+fixed-point retries always use the general test.
 
 ### Short arcs for point queries
 
@@ -873,8 +875,10 @@ For `K` the omitted terms have bound
 |g_N| Σ_{k≥1} (N+k) q^k ≤ (N+1) |g_N|.
 ```
 
-Multiply by π for the maximum auxiliary arc span before applying
-`sin α₀`. All these bounds are rounded outwards. The zero-flattening
+The correction integrates `z K(z²)`. Since
+`z(σ₁+t) = z₁ cos t + z′₁ sin t`, multiply the tail bound by
+`min(1, |z₁| + |z′₁|)` and by π for the maximum auxiliary arc span
+before applying `sin α₀`. All bounds are rounded outwards. The zero-flattening
 correction vanishes. On spheres the usual fast path uses signed
 [triangle solid angles](src/sphere.rs). A singular triangle fan or an
 unresolved half uses the polar integral to keep the sign convention
@@ -998,14 +1002,52 @@ full regions are explicit coverage states.
 For a selected region check the relative accuracy of the excluded side
 too. For a large region and the whole surface, require that the projected
 interval endpoints agree at the output scale. This prevents a hole from
-increasing the returned area. Range checks also use both endpoints.
+increasing the returned area. Apply the same check to either sign when
+the signed magnitude can reach half the surface. Range checks also use
+both endpoints.
 If scaling a rounded endpoint into the subnormal range produces a tie,
 use the original endpoint to decide which neighbour is closer.
 
-Orientation uses the band of eight binary64 epsilons relative to `S/2`.
-The signed-area query continues refining the smaller side even inside
-that band. At the last precision, if the interval still contains half
-and lies within the band, retain the sign of the common polar integral.
+Orientation uses a band of eight binary64 epsilons relative to `S/2`.
+The sign of `signed_area` depends on which side is smaller, even inside
+that band. If the directed sum cannot separate the two sides, recompute
+the difference `D` between the selected area and `S/2` directly.
+
+Let `w` count signed longitude turns. Sum the nonpolar terms
+`−a² ∫ H(z) dλ` into `R`. For changes of longitude at a pole, add
+`−sign(φ_pole) Δλ` in degrees to `J`. A full 360° turn at either pole
+contributes half a surface in magnitude. The north anchor therefore gives
+
+```text
+D = R + S [360 (w − 1) + J − 720 k] / 720.
+```
+
+Remove even multiples of 360° before scaling. A midpoint estimate
+proposes the remaining integer `k`. Require the entire interval for
+`D` to lie strictly inside `(−S/2, S/2)`, which proves the representative
+is unique. For one eastward circuit with no pole crossings, the
+bracket vanishes exactly and the comparison uses the unshifted `R`.
+If `D < 0`, return `D + S/2`.
+If `D > 0`, return `D − S/2`.
+
+Use symmetry before evaluating the edge integrals. On a validated
+shortest arc with opposite endpoint latitudes a half-turn about the
+equatorial midpoint exchanges the endpoints and the integral is zero.
+Reflection across the equator and reversing traversal each negate an
+edge integral. Swapping the latitudes at fixed longitude difference
+preserves it by reflection in the middle meridian followed by reversal.
+Group equivalent edges using the exact latitudes and both parts of the
+longitude difference. Cancel opposite contributions before evaluating
+the remaining terms.
+
+Only a proof of equal areas permits the sign of the common polar integral.
+Accept an exact zero interval for `D`. On a sphere the final retry can
+also prove that every vertex lies in the same plane through the centre
+using [exact great-circle incidence](#incidence-and-coincidence). A
+validated simple chain of unique shortest arcs in that plane traces
+the full great circle once. If neither equality nor a strict sign can
+be established, return `InsufficientPrecision`. The selected area,
+orientation and membership queries make their own decisions.
 
 The [area tests](tests/area.rs) include a rectangle from (10°, 30°)
 to (21°, 36°) with all four limits inset by 2⁻³⁷ degrees for its hole.

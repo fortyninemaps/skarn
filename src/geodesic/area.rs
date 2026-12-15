@@ -76,6 +76,48 @@ pub(crate) enum Anchor {
     South,
 }
 
+// The exact longitude difference crosses the date line in this direction.
+fn turn(a: Point, b: Point, delta: Degrees) -> i64 {
+    if delta.high > 0. && b.longitude < a.longitude {
+        1
+    } else if delta.high < 0. && b.longitude > a.longitude {
+        -1
+    } else {
+        0
+    }
+}
+
+// For a unique arc between opposite meridians only the nearer pole
+// can lie on the shortest path. At a polar endpoint use that pole.
+fn pole(a: Point, b: Point, delta: Degrees) -> Option<f64> {
+    if a.latitude.abs() == 90. || b.latitude.abs() == 90. || delta.opposite() {
+        Some(if a.latitude > -b.latitude { 1. } else { -1. })
+    } else {
+        None
+    }
+}
+
+// At fixed longitude difference, exchanging the latitudes preserves
+// -∫ H dλ (reflect the meridians and reverse traversal). Reversing
+// traversal alone or reflecting across the equator negates it. Put
+// every equivalent arc in the same order before integrating it.
+fn canonical_arc(mut a: Point, mut b: Point, delta: Degrees) -> (Point, Point, Degrees, i64) {
+    let mut sign = 1;
+    if delta.high < 0. {
+        std::mem::swap(&mut a, &mut b);
+        sign = -sign;
+    }
+    if a.latitude < -b.latitude {
+        a.latitude = -a.latitude + 0.;
+        b.latitude = -b.latitude + 0.;
+        sign = -sign;
+    }
+    if a.latitude > b.latitude {
+        std::mem::swap(&mut a.latitude, &mut b.latitude);
+    }
+    (a, b, longitude_delta(a.longitude, b.longitude), sign)
+}
+
 /// Use the solid angle integral of Binysh and Alexander (2018), eq. (3),
 /// on the authalic sphere. Changing the polar anchor shifts the integral
 /// by whole surfaces, including at pole crossings.
@@ -93,6 +135,68 @@ impl<T: Endpoint> Model<T> {
     pub(crate) fn surface(&self) -> Attempt<I<T>> {
         let h1 = self.authalic().h(&I::from(1.))?;
         Ok(h1.mul(&I::pi()).times(4.))
+    }
+
+    /// Recompute the selected area minus half a surface. Remove the
+    /// common winding term before adding the small edge contributions.
+    pub(crate) fn half_difference(&self, ring: &Ring, total: &I<T>) -> Attempt<I<T>> {
+        let series = self.authalic();
+        let integral = Integral {
+            model: self,
+            series,
+            h1: series.h(&I::from(1.))?,
+        };
+        let mut turns = 0_i64;
+        let mut jumps = Sum::<T>::new();
+        let mut edges = BTreeMap::new();
+        for (a, b) in ring.pairs() {
+            let (a, b) = (a.position(), b.position());
+            let delta = longitude_delta(a.longitude, b.longitude);
+            turns += turn(a, b, delta);
+            if delta.high == 0. || a.latitude == -b.latitude {
+                // A meridian or an arc exchanged end-for-end by a
+                // half-turn about its equatorial midpoint.
+                continue;
+            }
+            if let Some(pole) = pole(a, b, delta) {
+                // On a validated meridional arc the entire longitude
+                // change occurs at the pole. Keep these terms in degrees.
+                jumps.push(&I::from(-pole * delta.high));
+                jumps.push(&I::from(-pole * delta.low));
+                continue;
+            }
+            // Match both parts of Δλ, even for nearly symmetric edges.
+            let (a, b, delta, sign) = canonical_arc(a, b, delta);
+            let key = (
+                a.latitude.to_bits(),
+                b.latitude.to_bits(),
+                delta.high.to_bits(),
+                delta.low.to_bits(),
+            );
+            let (_, _, _, count) = edges.entry(key).or_insert((a, b, delta, 0_i64));
+            *count += sign;
+        }
+        let mut sum = Sum::new();
+        for (a, b, delta, count) in edges.into_values() {
+            if count != 0 {
+                sum.push(&integral.edge(a, b, delta)?.times(count as f64));
+            }
+        }
+        // The north anchor gives a representative modulo the surface.
+        // Choose the whole-surface shift in degrees, where it can cancel
+        // exactly. Only the strict enclosure below certifies that choice.
+        let regular = sum.finish();
+        // Subtract one turn for the target half. Two turns are a
+        // whole surface and can be dropped before rounding.
+        let remaining = (turns - 1) % 2;
+        let degrees = jumps.finish().add(&I::from(360. * remaining as f64));
+        let cycles = (regular.midpoint() / total.midpoint() + degrees.midpoint() / 720.).round();
+        let residual = degrees.sub(&I::from(720.).times(cycles));
+        let difference = regular.add(&residual.mul(total).over(720));
+        if !difference.abs().below(&total.over(2)) {
+            return Err(Failure::Retry("half-surface reduction"));
+        }
+        Ok(difference)
     }
 
     pub(crate) fn anchored_area(&self, rings: &[Ring], anchor: Anchor) -> Attempt<(I<T>, I<T>)> {
@@ -156,11 +260,7 @@ impl<T: Endpoint> Integral<'_, T> {
             for (a, b) in ring.pairs() {
                 let (a, b) = (a.position(), b.position());
                 let delta = longitude_delta(a.longitude, b.longitude);
-                if delta.high > 0. && b.longitude < a.longitude {
-                    turns += 1;
-                } else if delta.high < 0. && b.longitude > a.longitude {
-                    turns -= 1;
-                }
+                turns += turn(a, b, delta);
                 if a.latitude == b.latitude {
                     let key = (
                         a.latitude.to_bits(),
@@ -202,14 +302,7 @@ impl<T: Endpoint> Integral<'_, T> {
                 initial, terminal, ..
             } => (initial, terminal),
         };
-        if start.latitude.abs() == 90. || end.latitude.abs() == 90. || delta.opposite() {
-            // A unique edge on opposite meridians passes through the
-            // nearer pole. Longitude only changes at that pole.
-            let pole = if start.latitude > -end.latitude {
-                1.
-            } else {
-                -1.
-            };
+        if let Some(pole) = pole(start, end, delta) {
             return Ok(self.h1.mul(&delta.radians()).times(-pole));
         }
         if start.latitude == 0. && end.latitude == 0. {
@@ -255,6 +348,9 @@ impl<T: Endpoint> Integral<'_, T> {
         let x2 = q.sin.square();
         let amplitude2 = x1.add(&dz1.square());
 
+        // z(σ₁ + t) = z₁ cos t + z′₁ sin t. Retain the small factor
+        // multiplying the series tail even very close to the equator.
+        let max_z = p.sin.abs().add(&dz1.abs()).min(&I::from(1.));
         // z = cos(alpha0) sin(sigma). Integrate z^(2j+1) by parts.
         // The endpoint terms are z^(2j) dz/dsigma.
         let (mut left, mut right) = (dz1, dz2);
@@ -270,8 +366,8 @@ impl<T: Endpoint> Integral<'_, T> {
             left = left.mul(&x1);
             right = right.mul(&x2);
         }
-        // A shortest auxiliary arc has span at most pi and |z| <= 1.
-        let remainder = I::pi().mul(&self.series.tail);
+        // A shortest auxiliary arc has span at most pi.
+        let remainder = I::pi().mul(&self.series.tail).mul(&max_z);
         Ok(angle.add(&spin.mul(&correction.finish().widen(&remainder))))
     }
 }

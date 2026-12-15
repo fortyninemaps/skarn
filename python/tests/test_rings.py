@@ -102,6 +102,37 @@ class RingTests(unittest.TestCase):
         self.assertEqual(sphere.signed_area(exact), sphere.signed_area(rotated))
         self.assertEqual(sphere.signed_area(exact), -sphere.signed_area(exact.reversed()))
 
+    def test_signed_area_near_a_hemisphere(self):
+        sphere = Spheroid.sphere(1)
+        for sign in (1, -1):
+            t = sign * 1e-74
+            for vertices in (
+                [(0, 0), (120, -sign * 2.0**-248), (-120, 0)],
+                [(-120, 0), (0, -sign * 3 * 2.0**-249), (90, 0)],
+                [(-120, 0), (0, -t), (120, t), (150, 0)],
+                [(-120, 0), (0, -t), (60, 0), (120, t), (150, 0)],
+            ):
+                for i in range(len(vertices)):
+                    ring = Ring(Point(x, y) for x, y in vertices[i:] + vertices[:i])
+                    for boundary, direction in ((ring, 1), (ring.reversed(), -1)):
+                        self.assertEqual(sphere.orientation(boundary), "hemisphere")
+                        self.assertEqual(sphere.area(boundary), math.tau)
+                        self.assertEqual(sphere.signed_area(boundary), -direction * sign * math.tau)
+                        self.assertEqual(sphere.contains(boundary, Point(0, 90)), direction > 0)
+
+    def test_exact_and_unresolved_halves(self):
+        sphere = Spheroid.sphere(1)
+        equator = Ring([Point(0, 0), Point(120, 0), Point(-120, 0)])
+        self.assertEqual(sphere.signed_area(equator), math.tau)
+        self.assertEqual(sphere.signed_area(equator.reversed()), -math.tau)
+        # Only the low part of each adjacent longitude difference changes.
+        tilted = Ring([Point(1e-100, 0), Point(90, 30), Point(180, 0), Point(-90, -30)])
+        for boundary in (tilted, tilted.reversed()):
+            self.assertEqual(sphere.orientation(boundary), "hemisphere")
+            self.assertEqual(sphere.area(boundary), math.tau)
+            with self.assertRaisesRegex(InsufficientPrecisionError, "smaller side"):
+                sphere.signed_area(boundary)
+
     def test_area_precision_and_range_errors_leave_orientation_available(self):
         octant = Ring([Point(0, 0), Point(90, 0), Point(0, 90)])
         tiny = Spheroid(1e-158, -0.02)

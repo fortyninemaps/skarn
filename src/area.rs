@@ -29,7 +29,7 @@ impl Problem for Area<'_> {
         match self {
             Area::Signed(ring) => {
                 let area = Directed::integrate(model, std::slice::from_ref(ring))?;
-                scale.area(&area.signed()?, &area.total)
+                scale.area(&area.signed(model, ring)?, &area.total)
             }
             Area::Selected(rings) => {
                 let area = Directed::integrate(model, rings)?;
@@ -48,12 +48,15 @@ impl Problem for RingOrientation<'_> {
     fn evaluate<T: Endpoint>(&self, model: &Model<T>, _: Scale) -> Attempt<Orientation> {
         let area = Directed::integrate(model, std::slice::from_ref(self.0))?;
         let half = area.total.over(2);
-        let gap = area.raw.abs().sub(&half).abs();
+        let difference = area.raw.abs().sub(&half);
+        let gap = difference.abs();
         let tolerance = half.times(8.0 * f64::EPSILON);
         if gap.below(&tolerance) {
             Ok(Orientation::Hemisphere)
         } else if tolerance.below(&gap) {
-            Ok(if area.signed()?.positive() {
+            // Outside the band the smaller side is already known.
+            // Taking the complement reverses the sign of the raw sum.
+            Ok(if area.raw.positive() == difference.negative() {
                 Orientation::CounterClockwise
             } else {
                 Orientation::Clockwise
@@ -234,30 +237,45 @@ impl<T: Endpoint> Directed<T> {
         Ok(selected)
     }
 
-    fn signed(&self) -> Attempt<Interval<T>> {
+    fn signed(&self, model: &Model<T>, ring: &Ring) -> Attempt<Interval<T>> {
         let magnitude = self.raw.abs();
         let half = self.total.over(2);
         if magnitude.below(&half) {
-            Ok(self.raw.clone())
-        } else if half.below(&magnitude) {
-            Ok(if self.raw.negative() {
+            return Ok(self.raw.clone());
+        }
+        if half.below(&magnitude) {
+            return Ok(if self.raw.negative() {
                 self.raw.add(&self.total)
             } else {
                 self.raw.sub(&self.total)
-            })
-        } else if T::BITS == 256
-            && magnitude
-                .sub(&half)
-                .abs()
-                .below(&half.times(8. * f64::EPSILON))
+            });
+        }
+        let difference = model.half_difference(ring, &self.total)?;
+        if difference.negative() {
+            Ok(difference.add(&half))
+        } else if difference.positive() {
+            Ok(difference.sub(&half))
+        } else if difference.is_zero()
+            || (T::BITS == 256 && model.flattening == 0. && great_circle(ring))
         {
-            // Only use the equal-halves convention after all retries.
-            // An orientation inside the band can still have a smaller side.
-            Ok(self.raw.clone())
+            // Only proven equal halves use the common polar sign.
+            Ok(if self.raw.positive() {
+                half
+            } else {
+                half.neg()
+            })
         } else {
             Err(Failure::Retry("smaller side of the boundary"))
         }
     }
+}
+
+// A simple closed chain of unique shortest arcs in one plane through
+// the sphere's centre must traverse the entire great circle once.
+fn great_circle(ring: &Ring) -> bool {
+    ring[2..]
+        .iter()
+        .all(|&p| crate::sphere::coplanar([ring[0], ring[1], p]))
 }
 
 #[cfg(test)]
