@@ -2,7 +2,7 @@
 //! The fast path uses adjacent binary64 numbers. Fixed-point retries
 //! use integer endpoints in units of 2^-P for exact summation.
 use super::{Attempt, Failure};
-use num_bigint::BigInt;
+use num_bigint::{BigInt, Sign};
 use num_integer::Integer;
 use num_traits::ToPrimitive;
 
@@ -155,7 +155,29 @@ impl<const P: usize> Endpoint for Fixed<P> {
     }
 
     fn estimate(&self) -> f64 {
-        libm::scalbn(self.0.to_f64().unwrap(), -(P as i32))
+        // Endpoint agreement certifies rounding. BigInt::to_f64 in
+        // num-bigint 0.4.8 can miss low bits and break monotonicity.
+        // Keep 53 bits, stopping at 2^-1074 for subnormal results.
+        let magnitude = self.0.magnitude();
+        let shift = magnitude
+            .bits()
+            .saturating_sub(53)
+            .max(P.saturating_sub(1074) as u64);
+        let mut significand = (magnitude >> shift).to_u64().unwrap();
+        if shift > 0 && magnitude.bit(shift - 1) {
+            // Exactly halfway iff the rounding bit is the lowest set bit.
+            let tie = magnitude.trailing_zeros() == Some(shift - 1);
+            if !tie || significand & 1 != 0 {
+                significand += 1;
+            }
+        }
+        // Even a carry to 2^53 converts exactly.
+        let value = libm::scalbn(significand as f64, shift as i32 - P as i32);
+        if self.0.sign() == Sign::Minus {
+            -value
+        } else {
+            value
+        }
     }
 
     fn neg(&self) -> Self {
@@ -461,6 +483,67 @@ impl<T: Endpoint> Sum<T> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn fixed_rounding_uses_every_bit_below_the_midpoint() {
+        fn check<const P: usize>() {
+            // Even and odd lower significands, including a carry into 2.
+            for lower in [1., 1. + f64::EPSILON, 2. - f64::EPSILON] {
+                let upper = lower + f64::EPSILON;
+                let tie = if lower.to_bits() & 1 == 0 {
+                    lower
+                } else {
+                    upper
+                };
+                let midpoint = Fixed::<P>::input(lower, false).0 + (BigInt::from(1u8) << (P - 53));
+                let check_pair = |n: BigInt, lo: f64, hi: f64| {
+                    let pair = Interval {
+                        lo: Fixed::<P>(&n - 1u8),
+                        hi: Fixed::<P>(n),
+                    };
+                    assert_eq!(pair.scaled_endpoints(0), (lo, hi));
+                    assert_eq!(pair.neg().scaled_endpoints(0), (-hi, -lo));
+                };
+                check_pair(midpoint.clone(), lower, tie);
+                // In particular, 2^256 + 2^203 + 2^100 used to round
+                // below its immediate predecessor.
+                for bit in 0..P - 53 {
+                    let n = &midpoint + (BigInt::from(1u8) << bit);
+                    check_pair(n, if bit == 0 { tie } else { upper }, upper);
+                }
+            }
+        }
+        check::<128>();
+        check::<256>();
+    }
+
+    #[test]
+    fn fixed_rounding_preserves_the_side_of_a_subnormal_midpoint() {
+        fn check<const P: usize>(exponent: i32) {
+            for lower in [0, 1, (1_u64 << 52) - 1] {
+                // The output midpoint is (2 * lower + 1) * 2^-1075.
+                let mid = BigInt::from(2 * lower + 1) << (P as i32 - 1075 - exponent);
+                let around = Interval {
+                    lo: Fixed::<P>(&mid - 1u8),
+                    hi: Fixed::<P>(&mid + 1u8),
+                };
+                let lo = f64::from_bits(lower);
+                let hi = f64::from_bits(lower + 1);
+                assert_eq!(around.scaled_endpoints(exponent), (lo, hi));
+                assert_eq!(around.neg().scaled_endpoints(exponent), (-hi, -lo));
+                let tie = Fixed::<P>(mid);
+                let even = f64::from_bits(lower + (lower & 1));
+                let exact = Interval {
+                    lo: tie.clone(),
+                    hi: tie,
+                };
+                assert_eq!(exact.scaled_endpoints(exponent), (even, even));
+            }
+        }
+        check::<128>(-1075);
+        check::<256>(-1075);
+        check::<1100>(0);
+    }
 
     #[test]
     fn compensation_preserves_the_residual_on_both_sides() {

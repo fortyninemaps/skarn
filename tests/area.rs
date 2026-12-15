@@ -340,6 +340,20 @@ fn hemisphere_label_does_not_decide_the_smaller_side() {
 }
 
 #[test]
+fn a_large_lune_rounds_to_the_same_area_at_every_start_vertex() {
+    let s = Spheroid::sphere(1.).unwrap();
+    let x = 6.595_097_596_061_679e-18;
+    let y = -156.027_024_933_282_58;
+    let mut vertices = [(0., 90.), (x, 0.), (0., -90.), (y, 0.)];
+    // On the stored inputs π(360 + y − x)/90 lies 6.735e-38 above
+    // the binary64 midpoint. The large side requires unique rounding.
+    for _ in 0..vertices.len() {
+        assert_eq!(s.area(&ring(&vertices)), Ok(7.120_000_000_005_04));
+        vertices.rotate_left(1);
+    }
+}
+
+#[test]
 fn surface_area_rounding_is_monotone_at_the_range_limits() {
     // Closed-form spheroid areas evaluated at 224 bits on the binary inputs.
     for (s, expected) in earths().into_iter().zip([

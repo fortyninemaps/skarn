@@ -236,6 +236,38 @@ fn rounded_junctions_preserve_tiny_longitudes_and_exact_symmetries() {
     }
 }
 
+fn assert_crossing_in_both_orders(s: &Spheroid, a: &Ring, b: &Ring, expected: Point) {
+    for (u, v) in [(a, b), (b, a)] {
+        for region in [s.intersection(u, v).unwrap(), s.union(u, v).unwrap()] {
+            assert!(region.rings()[0].contains(&expected), "{region:?}");
+        }
+    }
+}
+
+#[test]
+fn equatorial_crossing_rounds_up_in_both_operand_orders() {
+    // The crossing is exactly halfway along the diagonal, at longitude
+    // 1 + 2^-53 + 2^-104. The last term puts it above the rounding midpoint.
+    let x = f64::EPSILON + 2_f64.powi(-103);
+    let a = Ring::new([p(x, -1.), p(2., -1.), p(2., 1.)]).unwrap();
+    let b = Ring::new([p(-1., 0.), p(3., 0.), p(1., 5.)]).unwrap();
+    for s in shapes() {
+        assert_crossing_in_both_orders(&s, &a, &b, p(1. + f64::EPSILON, 0.));
+    }
+}
+
+#[test]
+fn symmetric_crossing_rounds_above_the_latitude_midpoint() {
+    let s = Spheroid::sphere(1.).unwrap();
+    let h = 1.000_000_000_000_042_6;
+    let d = 8.538_603_456_164_059e-7;
+    let a = rect(-d, 0., d, h);
+    let b = rect(0., -1., 1., 2.);
+    // Evaluated in degrees at 440 bits, atan(tan(h)/cos(d)) is
+    // 1.6033e-34 degrees above the midpoint between h and its successor.
+    assert_crossing_in_both_orders(&s, &a, &b, p(0., h + f64::EPSILON));
+}
+
 #[test]
 fn corridors_handle_self_crossings_retracing_and_pole_frames() {
     for s in shapes() {
