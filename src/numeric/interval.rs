@@ -425,6 +425,25 @@ impl<T: Endpoint> Interval<T> {
         x.mul(&x)
     }
 
+    /// Euclidean norm of two range-reduced components. Scale tiny pairs
+    /// together to avoid losing the larger square to underflow.
+    pub(crate) fn hypot(&self, rhs: &Self) -> Attempt<Self> {
+        let (x, y) = (self.abs(), rhs.abs());
+        let norm = |x: Self, y: Self| x.mul(&x).add(&y.mul(&y)).sqrt();
+        // At 2^-32 the larger square is still 2^64 steps above zero
+        // on the coarsest fixed grid, with ample range in binary64.
+        let largest = x.hi.estimate().max(y.hi.estimate());
+        if largest == 0. || largest >= f64::from_bits((1023 - 32) << 52) {
+            return norm(x, y);
+        }
+
+        // Only the choice of scale uses an estimate. Keep both powers
+        // normal even when the components themselves are subnormal.
+        let shift = (-libm::frexp(largest).1).min(1022);
+        let scale = libm::scalbn(1., shift);
+        Ok(norm(x.times(scale), y.times(scale))?.times(1. / scale))
+    }
+
     pub(crate) fn sqrt(&self) -> Attempt<Self> {
         if self.hi < T::input(0.0, false) {
             return Err(Failure::Retry("square root domain"));
@@ -567,6 +586,28 @@ mod tests {
         check::<128>(-1075);
         check::<256>(-1075);
         check::<1100>(0);
+    }
+
+    #[test]
+    fn hypot_encloses_tiny_components_at_each_precision() {
+        fn check<T: Endpoint>(unit: f64) {
+            let x = Interval::<T>::from(-3. * unit);
+            let y = Interval::<T>::from(4. * unit);
+            let norm = x.hypot(&y).unwrap();
+            assert!(norm.positive());
+            assert!(norm.encloses(&Interval::from(5. * unit)));
+
+            // Both component intervals include zero. Scaling must
+            // preserve that possibility as well as the far corner.
+            let zero = Interval::from(0.);
+            let norm = zero.widen(&x).hypot(&zero.widen(&y)).unwrap();
+            assert!(norm.encloses(&zero));
+            assert!(norm.encloses(&Interval::from(5. * unit)));
+        }
+        check::<f64>(f64::from_bits(1));
+        check::<crate::numeric::Double>(f64::from_bits(1));
+        check::<Fixed<128>>(2_f64.powi(-128));
+        check::<Fixed<256>>(2_f64.powi(-256));
     }
 
     #[test]

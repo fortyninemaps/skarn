@@ -69,6 +69,64 @@ fn long_equatorial_walks_straddle_large_quadrant_boundaries() {
 }
 
 #[test]
+fn tiny_spherical_arcs_resolve_in_both_directions() {
+    let a = p(0., 0.);
+    let east = p(1e-198, 0.);
+    let s = Spheroid::sphere(1e200).unwrap();
+    assert_eq!(s.walk(a, 90., 1.745_329_251_994_329_5), Ok(east));
+
+    // atan2(|p × q|, p · q) and the two local azimuths evaluated at
+    // 2048 bits on the stored inputs. Leave room for rounding these
+    // references within the 16 epsilon and 1e-13 degree budgets.
+    for (radius, b, metres, forward, reverse) in [
+        (1e200, east, 1.745_329_251_994_329_3, 90., 270.),
+        (1e200, p(0., -1e-198), 1.745_329_251_994_329_3, 180., 0.),
+        (
+            1e200,
+            p(3e-198, 4e-198),
+            8.726_646_259_971_647,
+            36.869_897_645_844_03,
+            216.869_897_645_844_02,
+        ),
+        // The unscaled square crosses from normal to subnormal,
+        // then from the smallest subnormal to zero.
+        (1e154, p(1e-152, 0.), 1.745_329_251_994_329_8, 90., 270.),
+        (1e154, p(1e-153, 0.), 0.174_532_925_199_432_98, 90., 270.),
+        (1e162, p(1e-160, 0.), 1.745_329_251_994_329_5, 90., 270.),
+        (1e162, p(8e-161, 0.), 1.396_263_401_595_463_6, 90., 270.),
+    ] {
+        let sphere = Spheroid::sphere(radius).unwrap();
+        for (u, v, expected) in [(a, b, forward), (b, a, reverse)] {
+            let (distance, bearing) = sphere.inverse(u, v).unwrap();
+            for d in [distance, sphere.distance(u, v).unwrap()] {
+                assert!(
+                    d > 0. && (d - metres).abs() <= 15. * f64::EPSILON * metres,
+                    "{u:?} to {v:?}: {d}"
+                );
+            }
+            for h in [bearing, sphere.bearing(u, v).unwrap()] {
+                assert!((h - expected).abs() <= 8e-14, "{u:?} to {v:?}: {h}");
+            }
+        }
+    }
+
+    // Only the distance in metres underflows on a sufficiently small sphere.
+    let tiny = Spheroid::sphere(1e-200).unwrap();
+    assert_eq!(tiny.bearing(a, east), Ok(90.));
+    assert_eq!(tiny.distance(a, east), Err(Error::LengthOverflow));
+    assert_eq!(tiny.inverse(a, east), Err(Error::LengthOverflow));
+}
+
+#[test]
+fn tiny_segments_keep_their_direction_when_testing_proximity() {
+    let s = Spheroid::sphere(1e200).unwrap();
+    let (a, b) = (p(0., 0.), p(3e-198, 4e-198));
+    // The entire arc fits inside the angular tolerance of either endpoint.
+    assert_eq!(s.point_on_segment(p(1e-198, 1e-198), a, b), Ok(true));
+    assert_eq!(s.point_on_segment(p(1., 1.), a, b), Ok(false));
+}
+
+#[test]
 fn tiny_edges_and_near_antipodes_are_distinct_from_exact_ties() {
     let s = Spheroid::sphere(1.).unwrap();
     for b in [p(1e-19, 0.), p(0., 1e-19)] {

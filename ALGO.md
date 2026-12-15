@@ -198,7 +198,11 @@ At the other endpoint the azimuth is exactly 0° or 180°, respectively.
 On a sphere use unit vectors, the oriented great-circle plane and
 `atan2(|p × q|, p · q)` for the central angle. Use angular differences or
 half angles near coincidence and antipodes, where subtracting rounded
-vectors can erase the direction. Rotate the start and tangent for a walk.
+vectors can erase the direction. For a tiny tangent, [scale both east
+and north](src/numeric/interval.rs) by the same power of two before
+squaring and undo the scaling after the square root. Otherwise the
+squares can underflow even when the angle and distance are representable.
+Rotate the start and tangent for a walk.
 For angle `σ` the reduced length is `a sin σ` and both scales are `cos σ`.
 Use this branch as an analytic check on the general solver at `f = 0`.
 

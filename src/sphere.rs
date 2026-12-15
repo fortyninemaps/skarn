@@ -54,10 +54,6 @@ impl<T: Endpoint> Arc<T> {
     }
 }
 
-fn hypot<T: Endpoint>(a: &Interval<T>, b: &Interval<T>) -> Attempt<Interval<T>> {
-    a.square().add(&b.square()).sqrt()
-}
-
 pub(crate) fn inverse<T: Endpoint>(a: Point, b: Point) -> Attempt<Inverse<T>> {
     let delta = longitude_delta(a.longitude, b.longitude);
     if a.latitude == -b.latitude && (a.latitude.abs() == 90.0 || delta.opposite()) {
@@ -98,7 +94,7 @@ pub(crate) fn inverse<T: Endpoint>(a: Point, b: Point) -> Attempt<Inverse<T>> {
     };
 
     let arc = Arc {
-        reduced: hypot(&east, &north)?,
+        reduced: east.hypot(&north)?,
         scale: p.sin.mul(&q.sin).add(&p.cos.mul(&q.cos).mul(&lon.cos)),
     };
     let length = arc.angle()?;
@@ -139,7 +135,7 @@ impl Calculation for Direct {
         let longitude = atan2_degrees(&y, &x)?.add(&Interval::from(self.start.longitude));
         let turns = (longitude.midpoint() / 360.0).round();
         let longitude = rounded_angle(&longitude.sub(&Interval::from(turns * 360.0)))?;
-        let latitude = rounded_angle(&atan2_degrees(&z, &hypot(&x, &y)?)?)?;
+        let latitude = rounded_angle(&atan2_degrees(&z, &x.hypot(&y)?)?)?;
         let tangent = p
             .cos
             .mul(&heading.cos)

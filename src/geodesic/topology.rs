@@ -34,7 +34,7 @@ fn direction<T: Endpoint>(model: &Model<T>, start: Point, end: Point) -> Attempt
             d
         }
         Azimuth::Components { east, north } => {
-            let norm = east.square().add(&north.square()).sqrt()?;
+            let norm = east.hypot(&north)?;
             Angle {
                 sin: east.div(&norm)?,
                 cos: north.div(&norm)?,

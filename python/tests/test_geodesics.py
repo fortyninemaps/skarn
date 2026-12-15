@@ -98,6 +98,20 @@ class GeodesicTests(unittest.TestCase):
             self.assertGreater(distance, 0)
             self.assertEqual(bearing, expected)
 
+    def test_metre_scale_inverse_on_a_large_sphere(self):
+        s = Spheroid.sphere(1e200)
+        a, b = Point(0, 0), Point(1e-198, 0)
+        self.assertEqual(s.walk(a, 90, 1.7453292519943295), b)
+        # Inclusive binary64 bounds for a * Δλ * π/180 ± 16 epsilons relative.
+        for start, end, expected in [(a, b, 90), (b, a, 270)]:
+            with self.subTest(start=start, end=end):
+                distance, bearing = s.inverse(start, end)
+                for d in (distance, s.distance(start, end)):
+                    self.assertGreaterEqual(d, 1.7453292519943233)
+                    self.assertLessEqual(d, 1.7453292519943355)
+                for h in (bearing, s.bearing(start, end)):
+                    self.assertAlmostEqual(h, expected, delta=1e-13)
+
     def test_precision_failure_is_specific_to_the_requested_output(self):
         a, b = Point(0, 0), Point(90, 0)
         tiny = Spheroid(1e-315, 0.02)
