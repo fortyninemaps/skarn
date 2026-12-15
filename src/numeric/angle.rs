@@ -61,8 +61,19 @@ impl<T: Endpoint> Angle<T> {
 
     pub(crate) fn radians(value: &Interval<T>) -> Attempt<Self> {
         let quadrant = (value.midpoint() / std::f64::consts::FRAC_PI_2).round();
-        let residual = value.sub(&Interval::pi().times(0.5 * quadrant));
-        Self::reduced(&residual, quadrant as i64)
+        let pi = Interval::pi();
+        let residual = |q| value.sub(&pi.times(0.5 * q));
+        let x = residual(quadrant);
+        // At large angles the binary64 quotient can round to a half
+        // integer at every precision. If the series rejects the residual,
+        // try one neighbour from the original interval to avoid carrying
+        // over the rounding error of the first subtraction.
+        let neighbour = match Self::reduced(&x, quadrant as i64) {
+            Err(Failure::Retry(_)) if x.positive() => quadrant + 1.,
+            Err(Failure::Retry(_)) if x.negative() => quadrant - 1.,
+            result => return result,
+        };
+        Self::reduced(&residual(neighbour), neighbour as i64)
     }
 
     fn reduced(x: &Interval<T>, quadrant: i64) -> Attempt<Self> {
@@ -209,6 +220,33 @@ mod tests {
             assert_eq!(d.low, -sign * 1e-20);
             let angle = Angle::<f64>::difference(d).unwrap();
             assert_eq!(angle.sin.midpoint().signum(), sign);
+        }
+    }
+
+    #[test]
+    fn large_radians_can_require_either_adjacent_quadrant() {
+        // Walk distances are nonnegative. Negating the angle here also
+        // exercises the correction towards the next higher quadrant.
+        for sign in [-1., 1.] {
+            let x = Interval::<Fixed<128>>::from(sign * 647_244_239_884_185.6);
+            let angle = Angle::radians(&x).unwrap();
+            let degrees = atan2_degrees(&angle.sin, &angle.cos).unwrap();
+            assert!(degrees.accepts(sign * -138.061_106_077_969_84, 1e-13, 0.));
+        }
+    }
+
+    #[test]
+    fn reduction_requires_the_whole_interval_strictly_inside_the_series_domain() {
+        // [0, 0.8] touches the limit. [0.69, 0.81] has a definite
+        // sign but neither adjacent quadrant covers the whole interval.
+        for (mid, radius) in [(0.4, 0.4), (0.75, 0.06)] {
+            let x = Interval::<f64>::from(mid).widen(&Interval::from(radius));
+            for value in [x, x.neg()] {
+                assert!(matches!(
+                    Angle::radians(&value),
+                    Err(Failure::Retry("angular range reduction"))
+                ));
+            }
         }
     }
 

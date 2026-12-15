@@ -202,6 +202,14 @@ vectors can erase the direction. Rotate the start and tangent for a walk.
 For angle `σ` the reduced length is `a sin σ` and both scales are `cos σ`.
 Use this branch as an analytic check on the general solver at `f = 0`.
 
+For [angles in radians](src/numeric/angle.rs), estimate the quadrant
+`q` from the binary64 midpoint and enclose `x − qπ/2` at the working
+precision. On very long walks, the quotient can round to a half-integer
+on every retry. If the residual falls outside the series domain and has
+a definite sign, try `q + 1` for a positive residual or `q − 1` for a
+negative one. Recompute from the original `x`. Either choice requires
+the entire residual interval to lie strictly inside `(−0.8, 0.8)`.
+
 ### One set of integrals for spheroids
 
 Let `φ` be geodetic latitude, `β` reduced latitude, `α` forward azimuth,

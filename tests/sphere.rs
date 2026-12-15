@@ -28,6 +28,47 @@ fn walks_preserve_spin_direction_and_polar_bearing_frames() {
 }
 
 #[test]
+fn long_equatorial_walks_straddle_large_quadrant_boundaries() {
+    let s = Spheroid::sphere(1.).unwrap();
+    let start = p(0., 0.);
+    let limit = 2_f64.powi(51);
+    // Inclusive binary64 limits for ±1e-13° around d * 180/π, wrapped
+    // at 420 bits using the exact stored distance. For the final pair,
+    // binary64 division by π/2 gives the same half-integer even though
+    // the exact quotients lie on opposite sides.
+    for (distance, lo, hi) in [
+        (
+            243_475_854_854_717.44,
+            44.092_767_178_555_26,
+            44.092_767_178_555_455,
+        ),
+        (
+            647_244_239_884_185.6,
+            -138.061_106_077_969_92,
+            -138.061_106_077_969_75,
+        ),
+        (limit - 0.5, 30.875_870_958_724_07, 30.875_870_958_724_27),
+        (limit - 0.25, 45.199_815_836_994_65, 45.199_815_836_994_844),
+    ] {
+        for (bearing, sign) in [(90., 1.), (270., -1.)] {
+            let end = s.walk(start, bearing, distance).unwrap();
+            assert_eq!(end.latitude(), 0.);
+            assert!(
+                (lo..=hi).contains(&(sign * end.longitude())),
+                "{distance} {bearing} {end:?}"
+            );
+        }
+    }
+    assert!(matches!(
+        s.walk(start, 90., limit),
+        Err(Error::InsufficientPrecision {
+            decision: "distance to radius ratio",
+            ..
+        })
+    ));
+}
+
+#[test]
 fn tiny_edges_and_near_antipodes_are_distinct_from_exact_ties() {
     let s = Spheroid::sphere(1.).unwrap();
     for b in [p(1e-19, 0.), p(0., 1e-19)] {
