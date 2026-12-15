@@ -288,17 +288,9 @@ own remainder bound.
   longitude difference into the eastern half and restores the sign of
   both azimuths. It keeps the input order. Handle poles, meridians,
   equatorial paths and coincidence separately. For the general branch,
-  solve for auxiliary longitude `ω` at fixed endpoint latitudes. Use
-  `t = ω` when `|Δλ| ≤ π/2` and `t = π − ω` otherwise. Retain the low
-  part of `π − |Δλ|` when forming the residual.
-
-  The correction is `C = f sin α₀ ΔI₃`. The root satisfies
-  `t − |Δλ| − C = 0` on the near side and
-  `t − (π − |Δλ|) + C = 0` on the far side. Dividing Karney's
-  `dλ/dα₁ = m₁₂/(a cos α₂ cos β₂)` by the corresponding spherical
-  derivative cancels the common factor and gives
-  `dλ/dω = m₁₂/(a sin Δσ)`. This also avoids a singularity when the
-  terminal heading is due east or west.
+  solve for auxiliary longitude `ω` at fixed endpoint latitudes.
+  The [branch analysis](#why-the-inverse-root-is-shortest) below
+  defines the residual `F`.
 
   Use a local estimate, a spherical starting guess or a first-order astroid
   approximation near antipodes. Safeguard Newton steps with a sign bracket and bisect
@@ -317,14 +309,6 @@ own remainder bound.
   its line and oriented parameter interval through reversal and splitting.
   An unresolved choice is a precision error.
 
-  Central symmetry proves a tie at exact antipodes. On an oblate body
-  with opposite latitudes compare `π − |Δλ|` to the correction at
-  `Δσ = π`, `sin α₀ = cos β₁`. Inside the cut locus solve for `sin α₀`
-  along the half turn. On a prolate body with opposite longitudes,
-  a negative reduced length on the meridian puts the endpoint beyond its
-  conjugate point. Solve for the shorter reflected pair. Use the sign
-  of the original flattening even if a fixed-point enclosure includes zero.
-
   At the last precision limit a distance-only query may bound a difficult
   inverse by moving the second latitude by about 2⁻⁴⁴ degrees. Widen the
   resulting length by `1.05 a |δφ|` with the actual shift in radians.
@@ -332,6 +316,173 @@ own remainder bound.
   `a max((1 − f)², 1/(1 − f)) < 1.05 a` in this domain. The triangle
   inequality then bounds the requested distance. This bound supplies
   no information about uniqueness or heading.
+
+### Why the inverse root is shortest
+
+Interval Newton certifies a root in a small window. How do we know
+there is no shorter path outside it? A minimiser exists because the
+spheroid is compact and connected
+([Lang, Theorem 1.23](https://people.math.ethz.ch/~lang/RG.pdf#page=18)).
+Once the symmetry and cut tests exclude the limiting paths, every
+minimiser must solve the same interior equation up to reflection.
+That equation has at most one root.
+
+#### Limits on a shortest path
+
+Fix nonpolar reduced latitudes `β₁, β₂` and let `L = |Δλ| ≤ π` be the
+wrapped target separation. Reflect westgoing paths eastwards. Along a
+nonmeridional geodesic, Clairaut's constant `u = sin α₀` is then positive
+and both physical and auxiliary longitude increase. Two events limit
+how far a minimising path can continue.
+
+* **Opposite meridian.** Reflection in the starting meridian gives a
+  second path of equal length to the same point with the opposite east
+  component. Following it by the original continuation would leave a
+  corner that could be shortened.
+* **Auxiliary half-turn.** At `θ = σ₂ − σ₁ = π` the auxiliary endpoint
+  is antipodal, so `β₂ = −β₁` and `ω = π`. Reversing the initial north
+  component preserves `u` and `k²`. The integrands for distance and
+  longitude correction are π-periodic, so the endpoint and length agree.
+  If the north component is nonzero the two terminal tangents differ,
+  giving the same corner argument. Otherwise `cos σ₁ = 0` or the line
+  is equatorial with `k² = 0`. Either way the [reduced length](src/geodesic/line.rs)
+  `m₁₂ = b cos²σ₁ ΔJ` at the half-turn vanishes. Varying the initial
+  heading at fixed distance gives a normal Jacobi field with scalar
+  component `m₁₂` ([Karney, section 3](https://arxiv.org/pdf/1109.4448#page=4)).
+  It starts at zero with unit derivative and vanishes again here.
+  A minimiser cannot extend past this conjugate point
+  ([Lang, Theorem 3.16](https://people.math.ethz.ch/~lang/RG.pdf#page=45)).
+
+Before the half-turn the auxiliary path is the unique shorter great-circle
+arc for some `0 < ω < π`. With `B = cos β₁ cos β₂ > 0` it satisfies
+
+```text
+cos θ = sin β₁ sin β₂ + B cos ω       0 < θ < π
+u = B sin ω / sin θ                   λ(ω) = ω − C,   C = f u ΔI₃.
+```
+
+Any minimiser must have `λ ≤ π`. For `0 < L < π` the wrapped difference
+determines whether it goes east or west. At `L = π` a nonmeridional
+solution and its westgoing reflection have equal length.
+
+#### Uniqueness of the interior root
+
+[`Shortest::route`](src/geodesic/inverse.rs) selects the far side when
+the magnitude of the leading longitude difference exceeds 90°. It keeps
+the low part in the target. `Pair::trial` uses the corresponding residual.
+
+| Side | Variable | Residual `F(t)` |
+| --- | --- | --- |
+| Near | `t = ω` | `t − L − C = λ − L` |
+| Far | `t = π − ω` | `t − (π − L) + C = L − λ` |
+
+Reversing both signs preserves `F′(t) = dλ/dω`. The target in either
+coordinate is below 1.58 radians, even allowing for rounding at 90°.
+Since `|C| < 0.021 π × 2.021/(1 + 0.979 × 0.97) < 0.07`, every interior
+root lies in the solver's `0 < t < 2`.
+
+Divide [Karney's equation (46)](https://arxiv.org/pdf/1109.4448#page=6)
+for `dλ/dα₁` by its spherical counterpart for `dω/dα₁`. The common
+factor `1/(cos α₂ cos β₂)` cancels, with the result extending by
+continuity through a due east or west terminal heading. Write `c = 1−f`.
+
+```text
+F′ = m₁₂/(a sin θ)
+   = c [ D₁ + (D₂−D₁) cos σ₁ sin σ₂ / sin θ
+             − cos σ₁ cos σ₂ ΔJ / sin θ ].
+```
+
+For `|f| ≤ 0.02` we have `c > 0.979`, `|k²| < 0.042` and `D > 0.97`.
+Since `sin²σ₂ − sin²σ₁ = sin(σ₁ + σ₂) sin θ`, rationalising `D₂−D₁`
+gives `|D₂−D₁|/sin θ ≤ 0.042/(2 × 0.97)`. Also `|ΔJ| ≤ 0.042 θ/0.97`.
+For `θ ≤ π/2`, `θ/sin θ ≤ π/2`, so `F′ > 0.8` for either sign of `f`.
+
+**Oblate spheroids.** For `π/2 ≤ θ < π` we have `ΔJ ≥ 0` and
+
+```text
+cos σ₁ cos σ₂ = (cos(σ₁+σ₂) + cos θ)/2 ≤ (1 + cos θ)/2 ≤ (sin θ)/2.
+F′ ≥ 0.979 (0.97 − 0.042/(2 × 0.97) − 0.042 π/(2 × 0.97)) > 0.861.
+```
+
+Hence `λ` increases strictly throughout the interior.
+
+**Prolate spheroids.** Put `E = f(2−f) < 0` and `g = sin²(θ/2)`.
+Use the [exact chord integral](experiments/identities/chord.md) over
+the fraction `v` of the chord between the auxiliary endpoints.
+
+```text
+λ = ω + |E| B sin ω A(g)                  dg/dω = B sin ω / 2
+A(g) = ∫₀¹ h(z)/H dv                      h(z) = 1/(1 + √(c² + E z))
+U = 4v(1−v)       H = 1−gU                z = ((1−v) sin β₁ + v sin β₂)²/H.
+```
+
+For every interior arc `H ≥ 1−g > 0`. The squared height `z` of the
+normalised chord lies in `[0,1]`, so `c² + E z ≥ 1`. The integrand is
+smooth locally in `g` over the whole chord. Since `h` and `h′` are
+positive, `A > 0` and `A′ = ∫₀¹ U (h + z h′)/H² dv > 0`. Thus
+`dλ/dω ≥ 1` for `ω ≤ π/2`. For `ω > π/2` put `q = π−ω`. Wherever
+`λ ≤ π`, we have `|E| B A ≤ q/sin q` and therefore
+
+```text
+dλ/dω ≥ 1 − |E| B A cos q ≥ 1 − q cot q > 0.
+```
+
+The last inequality uses `tan q > q`. The prolate slope can change
+sign beyond `λ = π`. For either shape every interior zero for `L ≤ π`
+has positive slope. A second zero would require the continuous residual
+to return to zero from above, which that slope excludes. This justifies
+the sign updates in `Pair::solve`. Either its [short-arc bound](#shortening-the-solves)
+or interval Newton inclusion suffices to certify the unique interior root.
+
+#### Symmetries and cut tests
+
+[`Shortest::route`](src/geodesic/inverse.rs) uses the sign of the
+original flattening even if a fixed-point enclosure includes zero.
+[`Shortest::solve`](src/geodesic/mod.rs) handles coincidence and spheres
+separately. For distinct positions a pole or `L = 0` requires a meridian.
+Opposite poles admit every meridian. For exact antipodes, central
+inversion followed by reversal gives a second shortest path. The two
+paths differ because inversion fixes no midpoint. `Shortest::directed`
+can therefore reject an antipodal heading before solving for the distance.
+
+**Oblate spheroids.** As `ω → π`, `u → 0` and `λ → π` unless
+`β₂ = −β₁`. For opposite latitudes `cos θ = −1 + B(1 + cos ω)`,
+so `u → uₘ = cos β₁`. Write `K(u) = f u ΔI₃` for the half-turn
+correction. It increases strictly on `[0,uₘ]` because increasing `u`
+decreases `k²` and increases `ΔI₃`. Thus the interior branch ends at
+`L = π − K(uₘ)`. For opposite latitudes and `0 < L < π` the solver
+compares the remaining longitude with this maximum correction.
+
+* For `π−L > K(uₘ)` the solution is interior.
+* Equality gives a single half-turn with zero initial north component.
+  On the equator the solver accepts [exact equality](tests/geodesics.rs)
+  at `L = (1−f)π` by comparing in degrees. Away from the equator it
+  requires strict separation or retries.
+* For `0 < π−L < K(uₘ)`, `oblate_tie` solves `K(u) = π−L`. The two
+  signs of the initial north component give equal shortest lengths.
+
+At `L = π` only meridians can minimise on an oblate body since `C > 0`
+for a nonmeridional path. Choose the shorter pole crossing, with a tie
+at opposite latitudes.
+
+**Prolate spheroids.** A nonmeridional half-turn would give `λ > π`.
+On the equator `λ = c ω` directly, with a tie only at `L = π`.
+At `L = π` consider the shorter meridian through a pole. For
+`β₂ ≠ −β₁` its arc `θₘ = π − |β₁+β₂|` is below π, so `λ(π) = π`
+by continuity and the limiting slope is `m₁₂/(a sin θₘ)`.
+
+* If `m₁₂ > 0`, then `λ < π` just inside the endpoint. An earlier
+  interior crossing is impossible, so this meridian is shortest.
+* If `m₁₂ < 0`, the reduced length, initially positive, has already
+  vanished. The meridian has passed a conjugate point. The interior
+  solution and its reflection must minimise. This also covers opposite
+  latitudes, where both meridians have `θ = π` and `b cos²σ₁ ΔJ < 0`.
+
+Retry if the cut comparison is unresolved or the prolate meridian's
+reduced length interval contains zero. For a requested bearing, an
+undecided branch after all retries gives `InsufficientPrecision` and
+a proven tie gives `AmbiguousGeodesic`. The solver may still certify
+the distance in either case.
 
 ### Shortening the solves
 
@@ -351,16 +502,8 @@ When the residual encloses zero, widening the computed `ΔI₃` by
 `1.08 |R|` covers the remaining drift integral without another evaluation.
 
 For a near-side [inverse](src/geodesic/inverse.rs), put `s = Δσ`.
-On `0 < s < π/2` the longitude derivative exceeds 0.8. In fact
-
-```text
-F′ = (1−f) [ D₁ + (D₂−D₁) cos σ₁ sin σ₂ / sin s
-                 − cos σ₁ cos σ₂ ΔJ / sin s ].
-```
-
-The identity `sin²σ₂ − sin²σ₁ = sin(σ₁ + σ₂) sin s` bounds
-`|D₂−D₁|/sin s` by `0.042/(2 × 0.97)`. Also
-`|ΔJ|/sin s ≤ (0.042/0.97) × π/2`. Apply `D₁ > 0.97` and `1−f > 0.979`.
+On `0 < s < π/2` the [longitude derivative](#uniqueness-of-the-interior-root)
+exceeds 0.8 for both signs of flattening.
 Set `r = 2 max |F(x)|` for a trial at `x`. Require `[x−r,x+r] ⊂ (0,2)`
 and `cos s(x) > r`. The latter keeps the arc below a quarter turn
 throughout the window since the derivative of `cos s` has magnitude

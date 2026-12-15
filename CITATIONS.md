@@ -31,9 +31,13 @@ these symmetries before returning a unique path. The paper's elliptic
 integral solver is outside the production implementation.
 
 **Lang.** Urs Lang, [Riemannian and Metric Geometry](https://people.math.ethz.ch/~lang/RG.pdf#page=14),
-ETH Zürich lecture notes, Theorem 1.15. The first variation of arc length
+ETH Zürich lecture notes. The first variation of arc length (Theorem 1.15)
 gives the [short inverse](src/geodesic/local.rs) its distance correction
-when the trial endpoint moves along a parallel.
+when the trial endpoint moves along a parallel. [Theorem 1.23](https://people.math.ethz.ch/~lang/RG.pdf#page=18)
+guarantees a shortest path on a compact connected spheroid.
+[Theorem 3.16](https://people.math.ethz.ch/~lang/RG.pdf#page=45) excludes
+a conjugate point strictly inside a shortest path. The [inverse branch
+argument](ALGO.md#why-the-inverse-root-is-shortest) uses both results.
 
 ## Directed area
 

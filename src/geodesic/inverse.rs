@@ -180,9 +180,13 @@ impl<T: Endpoint> Pair<'_, T> {
     }
 
     fn solve(&self) -> Attempt<Solution<T>> {
-        // Adapt the bracket safeguard in Karney (2013), addendum 6,
-        // to auxiliary longitude. The shortest interior solution has
-        // an increasing zero. The longitude correction is < 0.07 radians.
+        // Shortest::route has excluded the limiting paths. Every interior
+        // zero crosses upwards, even in the reflected coordinate. Either
+        // inclusion test therefore identifies the only eastgoing minimiser.
+        // See ALGO.md, "Why the inverse root is shortest".
+        //
+        // Adapt Karney's bracket safeguard (2013, addendum 6) to auxiliary
+        // longitude. The reduced target is < 1.58 and |correction| < 0.07.
         let mut lo = I::from(0.);
         let mut hi = I::from(2.);
         let mut x = I::from(self.guess());
@@ -256,8 +260,9 @@ impl Shortest {
         let line = Line::new(pair.model, p, &Angle::degrees(initial)?)?;
         let path = line.path(&arc, &rotation)?;
         if across && pair.model.flattening < 0.0 {
-            // On a prolate body a meridian past its conjugate point
-            // loses to two reflected, non-meridional geodesics.
+            // A negative reduced length puts a conjugate point strictly
+            // before the endpoint. This excludes the meridian from the
+            // shortest paths (Lang, Theorem 3.16).
             let m = line.reduced_length(&path, &rotation)?;
             if m.negative() {
                 return Ok(None);
