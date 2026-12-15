@@ -420,10 +420,9 @@ impl Spheroid {
     }
 
     /// Total length of all closed boundaries in metres.
+    /// The 16ε relative error bound applies to the sum including all holes.
     pub fn perimeter<'a>(&self, surface: impl Into<Surface<'a>>) -> Result<f64, Error> {
         let boundary = self.prepare(surface.into())?;
-        // Only the measurement needs metre-valued lengths. Include the
-        // final scaling and any subnormal rounding in their error tests.
         self.sum_edges(
             boundary
                 .as_slice()

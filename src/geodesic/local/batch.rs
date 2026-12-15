@@ -1,8 +1,8 @@
 //! Evaluate independent geodesics together. Only resolved edges are
 //! returned. The caller runs the usual adaptive solver for every other edge.
-use super::{Ball, Double, Input, Model, Point, Scale, Spheroid};
+use super::{Ball, Input, Model, Point, Spheroid, local_arc};
 use crate::Error;
-use crate::line_string::sum_lengths;
+use crate::numeric::Interval;
 use crate::numeric::lanes::Packed;
 
 type Edge = (Point, Point);
@@ -10,7 +10,6 @@ type Edge = (Point, Point);
 // A batch is only constructed when the host can execute the kernel.
 struct Batch {
     model: Model,
-    scale: Scale,
 }
 
 fn supported() -> bool {
@@ -31,7 +30,6 @@ impl Batch {
         }
         Some(Self {
             model: Model::new(spheroid.flattening())?,
-            scale: Scale::new(spheroid.equatorial_radius()),
         })
     }
 
@@ -48,20 +46,21 @@ impl Batch {
             .map(|s| s.length)
     }
 
-    fn fill<const N: usize>(&self, out: &mut [Option<f64>; 4], lanes: [(usize, Input); N]) {
+    fn fill<const N: usize>(
+        &self,
+        out: &mut [Option<Interval<f64>>; 4],
+        lanes: [(usize, Input); N],
+    ) {
         // SAFETY: Batch::new checked both AVX2 and FMA support.
         let result = unsafe { self.packed(lanes.map(|(_, input)| input)) };
         if let Some(lengths) = result {
             for (i, (index, _)) in lanes.into_iter().enumerate() {
-                out[index] = lengths
-                    .lane(i)
-                    .interval::<Double>()
-                    .and_then(|length| self.scale.length(&length).ok());
+                out[index] = local_arc(lengths.lane(i));
             }
         }
     }
 
-    fn lengths(&self, edges: [Option<Edge>; 4]) -> [Option<f64>; 4] {
+    fn arcs(&self, edges: [Option<Edge>; 4]) -> [Option<Interval<f64>>; 4] {
         let mut ready = edges.into_iter().enumerate().filter_map(|(i, edge)| {
             let (a, b) = edge?;
             Some((i, Input::new(a, b)?))
@@ -79,28 +78,25 @@ impl Batch {
 }
 
 impl Spheroid {
-    pub(crate) fn sum_edges(
+    pub(in crate::geodesic) fn edge_arcs(
         &self,
         edges: impl ExactSizeIterator<Item = Edge>,
-    ) -> Result<f64, Error> {
-        let Some(batch) = Batch::new(self, edges.len()) else {
-            return sum_lengths(edges.map(|(a, b)| self.edge_length(a, b)));
-        };
+    ) -> impl Iterator<Item = Result<Interval<f64>, Error>> {
+        let batch = Batch::new(self, edges.len());
         let mut edges = edges.fuse();
-        let groups = std::iter::from_fn(|| {
+        let groups = std::iter::from_fn(move || {
             let block = [
                 Some(edges.next()?),
                 edges.next(),
                 edges.next(),
                 edges.next(),
             ];
-            let lengths = batch.lengths(block);
-            Some(block.into_iter().flatten().zip(lengths))
+            let arcs = batch.as_ref().map_or([None; 4], |batch| batch.arcs(block));
+            Some(block.into_iter().flatten().zip(arcs))
         });
-        // Both errors and compensated additions are observed in edge order.
-        sum_lengths(groups.flatten().map(|((a, b), length)| {
-            let Some(value) = length else {
-                return self.edge_length(a, b);
+        groups.flatten().map(|((a, b), arc)| {
+            let Some(value) = arc else {
+                return self.edge_arc(a, b);
             };
             #[cfg(feature = "bench-counters")]
             {
@@ -109,7 +105,7 @@ impl Spheroid {
                 crate::bench_counters::vector();
             }
             Ok(value)
-        }))
+        })
     }
 }
 
@@ -117,6 +113,42 @@ impl Spheroid {
 mod tests {
     use super::*;
     use crate::geodesic::local::Shortest;
+
+    #[test]
+    fn tails_and_mixed_scales_match_scalar_intervals_in_both_directions() {
+        let p = |lon, lat| Point::new(lon, lat).unwrap();
+        let mut vertices = [
+            p(179.95, 48.),
+            p(-179.97, 48.01),
+            p(-179.97, 48.010001),
+            p(-179.96, 48.010001),
+            p(-177., 48.02),
+            p(-105., 20.),
+            p(-104.99, 20.001),
+            p(-104.99, 20.002),
+            p(-105., 90.),
+            p(0., 89.),
+            p(39., 88.),
+            p(39., 87.99999999),
+            p(40., 87.),
+            p(40.00001, 87.00001),
+        ];
+        for s in [
+            Spheroid::wgs84(),
+            Spheroid::sphere(1.).unwrap(),
+            Spheroid::new(6.4e6, -0.02).unwrap(),
+            Spheroid::new(6.4e6, 0.02).unwrap(),
+        ] {
+            for _ in 0..2 {
+                vertices.reverse();
+                for n in 2..=vertices.len() {
+                    let edges = vertices[..n].windows(2).map(|w| (w[0], w[1]));
+                    let scalar = edges.clone().map(|(a, b)| s.edge_arc(a, b));
+                    assert!(s.edge_arcs(edges).eq(scalar), "prefix of {n} points");
+                }
+            }
+        }
+    }
 
     #[test]
     fn mixed_quadrature_and_longitude_branches_match_scalar_lengths() {
@@ -134,13 +166,12 @@ mod tests {
             let Some(batch) = Batch::new(&s, 4) else {
                 return;
             };
-            let scalar =
-                edges.map(|(start, end)| Shortest { start, end }.local(f)?.length(batch.scale));
+            let scalar = edges.map(|(start, end)| Shortest { start, end }.local(f)?.arc());
             assert!(scalar.iter().all(Option::is_some));
             for offset in 0..edges.len() {
                 let indices = std::array::from_fn(|i| (i + offset) % edges.len());
                 assert_eq!(
-                    batch.lengths(indices.map(|i| Some(edges[i]))),
+                    batch.arcs(indices.map(|i| Some(edges[i]))),
                     indices.map(|i| scalar[i])
                 );
             }
@@ -163,17 +194,14 @@ mod tests {
             return;
         };
         for _ in 0..4 {
-            let scalar = edges.map(|(start, end)| {
-                Shortest { start, end }
-                    .local(s.flattening())?
-                    .length(batch.scale)
-            });
+            let scalar =
+                edges.map(|(start, end)| Shortest { start, end }.local(s.flattening())?.arc());
             assert_eq!(scalar.iter().flatten().count(), 3);
-            assert_eq!(batch.lengths(edges.map(Some)), scalar);
+            assert_eq!(batch.arcs(edges.map(Some)), scalar);
             for i in [0, 2] {
                 let [a, b] = [edges[i], edges[i + 1]];
                 assert_eq!(
-                    batch.lengths([Some(a), None, Some(b), None]),
+                    batch.arcs([Some(a), None, Some(b), None]),
                     [scalar[i], None, scalar[i + 1], None]
                 );
             }

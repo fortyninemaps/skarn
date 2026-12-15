@@ -79,8 +79,8 @@ of three unit vectors.
 Klingenberg's estimate gives an injectivity radius of at least
 `π/√max K` on these spheroids. The curvature bound for Skarn's
 flattening range places the cutoff of `2.9 a` used for
-[segments](src/segment.rs) and [buffer offsets](src/geodesic/line.rs)
-inside that radius.
+[segments](src/segment.rs), [short edge bounds](src/geodesic/length.rs)
+and [buffer offsets](src/geodesic/line.rs) inside that radius.
 
 **Petersen and Wilhelm (2003).** Peter Petersen and Frederick Wilhelm,
 [On Frankel's theorem](https://doi.org/10.4153/CMB-2003-013-4),
@@ -104,16 +104,12 @@ for cyclotomic polynomials justify the reduction to Φ₃₀ in Skarn's
 
 ## Numerical methods
 
-**Kahan (1965).** William Kahan, [Further remarks on reducing truncation
-errors](https://doi.org/10.1145/363707.363723), *Communications of the ACM*
-8. [Lengths and perimeters](src/line_string.rs) share the compensated
-summation algorithm.
-
 **Ogita et al. (2005).** Takeshi Ogita, Siegfried M. Rump and Shin'ichi
 Oishi, [Accurate sum and dot product](https://doi.org/10.1137/030601818),
 *SIAM Journal on Scientific Computing* 26, 1955–1988.
 Algorithms 3.1 and 3.5 give Knuth's TwoSum and TwoProductFMA.
 Skarn uses the residuals in [interval arithmetic](src/numeric/interval.rs),
+[total lengths and perimeters](src/geodesic/length.rs),
 [double-double arithmetic](src/numeric/double.rs) and
 [error propagation](src/numeric/ball.rs).
 

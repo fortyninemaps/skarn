@@ -38,7 +38,7 @@ coordinates. The chosen spheroid supplies the metric at query time.
 | Coordinate and spheroid arithmetic | Wrap longitudes and azimuths, preserve tiny angular residuals, handle the two poles and compute total surface area. A pole has one position but its longitude defines the bearing frame. | [Point and Spheroid](src/lib.rs), [area](src/ring.rs) |
 | Inverse geodesic | Compute the shortest distance and, for a unique path, both forward azimuths. Distinguish coincident positions, a proven tie and insufficient precision. | [Point queries](src/geodesic/mod.rs), [segments](src/segment.rs) |
 | Direct geodesic and position along a line | Given a start, azimuth and distance, return the destination and tangent. Preserve full travel through poles, date lines and multiple turns. Subdivide a selected path without changing branches. | [Walk](src/geodesic/line.rs), [bisection](src/segment.rs), [buffers](src/buffer.rs) |
-| Geodesic derivatives and accumulation | Reduced length measures transverse displacement per radian of initial heading change. Geodesic scales measure separation of initially parallel paths. Accumulate lengths and signed areas with error information. | [Length](src/line_string.rs), [perimeter and area](src/ring.rs), inverse solver |
+| Geodesic derivatives and accumulation | Reduced length measures transverse displacement per radian of initial heading change. Geodesic scales measure separation of initially parallel paths. Accumulate lengths and signed areas with error information. | [Lengths and perimeters](src/geodesic/length.rs), [area](src/ring.rs), inverse solver |
 | Finite segment relations | Locate a point on a bounded arc. Distinguish disjoint arcs, a touch, a transverse crossing and a shared interval. Return positions along both arcs for splitting. Preserve order along the first line for overlap. | [Predicates](src/segment.rs), [overlap and overlay](src/overlay.rs) |
 | Ring and region validity | Check distinct vertices, implicit closure, unique shortest edges, retracing, self-contact, and consistency between components and holes on this spheroid. | [Preparation](src/ring.rs) |
 | Directed area and membership | Measure the smaller signed side and the selected interior. Left is inside. Reversal selects the complement, including at equal halves. Separate boundary from strict interior for `contains` and `covers`. | [Rings and regions](src/ring.rs) |
@@ -381,14 +381,50 @@ degree, quadrature order, residual and rounding budget. When orders differ,
 evaluate each required order once across the group and select the matching
 result for each lane. A failed arithmetic guard marks that lane with NaN.
 Conversion to a scalar interval requires finite leading limb, correction
-and error radius. Each accepted interval must also pass the usual length
-test after scaling to metres.
+and error radius. For any missing result, run the scalar edge solver from
+the original endpoints. The [edge benchmarks](benchmarks/results/edges/README.md)
+count accepted edges separately from scalar fallbacks.
 
-For any missing result, run the scalar edge solver from the original
-endpoints. Consume results and report errors in input order, keeping the
-same compensated sum across all groups and ring boundaries. The
-[edge benchmarks](benchmarks/results/edges/README.md) count accepted
-edges separately from scalar fallbacks.
+#### Total length and perimeter
+
+The [accumulator](src/geodesic/length.rs) encloses `Σᵢ Lᵢ/a` across all
+groups and ring boundaries. Keep each geodesic length in units of the
+equatorial radius `a`. Scaling each edge to binary64 metres can lose
+small contributions or move the sum across the overflow midpoint.
+
+In the first pass, try for a relative radius of 12ε on each edge so
+there is room for rounding during summation and scaling. This threshold
+guides refinement only. A wider interval can suffice for a small edge.
+For a wider arithmetic type, project each endpoint to binary64 and step
+one float outwards to enclose the rounding error. Accumulate lower and
+upper bounds separately in input order. The [binary64 sum](src/numeric/interval.rs)
+uses TwoSum to recover each addition residual and rounds the running
+correction outwards. This needs constant storage for any number of edges.
+
+Apply the [scale](src/numeric/mod.rs) once. Check the range of the
+rounded endpoints, then include output rounding in the relative error
+test against the whole interval. A positive total that rounds to zero
+or infinity gives `LengthOverflow`. If the range or the 16ε test remains
+undecided, replay the original edges, keeping both endpoints in the
+working precision throughout the sum. Exhausting the retries gives
+`InsufficientPrecision`. A single edge uses the scalar solver directly.
+
+Squaring the tangent components of a tiny edge can lose some or all of
+their significant bits on the fixed-point grid. If the final inverse
+fails or yields a loose interval, recompute that edge with the first
+pass solver and round the bounds outwards onto the grid. Keep the
+tighter enclosure. If no inverse succeeds, a meridian and a parallel
+give an upper bound `1.05 (|Δφ| + |Δλ|)` for angles in radians.
+If it is below 2.9, [uniqueness follows](#validating-and-excluding-short-edges)
+and the interval from zero to this bound can stand in for the unresolved
+length. The same aggregate test must still pass. Even with a lower
+bound of zero, distinct endpoints prove a positive length, so an upper
+bound rounding to zero proves underflow.
+
+Before reporting an edge error, check the sum of the preceding edges
+for overflow. Lengths are positive, so a proven overflow takes precedence
+and an uncertain overflow requires a retry. A prefix that rounds to zero
+can still grow. A perimeter with no edges is exactly zero.
 
 #### Arithmetic and angles
 

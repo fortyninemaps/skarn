@@ -53,9 +53,10 @@ fn length_counts_only_explicit_edges_and_scales_with_radius() {
         assert!((length / radius - 92_f64.to_radians()).abs() < 1e-14);
         assert!((sphere.length(&closed).unwrap() / radius - 182_f64.to_radians()).abs() < 1e-14);
     }
-    let earth = Spheroid::wgs84();
-    let expected = earth.distance(a, b).unwrap() + earth.distance(b, c).unwrap();
-    assert_eq!(earth.length(&open), Ok(expected));
+    // 16ε limits for two equatorial degrees plus a quarter meridian,
+    // a [π/90 + E(f(2 − f))], evaluated at 384 bits.
+    let length = Spheroid::wgs84().length(&open).unwrap();
+    assert!((10_224_604.710_899_234..=10_224_604.710_899_305).contains(&length));
 }
 
 #[test]

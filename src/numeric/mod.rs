@@ -102,15 +102,29 @@ impl Scale {
     }
 
     pub(crate) fn length<T: Endpoint>(self, arc: &Interval<T>) -> Attempt<f64> {
+        let scaled = arc.times(self.mantissa);
         if !arc.positive() {
+            // Callers exclude coincident points and empty boundaries.
+            // Even a loose [0, upper] can prove underflow.
+            if scaled.scaled_endpoints(self.exponent).1 == 0. {
+                return Err(Failure::Error(Error::LengthOverflow));
+            }
             return Err(Failure::Retry("positive length"));
         }
-        Self::measure(
-            arc.times(self.mantissa),
-            self.exponent,
-            Error::LengthOverflow,
-            false,
-        )
+        Self::measure(scaled, self.exponent, Error::LengthOverflow, false)
+    }
+
+    /// Only overflow of the preceding edges takes priority over a
+    /// later edge error. A prefix that rounds to zero can still grow.
+    pub(crate) fn check_prefix<T: Endpoint>(self, arc: &Interval<T>) -> Attempt<()> {
+        let (lo, hi) = arc.times(self.mantissa).scaled_endpoints(self.exponent);
+        if lo == f64::INFINITY {
+            Err(Failure::Error(Error::LengthOverflow))
+        } else if !hi.is_finite() {
+            Err(Failure::Retry("range of the preceding edges"))
+        } else {
+            Ok(())
+        }
     }
 
     pub(crate) fn area<T: Endpoint>(

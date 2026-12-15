@@ -210,7 +210,7 @@ impl<const P: usize> Endpoint for Fixed<P> {
     }
 }
 
-#[derive(Clone)]
+#[derive(Clone, Copy, Debug, PartialEq)]
 pub(crate) struct Interval<T> {
     lo: T,
     hi: T,
@@ -222,6 +222,16 @@ impl<T: Endpoint> From<f64> for Interval<T> {
         Self {
             lo: T::input(value, false),
             hi: T::input(value, true),
+        }
+    }
+}
+
+impl Interval<f64> {
+    /// A binary64 endpoint can fall between two fixed-point grid points.
+    pub(crate) fn extend<T: Endpoint>(self) -> Interval<T> {
+        Interval {
+            lo: T::input(self.lo, false),
+            hi: T::input(self.hi, true),
         }
     }
 }
@@ -260,6 +270,20 @@ impl<T: Endpoint> Interval<T> {
 
     pub(crate) fn midpoint(&self) -> f64 {
         (self.lo.estimate() + self.hi.estimate()) * 0.5
+    }
+
+    /// Enclose a range-reduced interval in binary64. Each wider
+    /// endpoint rounds to nearest, so one outward step suffices.
+    pub(crate) fn binary64(&self) -> Interval<f64> {
+        let (lo, hi) = (self.lo.estimate(), self.hi.estimate());
+        if T::BITS == 53 {
+            Interval { lo, hi }
+        } else {
+            Interval {
+                lo: adjacent(lo, false),
+                hi: adjacent(hi, true),
+            }
+        }
     }
 
     /// Choose a working point without rounding a wide iterate to binary64.

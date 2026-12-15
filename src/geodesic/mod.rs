@@ -2,6 +2,7 @@
 //! and the identity of a shortest path separate from stored coordinates.
 mod area;
 mod inverse;
+mod length;
 mod line;
 mod local;
 mod series;
@@ -181,7 +182,6 @@ struct Distance(Shortest);
 struct Bearing(Shortest);
 struct DistanceAndBearing(Shortest);
 struct Edge(Shortest);
-struct EdgeLength(Shortest);
 
 impl Problem for Distance {
     const NAME: &'static str = "geodesic distance";
@@ -247,23 +247,6 @@ impl Problem for DistanceAndBearing {
         let route = self.0.directed(model, Error::AmbiguousGeodesic)?;
         let bearing = route.bearing()?;
         Ok((route.distance(scale)?, bearing))
-    }
-}
-
-impl Problem for EdgeLength {
-    const NAME: &'static str = "geodesic edge length";
-    type Output = f64;
-
-    fn local(&self, f: f64, scale: Scale) -> Option<Self::Output> {
-        self.0.local(f)?.length(scale)
-    }
-
-    fn evaluate<T: Endpoint>(&self, model: &Model<T>, scale: Scale) -> Attempt<f64> {
-        match self.0.directed(model, Error::AmbiguousSegment)? {
-            Inverse::Coincident => Err(Failure::Error(Error::CoincidentEndpoints)),
-            Inverse::Multiple { .. } => Err(Failure::Error(Error::AmbiguousSegment)),
-            Inverse::Unique { length, .. } => scale.length(&length),
-        }
     }
 }
 
@@ -340,11 +323,6 @@ impl Spheroid {
     pub fn inverse(&self, start: Point, end: Point) -> Result<(f64, f64), Error> {
         Shortest::distinct(start, end)
             .map_or(Ok((0., 0.)), |path| self.solve(DistanceAndBearing(path)))
-    }
-
-    pub(crate) fn edge_length(&self, start: Point, end: Point) -> Result<f64, Error> {
-        let path = Shortest::distinct(start, end).ok_or(Error::CoincidentEndpoints)?;
-        self.solve(EdgeLength(path))
     }
 
     pub(crate) fn track(&self, start: Point, end: Point) -> Result<Track, Error> {

@@ -226,12 +226,26 @@ describe prolate spheroids. The radius must be positive with a finite
 equatorial circumference.
 
 Skarn accepts flattening from −0.02 through 0.02. Point queries, walks,
-edge lengths and areas use [Skarn's Rust kernel](src/geodesic/mod.rs).
+lengths, perimeters and areas use [Skarn's Rust kernel](src/geodesic/mod.rs).
 It bounds the error for the stored coordinates and retries with wider
 arithmetic when necessary. The targets are 10⁻¹³ degrees for angles and
-16 times binary64 machine epsilon in relative error for an individual
-distance or area. For distances this is about 3.6 nanometres per 1,000 km.
-An uncertain direction can still permit a reliable distance.
+16 times binary64 machine epsilon in relative error for distances, lengths,
+perimeters and areas. An uncertain direction can still permit a reliable
+distance.
+
+For `length` and `perimeter`, the bound applies to the exact sum of
+the geodesic lengths between stored vertices, including every closing
+edge and hole in a perimeter. That allows about 3.6 nanometres of error
+for a 1,000 km path, regardless of the number of edges. Skarn converts
+the total to metres once. An edge too small to measure on its own can
+still contribute to the total, and summing separate `distance` calls
+can give a different result.
+
+If a positive total rounds to zero or infinity, Rust returns
+`Error::LengthOverflow` and Python raises `ValueError`. A finite positive
+result can still have too few significant bits to meet the relative
+bound. Skarn reports insufficient precision in that case. A region
+without a boundary has perimeter zero.
 
 In [independent checks](benchmarks/results/identities/README.md#accuracy)
 on 8,000 walks and the corresponding inverse queries from 1 µm to
@@ -245,7 +259,8 @@ If the solver cannot establish an answer within its precision limits,
 Rust returns `Error::InsufficientPrecision` and Python raises
 `skarn.InsufficientPrecisionError`. This can happen near a change of
 shortest path or on walks with extreme distance-to-radius ratios.
-Both Python exceptions above subclass `ValueError`.
+Both `InsufficientPrecisionError` and `AmbiguousGeodesicError` subclass
+`ValueError` in Python.
 
 The [area calculation](ALGO.md#bounded-edge-integration) integrates
 along the geodesic edges and accumulates all directed boundaries before

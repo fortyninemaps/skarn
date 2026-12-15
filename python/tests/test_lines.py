@@ -1,7 +1,8 @@
 import math
+import sys
 import unittest
 
-from skarn import WGS84, LineString, Point, Spheroid
+from skarn import InsufficientPrecisionError, WGS84, LineString, Point, Ring, Spheroid
 
 
 class LineStringTests(unittest.TestCase):
@@ -54,7 +55,29 @@ class LineStringTests(unittest.TestCase):
         a, b, c = Point(179, 0), Point(-179, 0), Point(-179, 90)
         line = LineString([a, b, c])
         self.assertAlmostEqual(Spheroid.sphere(1).length(line), math.radians(92))
-        self.assertEqual(WGS84.length(line), WGS84.distance(a, b) + WGS84.distance(b, c))
+        # 16ε limits for two equatorial degrees and a quarter meridian.
+        self.assertTrue(10_224_604.710899234 <= WGS84.length(line) <= 10_224_604.710899305)
+
+    def test_only_the_total_needs_to_fit_in_a_float(self):
+        sphere = Spheroid.sphere(sys.float_info.max / math.tau)
+        a, b, c = (Point(x, 0) for x in (0, 120, -120))
+        self.assertEqual(sphere.length(LineString([a, b, c, a])), sys.float_info.max)
+        self.assertEqual(sphere.perimeter(Ring([a, b, c])), sys.float_info.max)
+
+        sphere = Spheroid.sphere(1e-308)
+        a, b, c = (Point(x, 0) for x in (0, 1e-18, 60))
+        with self.assertRaisesRegex(ValueError, "outside the range"):
+            sphere.distance(a, b)
+        self.assertTrue(math.isclose(sphere.length(LineString([a, b, c])),
+                                     1.0471975511965975e-308, rel_tol=3e-15))
+
+    def test_length_range_and_precision_errors_are_distinct(self):
+        sphere = Spheroid.sphere(math.ulp(0.0))
+        a = Point(0, 0)
+        with self.assertRaisesRegex(ValueError, "outside the range"):
+            sphere.length(LineString([a, Point(1, 0), a]))
+        with self.assertRaises(InsufficientPrecisionError):
+            sphere.length(LineString([a, Point(90, 0), a]))
 
     def test_segment_predicates(self):
         a, b = Point(179, 0), Point(-179, 0)

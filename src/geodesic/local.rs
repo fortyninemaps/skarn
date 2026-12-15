@@ -10,9 +10,9 @@ mod batch;
 mod quadrature;
 use quadrature::Rule;
 
-use super::Shortest;
+use super::{Shortest, length::EDGE_TARGET};
 use crate::numeric::{
-    Degrees, Double, Scale,
+    Degrees, Double, Interval, Scale,
     ball::{Ball, exact},
     lanes::Lanes,
     longitude_delta, rounded_angle,
@@ -339,7 +339,18 @@ pub(super) struct Solution<T = f64> {
     north: Ball<T>,
 }
 
+fn local_arc(length: Ball) -> Option<Interval<f64>> {
+    if length.radius() > EDGE_TARGET * length.value {
+        return None;
+    }
+    length.interval()
+}
+
 impl Solution {
+    pub fn arc(&self) -> Option<Interval<f64>> {
+        local_arc(self.length)
+    }
+
     pub fn length(&self, scale: Scale) -> Option<f64> {
         scale.length(&self.length.interval::<Double>()?).ok()
     }
