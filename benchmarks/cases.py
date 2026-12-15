@@ -187,7 +187,10 @@ def cases():
     yield Case("large", "tie", "bearing", (origin, (179.8, 0)), expected="ambiguous")
     yield Case("large", "near_tie", "inverse", (origin, (179.8, 1e-200)),
                expected="precision")
-    yield Case("large", "near_tie", "distance", (origin, (179.8, 1e-200)))
+    # 384-bit complete elliptic integrals at the equatorial tie. Moving
+    # the endpoint by 1e-200 degrees changes the distance by < 2e-195 m.
+    yield Case("large", "near_tie", "distance", (origin, (179.8, 1e-200)),
+               expected=20000239.43772467)
     # Limit on complete turns from tests/geodesics.rs.
     for tag, power, expected in (("multi_turn", 50, (44.520263730496985, 11.421813485520392)),
                                  ("exhausted", 51, "precision")):

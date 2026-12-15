@@ -639,6 +639,115 @@ fn a_bound_on_distance_does_not_establish_a_tie() {
 }
 
 #[test]
+fn distances_near_symmetries_resolve_without_precision_retries() {
+    // 384-bit elliptic integrals on the stored inputs. For displacements
+    // below 1e-100 degrees use the tie as reference (change < 1e-94 m).
+    let earth = Spheroid::wgs84();
+    let origin = point(0., 0.);
+    let tie = 20_000_239.437_724_67;
+    let check = |s: &Spheroid, a, b, expected| {
+        for (start, end) in [(a, b), (b, a)] {
+            #[cfg(feature = "bench-counters")]
+            skarn::bench_counters::take();
+            let length = s.distance(start, end).unwrap();
+            assert_close(length, expected, 16. * f64::EPSILON * expected);
+            #[cfg(feature = "bench-counters")]
+            assert_eq!(skarn::bench_counters::take(), [1, 0, 0, 0, 0]);
+        }
+    };
+    for lat in [0., f64::from_bits(1), 1e-200, -1e-200] {
+        check(&earth, origin, point(179.8, lat), tie);
+    }
+    check(
+        &earth,
+        point(0., 45.),
+        point(-179.8, -45. + 2_f64.powi(-45)),
+        20_000_239.437_724_665,
+    );
+    check(
+        &Spheroid::new(6_378_137., 0.02).unwrap(),
+        origin,
+        point(176.4, 1e-200),
+        19_636_758.175_933_458,
+    );
+    // The equator itself minimises before the oblate cut and on prolates.
+    for (s, lon) in [
+        (earth, 175_f64),
+        (Spheroid::new(6_378_137., -0.02).unwrap(), 179.8),
+    ] {
+        check(
+            &s,
+            point(0., -1e-200),
+            point(lon, -1e-200),
+            s.equatorial_radius() * lon.to_radians(),
+        );
+    }
+}
+
+#[test]
+fn a_half_turn_must_be_reachable_and_close_enough() {
+    let earth = Spheroid::wgs84();
+    // Same longitude gap as the tie above. At 72° and 80° a half-turn would
+    // require sin α₀ > cos β. At the equator the latitude shift alone
+    // costs about 11 cm, well beyond the distance error budget.
+    for (a, b, expected) in [
+        (point(0., 72.), point(179.8, -72.), 20_000_255.228_481_37),
+        (point(0., 80.), point(179.8, -80.), 20_001_071.430_754_974),
+        (point(0., 0.), point(179.8, 1e-6), 20_000_239.333_408_4),
+    ] {
+        assert_close(
+            earth.distance(a, b).unwrap(),
+            expected,
+            16. * f64::EPSILON * expected,
+        );
+    }
+}
+
+#[test]
+fn a_symmetric_distance_can_prove_underflow_without_retries() {
+    let s = Spheroid::new(1e-200, 0.02).unwrap();
+    let a = point(0., 0.);
+    let b = point(1e-180, 1e-200);
+    // Even the upper bound of the projected distance rounds to zero.
+    #[cfg(feature = "bench-counters")]
+    skarn::bench_counters::take();
+    assert_eq!(s.distance(a, b), Err(Error::LengthOverflow));
+    #[cfg(feature = "bench-counters")]
+    assert_eq!(skarn::bench_counters::take(), [1, 0, 0, 0, 0]);
+}
+
+#[test]
+fn a_loose_equatorial_projection_falls_back_to_the_original_pair() {
+    let s = Spheroid::wgs84();
+    let a = point(0., 0.);
+    let b = point(7.5, 2_f64.powi(-44));
+    // The 6 nm latitude allowance exceeds the 3 nm distance budget.
+    let expected = 834_896.180_949_551_8;
+    #[cfg(feature = "bench-counters")]
+    skarn::bench_counters::take();
+    assert_close(
+        s.distance(a, b).unwrap(),
+        expected,
+        16. * f64::EPSILON * expected,
+    );
+    #[cfg(feature = "bench-counters")]
+    assert_eq!(skarn::bench_counters::take()[4], 1);
+}
+
+#[test]
+fn half_turn_latitude_shift_matters_at_the_subnormal_rounding_limit() {
+    let s = Spheroid::new(f64::from_bits(43_884_000_263_796), 0.02).unwrap();
+    let a = point(0., 0.);
+    let b = point(180., 2_f64.powi(-44));
+    // The 512-bit meridian integral is 136490477788566.51262… in units
+    // of 2⁻¹⁰⁷⁴ m. Even rounding to the nearest value costs 16.081 ε.
+    assert!(matches!(
+        s.distance(a, b),
+        Err(Error::InsufficientPrecision { .. })
+    ));
+}
+
+#[test]
 fn inverse_across_the_chord_refinement_threshold() {
     // Both sides of |t| = 0.0016 radians. The longitudes cross the date line.
     // References use 256-bit elliptic integrals, with binary64 endpoint inputs.

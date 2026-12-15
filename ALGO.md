@@ -309,7 +309,8 @@ own remainder bound.
   its line and oriented parameter interval through reversal and splitting.
   An unresolved choice is a precision error.
 
-  At the last precision limit a distance-only query may bound a difficult
+  A distance-only query can try a [nearby symmetric pair](#distance-near-a-tie)
+  in binary64. At the last precision limit it may also bound a difficult
   inverse by moving the second latitude by about 2⁻⁴⁴ degrees. Widen the
   resulting length by `1.05 a |δφ|` with the actual shift in radians.
   The meridional radius of curvature is at most
@@ -483,6 +484,49 @@ reduced length interval contains zero. For a requested bearing, an
 undecided branch after all retries gives `InsufficientPrecision` and
 a proven tie gives `AmbiguousGeodesic`. The solver may still certify
 the distance in either case.
+
+### Distance near a tie
+
+The [distance query](src/geodesic/mod.rs) can use a shortest path to
+nearby endpoints even when selecting a heading for the original pair
+would exhaust the precision budget. In binary64, try this when the
+latitudes sum to within 2⁻⁴⁴ degrees of zero. This is a cost heuristic.
+All displacements below use outward-rounded intervals on the stored
+inputs, with angles in radians and lengths in units of `a`.
+
+If `|φ₁| + |φ₂|` is also within that threshold, move both endpoints to
+the equator. Otherwise keep the endpoint nearer the equator and move
+the other to its opposite latitude. The total meridian displacement
+is bounded by `r = 1.05 (|φ₁| + |φ₂|)` or `r = 1.05 |φ₁ + φ₂|`,
+respectively. For an equatorial pair on a prolate body, or on an oblate
+body with `π−L > π f`, the shortest length is simply `L`. Widen by `r`.
+
+For an oblate half-turn, use the [cut argument](#symmetries-and-cut-tests)
+above. Propose `u` by iterating `u ← (π−L)/(f ΔI₃(u))` up to eight times
+with ordinary floating-point arithmetic. Require `0 ≤ u ≤ cos β` for
+the chosen latitude. For colatitude `t = 1 − 2|φ|/π`, concavity of sine
+and the reduced latitude formula give
+`t ≤ sin(πt/2) = cos φ ≤ cos β ≤ πt/(2(1−f)) ≤ 2t`. Only proposals
+between those bounds need the full reduced latitude calculation.
+
+An admissible half-turn is shortest to its own endpoint at longitude
+separation `π−K(u)`. The case `u = 0` is a meridian. The parallel has
+radius `a cos β ≤ a`, so the triangle inequality bounds the error in
+the requested distance.
+
+```text
+|s/a − (1−f) ΔI₁(u)| ≤ r + |(π−L) − f u ΔI₃(u)|.
+```
+
+Evaluate both integrals with intervals. Over a half-turn the
+boundary terms vanish, so the moments satisfy
+`M₀ = π` and `Mⱼ = k² (2j−1) Mⱼ₋₁ / (2j)`. The [series evaluator](src/geodesic/series.rs)
+applies these factors in reverse order with the same geometric tail
+bound as the general integral. After scaling and rounding, return a
+certified distance or a proven range error immediately. If the projection
+is unavailable or its interval is inconclusive, solve the original pair
+normally. Bearing, inverse and segment queries still require their own
+branch decisions.
 
 ### Shortening the solves
 

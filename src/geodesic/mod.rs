@@ -214,6 +214,75 @@ struct Bearing(Shortest);
 struct DistanceAndBearing(Shortest);
 struct Edge(Shortest);
 
+impl Distance {
+    // About 6 nm on WGS84. This only screens candidates. Scale::length
+    // still checks the entire widened interval, including final rounding.
+    const STEP_DEGREES: f64 = 1. / (1_u64 << 44) as f64;
+
+    // The meridional radius M/a is below 1.05 throughout |f| ≤ 0.02.
+    fn meridian_bound<T: Endpoint>(degrees: I<T>) -> I<T> {
+        degrees.abs().mul(&I::pi()).over(180).times(1.05)
+    }
+
+    // The triangle inequality lets us use a shortest path between nearby
+    // points for distance alone. Never infer a heading or a tie from it.
+    fn symmetric_arc<T: Endpoint>(&self, model: &Model<T>) -> Option<I<T>> {
+        let Shortest { start, end } = self.0;
+        let (p, q) = (start.latitude, end.latitude);
+        if T::BITS != 53 || model.flattening == 0. || (p + q).abs() > Self::STEP_DEGREES {
+            return None;
+        }
+        // Either move both endpoints onto the equator, or keep the one
+        // nearer the equator and reflect its latitude to the other end.
+        let equator = p.abs() + q.abs() <= Self::STEP_DEGREES;
+        let shift = || {
+            Self::meridian_bound(if equator {
+                I::from(p.abs()).add(&I::from(q.abs()))
+            } else {
+                I::from(p).add(&I::from(q))
+            })
+        };
+        let delta = numeric::longitude_delta(start.longitude, end.longitude);
+        let gap = I::from(180.)
+            .sub(&I::from(delta.high.abs()))
+            .sub(&I::from(delta.high.signum() * delta.low));
+        // On an oblate body K(u) ≤ π f. Outside this range only the
+        // equatorial path is useful here. It also minimises for f < 0.
+        if model.flattening < 0. || model.f.times(180.).below(&gap) {
+            return equator.then(|| delta.radians::<T>().abs().widen(&shift()));
+        }
+
+        // An oblate half-turn minimises for 0 ≤ u ≤ cos β (ALGO.md,
+        // "Symmetries and cut tests"). Its endpoint misses the requested
+        // longitude by the residual. The parallel has radius a cos β ≤ a.
+        let gap = gap.mul(&I::pi()).over(180);
+        let u = model.half_turn_guess(gap.midpoint());
+        if !(0. ..=1.).contains(&u) {
+            return None;
+        }
+        let u = I::from(u);
+        if !equator {
+            // For colatitude t in quarter turns, t ≤ cos φ = sin(πt/2)
+            // ≤ cos β ≤ (πt/2)/(1−f) ≤ 2t. Only the gap needs trig.
+            let latitude = p.abs().min(q.abs());
+            let t = I::from(90.).sub(&I::from(latitude)).over(90);
+            if t.times(2.).below(&u) {
+                return None;
+            }
+            if !u.below(&t) {
+                let (beta, _) = model.reduced_latitude(latitude).ok()?;
+                if !u.below(&beta.cos) {
+                    return None;
+                }
+            }
+        }
+        let k2 = model.ep2.mul(&I::from(1.).sub(&u.square()));
+        let half = model.half_turn(&k2).ok()?;
+        let residual = gap.sub(&model.f.mul(&u).mul(&half.i3));
+        Some(model.b.mul(&half.i1).widen(&shift().add(&residual.abs())))
+    }
+}
+
 impl Problem for Distance {
     const NAME: &'static str = "geodesic distance";
     type Output = f64;
@@ -223,22 +292,21 @@ impl Problem for Distance {
     }
 
     fn evaluate<T: Endpoint>(&self, model: &Model<T>, scale: Scale) -> Attempt<f64> {
+        if let Some(arc) = self.symmetric_arc(model) {
+            match scale.length(&arc) {
+                Err(Failure::Retry(_)) => {}
+                result => return result,
+            }
+        }
         match self.0.solve(model) {
             Ok(route) => route.distance(scale),
-            // A distance can still be bounded when a near tie prevents
-            // selecting the shortest path. Try one nearby endpoint on
-            // the last retry. The triangle inequality bounds the change
-            // by its meridian displacement, since M/a < 1.05 for |f| ≤ .02.
+            // On the last retry move away from the symmetry and
+            // bound the actual displacement after rounding.
             Err(Failure::Retry(_)) if T::BITS == 256 => {
                 let Shortest { start, mut end } = self.0;
                 let original = end.latitude;
-                end.latitude -= 2_f64.powi(-44).copysign(original);
-                let shift = I::from(end.latitude)
-                    .sub(&I::from(original))
-                    .abs()
-                    .mul(&I::pi())
-                    .over(180)
-                    .times(1.05);
+                end.latitude -= Self::STEP_DEGREES.copysign(original);
+                let shift = Self::meridian_bound(I::from(end.latitude).sub(&I::from(original)));
                 let route = Shortest { start, end }.solve(model)?;
                 match route {
                     Inverse::Coincident => Err(Failure::Retry("distance near coincidence")),

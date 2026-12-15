@@ -122,6 +122,11 @@ class GeodesicTests(unittest.TestCase):
         with self.assertRaises(AmbiguousGeodesicError):
             tiny.inverse(a, Point(180, 0))
 
+    def test_projected_distance_proves_underflow(self):
+        s = Spheroid(1e-200, 0.02)
+        with self.assertRaisesRegex(ValueError, "outside the range"):
+            s.distance(Point(0, 0), Point(1e-180, 1e-200))
+
     def test_unresolved_direction_is_distinct_from_a_tie(self):
         a, b = Point(0, 0), Point(179.8, 1e-200)
         tie = Point(179.8, 0)
