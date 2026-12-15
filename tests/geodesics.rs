@@ -349,6 +349,39 @@ fn sphere_scales_with_radius_and_preserves_polar_bearings() {
 }
 
 #[test]
+fn pole_bearings_keep_the_reference_meridian_through_the_wrap() {
+    let opposite = point(-180., 0.);
+    for s in [
+        Spheroid::wgs84(),
+        Spheroid::sphere(1.).unwrap(),
+        Spheroid::new(1., -0.02).unwrap(),
+        Spheroid::new(1., 0.02).unwrap(),
+    ] {
+        for offset in [2_f64.powi(-60), 1e-14, 2_f64.powi(-40)] {
+            let west = (360. - offset) % 360.;
+            for (start, end, expected) in [
+                (point(offset, 90.), opposite, offset),
+                (point(-offset, 90.), opposite, west),
+                (point(0., -90.), point(offset, 0.), offset),
+                (point(0., -90.), point(-offset, 0.), west),
+            ] {
+                assert_eq!(s.bearing(start, end), Ok(expected));
+                assert_eq!(s.inverse(start, end).unwrap().1, expected);
+            }
+        }
+        for lat in [-90., 90.] {
+            let pole = point(35., lat);
+            let same = point(-60., lat);
+            let other = point(45., -lat);
+            assert_eq!(s.bearing(pole, same), Ok(0.));
+            assert_eq!(s.inverse(pole, same), Ok((0., 0.)));
+            assert_eq!(s.bearing(pole, other), Err(Error::AmbiguousGeodesic));
+            assert_eq!(s.inverse(pole, other), Err(Error::AmbiguousGeodesic));
+        }
+    }
+}
+
+#[test]
 fn custom_spheroids_at_both_flattening_limits() {
     // Quarter meridian lengths from GeographicLib 2.1.
     for (flattening, expected) in [(-0.02, 10_119_189.703_593), (0.02, 9_918_819.630_137)] {

@@ -187,6 +187,14 @@ from `90° − |latitude|`. Treat cardinal angles exactly. Use dimensionless
 lengths internally and check the final
 scaling by `a` or `a²` for overflow and underflow.
 
+On a meridian with one polar endpoint, the longitude supplied at the
+pole defines the [bearing frame](src/geodesic/mod.rs). Write the wrapped
+longitude difference from start to end as `Δλ = h + l` in degrees.
+At the pole the forward azimuth is `Δλ` for northbound travel and
+`180° − Δλ` for southbound travel. Evaluate the latter as `(180° − h) − l`
+in the working precision so the offset survives when `h = 180°`.
+At the other endpoint the azimuth is exactly 0° or 180°, respectively.
+
 On a sphere use unit vectors, the oriented great-circle plane and
 `atan2(|p × q|, p · q)` for the central angle. Use angular differences or
 half angles near coincidence and antipodes, where subtracting rounded

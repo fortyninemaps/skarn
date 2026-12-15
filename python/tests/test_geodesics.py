@@ -55,6 +55,24 @@ class GeodesicTests(unittest.TestCase):
         self.assertAlmostEqual(end.longitude, 120)
         self.assertAlmostEqual(end.latitude, 89.10469586032752)
 
+    def test_inverse_preserves_the_polar_reference_meridian(self):
+        for s in (WGS84, Spheroid.sphere(1), Spheroid(1, -0.02), Spheroid(1, 0.02)):
+            for offset in (2.0**-60, 1e-14):
+                for start, end, expected in (
+                    (Point(offset, 90), Point(-180, 0), offset),
+                    (Point(-offset, 90), Point(-180, 0), 0),
+                    (Point(0, -90), Point(offset, 0), offset),
+                ):
+                    with self.subTest(s=s, start=start, end=end):
+                        self.assertEqual(s.bearing(start, end), expected)
+                        self.assertEqual(s.inverse(start, end)[1], expected)
+            north = Point(35, 90)
+            self.assertEqual(s.bearing(north, Point(-55, 0)), 270)
+            self.assertEqual(s.inverse(north, Point(-55, 90)), (0, 0))
+            for query in (s.bearing, s.inverse):
+                with self.assertRaises(AmbiguousGeodesicError):
+                    query(north, Point(45, -90))
+
     def test_coincident_points_give_zero_bearing(self):
         a, b = Point(10, 90), Point(75, 90)
         self.assertEqual(WGS84.bearing(a, b), 0)

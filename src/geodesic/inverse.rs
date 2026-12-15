@@ -270,19 +270,13 @@ impl Shortest {
         if a.latitude == -b.latitude && (across || pole) {
             return Ok(Some(Inverse::Multiple { length }));
         }
-        let mut az1 = initial;
-        let mut az2 = if across { 180. - initial } else { initial };
-        let d = delta.high + delta.low;
-        if a.latitude.abs() == 90. {
-            az1 = if a.latitude > 0. { 180. - d } else { d };
-        }
-        if b.latitude.abs() == 90. {
-            az2 = if b.latitude > 0. { d } else { 180. - d };
+        if pole {
+            return Ok(Some(Inverse::polar(length, a, b, delta)));
         }
         Ok(Some(Inverse::Unique {
             length,
-            initial: Azimuth::Known(az1),
-            terminal: Azimuth::Known(az2),
+            initial: Azimuth::Known(initial),
+            terminal: Azimuth::Known(if across { 180. - initial } else { initial }),
         }))
     }
 

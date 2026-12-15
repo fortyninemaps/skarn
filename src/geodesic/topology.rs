@@ -23,23 +23,21 @@ fn direction<T: Endpoint>(model: &Model<T>, start: Point, end: Point) -> Attempt
         Inverse::Coincident => return Err(Failure::Error(Error::CoincidentEndpoints)),
         Inverse::Multiple { .. } => return Err(Failure::Error(Error::AmbiguousSegment)),
     };
-    let heading = if start.latitude.abs() == 90. {
-        // A pole's reference meridian matters here. Avoid rounding
-        // 180 - delta or losing the low part of a tiny difference.
-        let mut d = Angle::<T>::difference(longitude_delta(start.longitude, end.longitude))?;
-        if start.latitude > 0. {
-            d.cos = d.cos.neg();
+    let heading = match initial {
+        Azimuth::Known(deg) => Angle::degrees(deg)?,
+        Azimuth::Pole { delta, southbound } => {
+            // For 180° − delta, only the cosine changes sign.
+            let mut d = Angle::difference(delta)?;
+            if southbound {
+                d.cos = d.cos.neg();
+            }
+            d
         }
-        d
-    } else {
-        match initial {
-            Azimuth::Known(deg) => Angle::degrees(deg)?,
-            Azimuth::Components { east, north } => {
-                let norm = east.square().add(&north.square()).sqrt()?;
-                Angle {
-                    sin: east.div(&norm)?,
-                    cos: north.div(&norm)?,
-                }
+        Azimuth::Components { east, north } => {
+            let norm = east.square().add(&north.square()).sqrt()?;
+            Angle {
+                sin: east.div(&norm)?,
+                cos: north.div(&norm)?,
             }
         }
     };

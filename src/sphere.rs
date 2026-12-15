@@ -101,8 +101,12 @@ pub(crate) fn inverse<T: Endpoint>(a: Point, b: Point) -> Attempt<Inverse<T>> {
         reduced: hypot(&east, &north)?,
         scale: p.sin.mul(&q.sin).add(&p.cos.mul(&q.cos).mul(&lon.cos)),
     };
+    let length = arc.angle()?;
+    if a.latitude.abs() == 90. || b.latitude.abs() == 90. {
+        return Ok(Inverse::polar(length, a, b, delta));
+    }
     Ok(Inverse::Unique {
-        length: arc.angle()?,
+        length,
         initial: Azimuth::Components { east, north },
         terminal: Azimuth::Components {
             east: east_at_end,

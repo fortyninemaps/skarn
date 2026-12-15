@@ -9,8 +9,8 @@ mod series;
 pub(crate) mod topology;
 
 use crate::numeric::{
-    self, Attempt, Budget, Double, Endpoint, Failure, Fixed, Interval as I, Scale, atan2_degrees,
-    rounded_angle,
+    self, Attempt, Budget, Degrees, Double, Endpoint, Failure, Fixed, Interval as I, Scale,
+    atan2_degrees, rounded_angle,
 };
 use crate::segment::Track;
 use crate::{Error, Point, Spheroid};
@@ -110,6 +110,7 @@ pub(crate) enum Inverse<T> {
 
 pub(crate) enum Azimuth<T> {
     Known(f64),
+    Pole { delta: Degrees, southbound: bool },
     Components { east: I<T>, north: I<T> },
 }
 
@@ -117,12 +118,42 @@ impl<T: Endpoint> Azimuth<T> {
     fn degrees(&self) -> Attempt<I<T>> {
         match self {
             Self::Known(value) => Ok(I::from(*value)),
+            Self::Pole { delta, southbound } => {
+                // When high is 180°, the low part alone determines the
+                // southbound heading. Subtract it after the half turn.
+                let high = I::from(delta.high);
+                let low = I::from(delta.low);
+                Ok(if *southbound {
+                    I::from(180.).sub(&high).sub(&low)
+                } else {
+                    high.add(&low)
+                })
+            }
             Self::Components { east, north } => atan2_degrees(east, north),
         }
     }
 }
 
 impl<T: Endpoint> Inverse<T> {
+    /// A unique meridian with exactly one polar endpoint. The supplied
+    /// longitude at that pole sets the frame for its forward azimuth.
+    pub(crate) fn polar(length: I<T>, start: Point, end: Point, delta: Degrees) -> Self {
+        debug_assert_ne!(start.latitude.abs() == 90., end.latitude.abs() == 90.);
+        let southbound = start.latitude > end.latitude;
+        let polar = Azimuth::Pole { delta, southbound };
+        let cardinal = Azimuth::Known(if southbound { 180. } else { 0. });
+        let (initial, terminal) = if start.latitude.abs() == 90. {
+            (polar, cardinal)
+        } else {
+            (cardinal, polar)
+        };
+        Self::Unique {
+            length,
+            initial,
+            terminal,
+        }
+    }
+
     fn distance(&self, scale: Scale) -> Attempt<f64> {
         match self {
             Self::Coincident => Ok(0.),
@@ -378,6 +409,66 @@ impl Spheroid {
 mod tests {
     use super::*;
     use crate::LineString;
+
+    #[test]
+    fn both_polar_azimuths_enclose_the_exact_reference_angles() {
+        fn check<T: Endpoint>(f: f64) {
+            let model = Model::<T>::new(f);
+            let north = I::from(0.);
+            let south = I::from(180.);
+            let headings = |from, to, delta: I<T>, supplement: I<T>| {
+                for (lat1, lat2, first, last) in [
+                    (90., 0., &supplement, &south),
+                    (-90., 0., &delta, &north),
+                    (0., 90., &north, &delta),
+                    (0., -90., &south, &supplement),
+                ] {
+                    let start = Point::new(from, lat1).unwrap();
+                    let end = Point::new(to, lat2).unwrap();
+                    let path = Shortest { start, end };
+                    let Inverse::Unique {
+                        initial, terminal, ..
+                    } = path.solve(&model).unwrap()
+                    else {
+                        panic!("expected a unique meridian");
+                    };
+                    for (name, heading, expected) in
+                        [("initial", initial, first), ("terminal", terminal, last)]
+                    {
+                        assert!(
+                            heading.degrees().unwrap().encloses(expected),
+                            "{name} {start:?} to {end:?}, f={f}, {} bits",
+                            T::BITS
+                        );
+                    }
+                }
+            };
+            // These offsets are exact on both fixed-point grids. Around
+            // 180° the binary64 reference brackets the exact angle.
+            for offset in [2_f64.powi(-60), 1e-14] {
+                let d = I::from(offset);
+                headings(offset, -180., south.sub(&d), d.clone());
+                headings(-offset, -180., d.sub(&south), I::from(360.).sub(&d));
+                headings(0., offset, d.clone(), south.sub(&d));
+                headings(0., -offset, d.neg(), south.add(&d));
+            }
+            for (from, to, delta) in [
+                (35., 35., 0.),
+                (35., 125., 90.),
+                (35., -55., -90.),
+                (-180., 0., 180.),
+                (0., -180., -180.),
+            ] {
+                headings(from, to, I::from(delta), I::from(180. - delta));
+            }
+        }
+        for f in [-0.02, 0., Spheroid::wgs84().flattening(), 0.02] {
+            check::<f64>(f);
+            check::<Double>(f);
+            check::<Fixed<128>>(f);
+            check::<Fixed<256>>(f);
+        }
+    }
 
     #[test]
     fn a_near_tie_can_resolve_distance_without_bearing() {
