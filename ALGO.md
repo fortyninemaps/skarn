@@ -1,5 +1,11 @@
 # Skarn's spheroidal geometry algorithms
 
+For a tour of the current implementation, start with
+[How Skarn works](docs/algorithms.md) and [Precision and error](docs/precision.md).
+The [Python and Rust API](docs/api.md) describes the public operations.
+These notes collect the detailed derivations, experiments and implementation
+plans, including earlier approaches.
+
 **Design and implementation plan.** Skarn implements the geometry in Rust.
 GeographicLib serves as a test reference. The first priority is to
 detect when numerical uncertainty could change an answer, especially a
@@ -27,7 +33,7 @@ Jump to the [implementation plan](#implementation-plan),
 
 ## What the kernel must support
 
-Keep the [public geometry model](README.md). Points use geodetic longitude
+Keep the [public geometry model](docs/api.md). Points use geodetic longitude
 and latitude in degrees. A spheroid has equatorial radius `a` in metres,
 polar radius `b = a(1 − f)` and flattening `−0.02 ≤ f ≤ 0.02`. Support
 spheres, oblate and prolate bodies throughout. Geometries own immutable

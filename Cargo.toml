@@ -12,7 +12,7 @@ version.workspace = true
 edition.workspace = true
 rust-version.workspace = true
 description = "Geodesic operations on spheroids"
-include = ["src/**", "tests/**", "README.md", "CITATIONS.md"]
+include = ["src/**", "tests/**", "README.md", "CITATIONS.md", "ALGO.md", "docs/*.md"]
 
 [features]
 # Diagnostics for the separate, untimed benchmark pass.

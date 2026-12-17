@@ -1,9 +1,11 @@
 # Algorithms and references
 
-Rust comments cite these sources by author and year where available.
-Each entry identifies the relevant step and links to its implementation.
-The repository's `ALGO.md` gives Skarn's derivations, error bounds and
-precision policies. GeographicLib serves as a test reference.
+The [algorithms guide](docs/algorithms.md) explains how Skarn uses these
+methods. [Precision and error](docs/precision.md) describes the numerical
+checks, and [ALGO.md](ALGO.md) gives the detailed derivations and experiments.
+Each entry below links the relevant step to its Rust implementation.
+Rust comments cite sources by author and year where available.
+GeographicLib serves as a test reference.
 
 ## Geodesics
 
