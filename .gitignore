@@ -1,4 +1,5 @@
 /target/
+/docs/site/
 /.venv/
 __pycache__/
 /python/skarn/*.so

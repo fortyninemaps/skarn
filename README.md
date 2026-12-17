@@ -11,6 +11,8 @@ the radius sets the unit of distance. Areas use the square of that unit.
 
 ## Documentation
 
+The [documentation index](docs/index.md) links the four guides.
+
 - The [Python and Rust API](docs/api.md) puts the two languages side by
   side, with examples, return types and guidance on handling errors.
 - [How Skarn works](docs/algorithms.md) explains how Skarn follows
@@ -195,6 +197,18 @@ keywords. Use `max_error` for lengths and areas, `max_distance_error` for
 `max_error_deg` and `max_bearing_error_deg`.
 
 ## Development
+
+To rebuild the static documentation, install `markdown-it-py` in a
+Python environment and run the generator from the repository root.
+
+```sh
+python3 -m pip install 'markdown-it-py>=3,<5'
+python3 docs/build.py
+```
+
+Open `docs/site/index.html` directly, or serve `docs/site/` as a static
+directory. Edit the Markdown, stylesheet and illustration in `docs/`.
+The generator replaces its output in `docs/site/` on each run.
 
 Run `cargo test` for the Rust core. To rebuild the Python extension in an
 active virtual environment and test both workspace members, run

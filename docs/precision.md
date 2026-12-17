@@ -260,7 +260,7 @@ print(WGS84.area(band))                       # 2.5627612791989334
 Each rectangle covers about 684 billion square metres. Their difference
 is less than three square metres. Skarn adds the [directed contributions](algorithms.md#directed-area)
 from both boundaries before rounding the band's area. The second result
-agrees with the [independent integration](../ALGO.md#selecting-the-area)
+agrees with the [independent integration](../tests/area.rs#L226-L249)
 for these vertices.
 
 An error in the sign of a tiny directed sum could select almost the

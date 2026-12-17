@@ -1,0 +1,286 @@
+/* Skarn manual. Adapted from the 49fold Paper and ink stylesheet. */
+
+:root {
+  /* Keep neighbouring surfaces close in tone. Rules do the dividing. */
+  --paper: #f7f5ee;
+  --sheet: #fdfcf8;
+  --wash: #f3f1e8;
+
+  --ink: #181818;
+  --muted: #4f4f4f;
+  --line: #2f2f2f;
+  --rule: #c9c3b5;
+  --marker: #3d5036;
+
+  --serif: Palatino, "Palatino Linotype", "Book Antiqua", Georgia, serif;
+  --mono: Inconsolata, ui-monospace, "DejaVu Sans Mono", monospace;
+
+  --measure: 43rem;             /* Comfortable line length for prose */
+  --page: 70rem;                /* Full width with the margin */
+  --gutter: clamp(1rem, 5vw, 4rem);
+  --gap: clamp(1rem, 3vw, 2.5rem);
+  --inset: 1rem;                /* Space inside a ruled panel */
+}
+
+/* Reading defaults */
+*, *::before, *::after { box-sizing: border-box; }
+
+body {
+  margin: 0;
+  padding: clamp(1.2rem, 3.5vw, 3rem) var(--gutter);
+  background: var(--paper);
+  color: var(--ink);
+  font: 400 clamp(1.125rem, 1rem + 0.4vw, 1.35rem)/1.55 var(--serif);
+  overflow-wrap: anywhere;
+}
+
+:where(main, body > header, body > footer) {
+  max-inline-size: var(--page);
+  margin-inline: auto;
+}
+
+:where(h1, h2, h3, h4) {
+  margin-block: 1.6em 0.5em;
+  font-weight: 400;
+  line-height: 1.12;
+  text-wrap: balance;
+}
+
+:where(h1) { font-size: clamp(2.3rem, 5vw, 3.2rem); }
+:where(h2) { font-size: 1.7em; font-style: italic; }
+:where(h3) { font-size: 1.3em; font-style: italic; }
+:where(p, ul, ol, dl, pre, blockquote, figure, table) { margin: 1em 0; }
+:where(ul, ol) { padding-inline-start: 1.4em; }
+:where(li + li) { margin-block-start: 0.3em; }
+:where(h1, h2, h3, h4, p, figure, pre):first-child { margin-block-start: 0; }
+
+:where(a) {
+  color: inherit;
+  text-decoration-thickness: 1px;
+  text-underline-offset: 0.15em;
+}
+
+:where(a:hover) { text-decoration-thickness: 2px; }
+:where(hr) { margin-block: 2em; border: 0; border-block-start: 1px solid var(--rule); }
+:where(blockquote) { padding-inline-start: 1em; border-inline-start: 2px solid var(--line); }
+:where(small, figcaption, caption, .note) { color: var(--muted); font-size: 0.85em; }
+
+:where(.label) {
+  font: inherit;
+  font-size: 0.82rem;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+  color: var(--muted);
+}
+
+:focus-visible { outline: 2px solid var(--ink); outline-offset: 3px; }
+
+/* Code and tables. Keep long lines scrollable within their own region.
+ * Wrap wide tables in <div class="scroll" tabindex="0">...</div>.
+ */
+:where(pre, code) { font: 500 0.82em/1.5 var(--mono); }
+:where(pre code) { font: inherit; }
+:where(pre, .scroll) { overflow-x: auto; }
+:where(pre) { padding: var(--inset); background: var(--sheet); border: 1px solid var(--rule); }
+:where(table) { inline-size: 100%; border-collapse: collapse; }
+:where(th, td, caption) { padding: 0.35em 0.6em; text-align: start; }
+:where(th, td) { border-block-end: 1px solid var(--rule); }
+:where(thead th) { background: var(--wash); border-color: var(--line); }
+
+/* The chapter and its margin share the width of the masthead. */
+header, footer, header nav {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 0.6rem var(--gap);
+}
+
+header {
+  border-bottom: 1px solid var(--line);
+  padding-bottom: 0.75rem;
+  margin-bottom: clamp(2rem, 5vw, 4rem);
+}
+
+.brand {
+  font-size: 2rem;
+  font-style: italic;
+  line-height: 1;
+  text-decoration: none;
+}
+
+.brand .label { margin-left: 0.5rem; font-style: normal; }
+header nav { font-size: 1.08rem; }
+[aria-current] { font-weight: bold; color: var(--marker); }
+footer {
+  border-top: 1px solid var(--line);
+  margin-top: 4rem;
+  padding-top: 1em;
+  font-size: 1rem;
+  color: var(--muted);
+}
+
+article { min-width: 0; }
+article > :first-child { margin-top: 0; }
+article > :last-child { margin-bottom: 0; }
+h4 { font-weight: bold; }
+:target { scroll-margin-top: var(--gap); }
+:is(h2, h3, h4):target { color: var(--marker); }
+
+.chapter article:has(.contents) {
+  display: grid;
+  grid-template-columns: minmax(0, 50rem) minmax(15rem, 17.5rem);
+  align-items: start;
+  justify-content: space-between;
+  column-gap: var(--gap);
+}
+
+.intro, .body { min-width: 0; }
+.body > :is(p, ul, ol), .intro p { max-width: var(--measure); }
+.intro > :last-child { margin-bottom: 0; }
+.intro { padding-bottom: 1em; }
+
+.contents {
+  grid-column: 2;
+  grid-row: 1 / 3;
+  position: sticky;
+  top: 2rem;
+  max-height: calc(100vh - 4rem);
+  overflow-y: auto;
+  padding: 0.5rem;
+  font-size: 1.03rem;
+  line-height: 1.4;
+}
+
+.contents ul { padding: 0; list-style: none; }
+.contents li {
+  border-top: 1px solid var(--rule);
+  padding-block: 0.48em;
+  margin: 0;
+}
+
+.contents > a { color: var(--muted); }
+.contents .scroll { margin: 1em 0; }
+.contents table { font-size: inherit; }
+.contents thead { position: absolute; clip-path: inset(50%); }
+.contents td { display: block; padding: 0; border: none; }
+.contents td:first-child { padding-top: 0.5em; font-style: italic; }
+.contents td:last-child { padding-bottom: 0.5em; border-bottom: 1px solid var(--rule); }
+.scroll { margin: 1.5em 0; }
+table {
+  margin: 0;
+  font-size: 0.91em;
+  line-height: 1.4;
+  overflow-wrap: normal;
+}
+th, td { vertical-align: top; }
+th { font-weight: normal; font-style: italic; }
+td code { overflow-wrap: anywhere; }
+[data-page="api"] table { table-layout: fixed; }
+[data-page="api"] th { width: 31%; }
+[data-page="api"] th:last-child { width: auto; }
+pre { font-size: 0.97rem; }
+pre:has(.language-text) {
+  border: 0;
+  border-left: 2px solid var(--rule);
+  background: var(--wash);
+}
+pre:has(.language-python, .language-rust)::before {
+  display: block;
+  margin-bottom: 0.6em;
+  color: var(--muted);
+  font-size: 0.8rem;
+  text-transform: uppercase;
+  letter-spacing: 0.08em;
+}
+pre:has(.language-python)::before { content: 'Python'; }
+pre:has(.language-rust)::before { content: 'Rust'; }
+
+/* Contents page. Place the illustration beside its introductory paragraph. */
+.cover article {
+  display: grid;
+  grid-template-columns: minmax(0, 39rem) minmax(16rem, 23rem);
+  column-gap: var(--gap);
+  justify-content: space-between;
+  align-items: start;
+}
+.cover article > * { grid-column: 1; margin-top: 0; }
+.cover p:has(img) {
+  grid-column: 2;
+  grid-row: 1 / span 4;
+  font-size: 1.03rem;
+  line-height: 1.4;
+  color: var(--muted);
+}
+.cover img { display: block; width: 100%; margin-bottom: 1.25rem; }
+.cover ol {
+  padding: 0;
+  font-size: 1.14rem;
+  line-height: 1.4;
+  list-style: none;
+}
+.cover li {
+  position: relative;
+  margin: 0;
+  padding: 0.85rem 0 0.9rem 2.6rem;
+  border-top: 1px solid var(--rule);
+}
+.cover li:last-child { border-bottom: 1px solid var(--rule); }
+.cover li::before {
+  content: counter(list-item, decimal-leading-zero);
+  position: absolute;
+  top: 1.38rem;
+  left: 0;
+  color: var(--muted);
+  font: 500 0.94rem var(--mono);
+}
+.cover li a {
+  display: block;
+  margin-bottom: 0.1em;
+  font-size: 1.45rem;
+  font-style: italic;
+}
+.cover p:last-child { font-size: 1.05rem; }
+
+@media (max-width: 64rem) {
+  .chapter article:has(.contents), .cover article { display: block; }
+  .contents { position: static; max-height: none; padding: 0; }
+  .contents > a { display: none; }
+  .contents li { padding-block: 0.35em; }
+  .contents .scroll { margin-top: 0; }
+  main, header, footer { max-width: 48rem; }
+  header nav { width: 100%; gap: 0.5rem 1rem; }
+  .cover p:has(img) { max-width: 19rem; margin: 1.5rem auto; }
+  .cover img { max-width: 15rem; margin: 0 auto 0.5rem; }
+}
+
+/* Keep a method, its bindings and its meaning together on narrow screens. */
+@media screen and (max-width: 46rem) {
+  [data-page="api"] :is(table, tbody, tr, td) { display: block; }
+  [data-page="api"] thead { position: absolute; clip-path: inset(50%); }
+  [data-page="api"] tr { border-top: 1px solid var(--rule); padding-block: 0.55rem; }
+  [data-page="api"] td { border: 0; padding: 0.15rem 0; }
+  [data-page="api"] td::before {
+    content: attr(data-label);
+    margin-right: 0.65em;
+    color: var(--muted);
+    font-style: italic;
+  }
+}
+
+@media (max-width: 35rem) {
+  header nav { font-size: 0.95rem; gap: 0.5rem; }
+  footer { gap: 0.7rem; }
+  pre { font-size: 0.88rem; }
+  .body table { overflow-wrap: anywhere; }
+}
+
+@media print {
+  body { background: white; padding: 0; font-size: 11pt; }
+  header nav, .contents, footer { display: none; }
+  .chapter article:has(.contents) { display: block; }
+  pre { white-space: pre-wrap; }
+  table { min-width: 0; overflow-wrap: anywhere; }
+  tr, pre { break-inside: avoid; }
+  h1, h2, h3, h4 { break-after: avoid; }
+}

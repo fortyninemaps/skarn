@@ -1,0 +1,37 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="-186 -199 372 392" fill="none">
+  <title>A great circle and a parallel on a sphere</title>
+  <!-- Orthographic view from 17° N. The endpoints lie at 27° N, 58° east and west. -->
+  <g stroke="#a39f93" stroke-width=".85">
+    <g id="east">
+      <path d="M19.24 158.84 A160 58.55 83.09 0 0 -19.24 -158.84"/>
+      <path d="M44.9 153.57 A160 108.19 73.7 0 0 -44.9 -153.57"/>
+      <path d="M92.27 130.72 A160 141.36 54.78 0 0 -92.27 -130.72"/>
+      <path d="M160 0 A160 153.01 0 0 0 -160 0"/>
+    </g>
+    <use href="#east" transform="scale(-1 1)"/>
+    <path d="M0 -160 V160"/>
+    <path d="M-41.31 154.57 A61.23 17.9 0 0 0 41.31 154.57"/>
+    <path d="M-107.72 118.31 A113.14 33.08 0 0 0 107.72 118.31"/>
+    <path d="M-146.63 64.03 A147.82 43.22 0 0 0 146.63 64.03"/>
+    <path d="M-146.63 -64.03 A147.82 43.22 0 1 0 146.63 -64.03"/>
+    <path d="M-107.72 -118.31 A113.14 33.08 0 1 0 107.72 -118.31"/>
+    <path d="M-41.31 -154.57 A61.23 17.9 0 1 0 41.31 -154.57"/>
+  </g>
+  <g stroke="#2f2f2f" stroke-width="1.4">
+    <circle r="160"/>
+    <path d="M-160 0 A160 46.78 0 0 0 160 0"/>
+    <path d="M0 -178 V-153 M0 153 V173" stroke-dasharray="3 3"/>
+  </g>
+  <path d="M-120.9 -47.38 A142.56 41.68 0 0 0 120.9 -47.38" stroke="#2f2f2f" stroke-width="1.6" stroke-dasharray="5 4"/>
+  <path d="M-120.9 -47.38 A160 72.33 0 0 1 120.9 -47.38" stroke="#3d5036" stroke-width="3.3"/>
+  <g fill="#181818">
+    <circle cx="-120.9" cy="-47.38" r="4"/>
+    <circle cx="120.9" cy="-47.38" r="4"/>
+    <g font-family="Palatino, Georgia, serif" font-style="italic" font-size="20" text-anchor="middle">
+      <text y="-181">N</text>
+      <text y="190">S</text>
+      <text x="-129.9" y="-55.38">P</text>
+      <text x="129.9" y="-55.38">Q</text>
+    </g>
+  </g>
+</svg>
