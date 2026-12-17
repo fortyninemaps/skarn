@@ -2,7 +2,7 @@
 //! radius. Only the total needs to be representable in metres.
 use super::{Inverse, Model, Problem, Shortest};
 use crate::numeric::{Attempt, Endpoint, Failure, Interval, Scale, Sum, longitude_delta};
-use crate::{Error, Point, Spheroid};
+use crate::{Error, Metres, Point, Spheroid};
 
 // A screening threshold for individual edges. This leaves room for
 // outward rounding of endpoints, summation and conversion to metres.
@@ -60,6 +60,7 @@ impl Problem for EdgeArc {
 
 fn total<T: Endpoint>(
     scale: Scale,
+    limit: Option<Metres>,
     arcs: impl Iterator<Item = Attempt<Interval<T>>>,
 ) -> Attempt<f64> {
     // Sum accumulates both endpoints with outward-rounded residuals
@@ -74,7 +75,7 @@ fn total<T: Endpoint>(
             }
         }
     }
-    scale.length(&sum.finish())
+    scale.length(&sum.finish(), limit)
 }
 
 // A single edge can use the regular scalar path directly. On a retry
@@ -82,6 +83,7 @@ fn total<T: Endpoint>(
 struct Length<'a, E> {
     spheroid: &'a Spheroid,
     edges: E,
+    limit: Option<Metres>,
 }
 
 impl<E: ExactSizeIterator<Item = (Point, Point)> + Clone> Problem for Length<'_, E> {
@@ -93,18 +95,27 @@ impl<E: ExactSizeIterator<Item = (Point, Point)> + Clone> Problem for Length<'_,
             return None;
         }
         let (start, end) = self.edges.clone().next()?;
-        Shortest { start, end }.local(f)?.length(scale)
+        Shortest { start, end }.local(f)?.length(scale, self.limit)
     }
 
     fn evaluate<T: Endpoint>(&self, model: &Model<T>, scale: Scale) -> Attempt<f64> {
         if self.edges.len() == 1 {
             let (start, end) = self.edges.clone().next().unwrap();
             let path = Shortest { start, end };
-            return match path.edge_arc(model).and_then(|arc| scale.length(&arc)) {
+            return match path
+                .edge_arc(model)
+                .and_then(|arc| scale.length(&arc, self.limit))
+            {
                 // A short bound below one fixed-point grid step can
                 // still prove underflow in its original exponent range.
-                Err(error @ Failure::Retry(_)) if T::BITS == 256 => {
-                    scale.length(&path.short_bound().ok_or(error)?)
+                Err(Failure::Retry(reason)) if T::BITS == 256 => {
+                    let bound = path.short_bound().ok_or(Failure::Retry(reason))?;
+                    match scale.length(&bound, self.limit) {
+                        // The lower endpoint is always zero. If underflow
+                        // is inconclusive, report the original failure.
+                        Err(Failure::Retry(_)) => Err(Failure::Retry(reason)),
+                        result => result,
+                    }
                 }
                 result => result,
             };
@@ -132,7 +143,7 @@ impl<E: ExactSizeIterator<Item = (Point, Point)> + Clone> Problem for Length<'_,
                 result => result,
             }
         });
-        total(scale, arcs)
+        total(scale, self.limit, arcs)
     }
 }
 
@@ -144,11 +155,13 @@ impl Spheroid {
     pub(crate) fn sum_edges(
         &self,
         edges: impl ExactSizeIterator<Item = (Point, Point)> + Clone,
+        limit: Option<Metres>,
     ) -> Result<f64, Error> {
         let solve = |edges| {
             self.solve(Length {
                 spheroid: self,
                 edges,
+                limit,
             })
         };
         match edges.len() {
@@ -160,7 +173,7 @@ impl Spheroid {
         let arcs = self
             .edge_arcs(edges.clone())
             .map(|a| a.map_err(Failure::Error));
-        match total(scale, arcs) {
+        match total(scale, limit, arcs) {
             Ok(length) => Ok(length),
             Err(Failure::Error(error)) => Err(error),
             Err(Failure::Retry(_)) => solve(edges),

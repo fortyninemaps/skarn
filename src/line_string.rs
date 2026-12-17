@@ -1,4 +1,4 @@
-use crate::{Error, Point, Spheroid};
+use crate::{Error, Measurements, Point, Spheroid};
 use std::ops::Deref;
 
 /// An immutable, ordered sequence of vertices, independent of any spheroid.
@@ -51,6 +51,16 @@ impl Spheroid {
     /// The 16ε relative error bound applies to the whole path.
     /// An edge without a unique shortest path returns [Error::AmbiguousSegment].
     pub fn length(&self, line: &LineString) -> Result<f64, Error> {
-        self.sum_edges(line.windows(2).map(|pair| (pair[0], pair[1])))
+        self.measurements().length(line)
+    }
+}
+
+impl Measurements<'_> {
+    /// Sum the lengths of all edges with one linear goal for the total.
+    pub fn length(&self, line: &LineString) -> Result<f64, Error> {
+        self.spheroid.sum_edges(
+            line.windows(2).map(|pair| (pair[0], pair[1])),
+            self.linear_error,
+        )
     }
 }

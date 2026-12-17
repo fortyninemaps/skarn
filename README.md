@@ -37,6 +37,8 @@ print(round(sphere.distance(start, end), 3))  # 222389.853
 
 Reuse a spheroid across calls to reuse its precomputed coefficients. Use
 `inverse` when you need both results so the solver runs only once.
+You can [request an absolute error limit](#optional-accuracy-goals) for
+either result independently.
 
 ## Line strings and segments
 
@@ -228,14 +230,14 @@ equatorial circumference.
 Skarn accepts flattening from −0.02 through 0.02. Point queries, walks,
 lengths, perimeters and areas use [Skarn's Rust kernel](src/geodesic/mod.rs).
 It bounds the error for the stored coordinates and retries with wider
-arithmetic when necessary. The targets are 10⁻¹³ degrees for angles and
+arithmetic when necessary. The default targets are 10⁻¹³ degrees for angles and
 16 times binary64 machine epsilon in relative error for distances, lengths,
 perimeters and areas. An uncertain direction can still permit a reliable
 distance.
 
 For `length` and `perimeter`, the bound applies to the exact sum of
 the geodesic lengths between stored vertices, including every closing
-edge and hole in a perimeter. That allows about 3.6 nanometres of error
+edge and hole in a perimeter. The default allows about 3.6 nanometres of error
 for a 1,000 km path, regardless of the number of edges. Skarn converts
 the total to metres once. An edge too small to measure on its own can
 still contribute to the total, and summing separate `distance` calls
@@ -276,6 +278,71 @@ insufficient precision. Area accuracy applies to the stored boundaries.
 It excludes changes introduced by rounding intersection coordinates and
 the sampling error of a buffer. Ring validation and boundary intersection
 checks can take quadratic time in the vertex count.
+
+### Optional accuracy goals
+
+You can set a maximum absolute numerical error for each output. For
+example, a 0.10 m goal for `length` applies once to the rounded total,
+however many edges the path contains. A looser goal can avoid a precision
+retry. A tighter goal can fail even when the default succeeds.
+
+In Python the goals are keyword-only. Omit a keyword or pass `None` to
+keep the default for that output.
+
+```python
+from skarn import WGS84, LineString, Point
+
+a, b = Point(-123, 49), Point(-73, 40)
+route = LineString([a, b, Point(-71, 42)])
+length = WGS84.length(route, max_error_m=0.10)
+distance, bearing = WGS84.inverse(
+    a, b, max_distance_error_m=0.10, max_bearing_error_deg=0.001
+)
+end = WGS84.walk(a, bearing, distance, max_position_error_m=0.10)
+```
+
+In Rust, a measurement view borrows the spheroid and shares its cached
+coefficients. Each builder method returns a new view.
+
+```rust
+use skarn::{Degrees, Metres, Point, Spheroid, SquareMetres};
+
+fn main() -> Result<(), skarn::Error> {
+    let earth = Spheroid::wgs84();
+    let survey = earth.measurements()
+        .with_linear_error(Metres::new(0.10)?)
+        .with_bearing_error(Degrees::new(0.001)?)
+        .with_position_error(Metres::new(0.10)?)
+        .with_area_error(SquareMetres::new(1.0)?);
+    let a = Point::new(-123., 49.)?;
+    let b = Point::new(-73., 40.)?;
+    let (distance, bearing) = survey.inverse(a, b)?;
+    let end = survey.walk(a, bearing, distance)?;
+    println!("{end:?}");
+    Ok(())
+}
+```
+
+| Output | Python keyword | Rust setting | Unit |
+| --- | --- | --- | --- |
+| `distance`, `length`, `perimeter` | `max_error_m` | `with_linear_error` | m |
+| `bearing` | `max_error_deg` | `with_bearing_error` | degrees modulo 360° |
+| `inverse` distance | `max_distance_error_m` | `with_linear_error` | m |
+| `inverse` bearing | `max_bearing_error_deg` | `with_bearing_error` | degrees modulo 360° |
+| `walk` endpoint | `max_position_error_m` | `with_position_error` | m along the surface |
+| `area`, `signed_area` | `max_error_m2` | `with_area_error` | m² |
+
+Each limit replaces the corresponding default and includes final rounding.
+It must be finite and strictly positive, or you get `Error::InvalidTolerance`
+in Rust or `ValueError` in Python. If Skarn cannot prove the bound within
+its precision limit, it reports `Error::InsufficientPrecision` or
+`skarn.InsufficientPrecisionError`. Ambiguity, validation, topology and
+buffer sampling rules stay the same.
+
+Choose goals based on your application's needs. Skarn treats the supplied
+inputs as exact. In the examples, the position limit bounds the surface
+distance from `end` to the exact endpoint for the supplied bearing and
+distance. Errors in those inputs can add to the separation from `b`.
 
 ## Development
 

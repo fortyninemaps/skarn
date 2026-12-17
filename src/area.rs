@@ -2,9 +2,9 @@
 //! requires a replay of all boundaries, including holes.
 use crate::geodesic::{Anchor, Model, Problem, ShortArea};
 use crate::numeric::{Angle, Attempt, Endpoint, Failure, Interval, Scale, Sum, longitude_delta};
-use crate::{Orientation, Ring};
+use crate::{Orientation, Ring, SquareMetres};
 
-pub(crate) struct SurfaceArea;
+pub(crate) struct SurfaceArea(pub(crate) Option<SquareMetres>);
 
 impl Problem for SurfaceArea {
     const NAME: &'static str = "surface area";
@@ -12,13 +12,13 @@ impl Problem for SurfaceArea {
 
     fn evaluate<T: Endpoint>(&self, model: &Model<T>, scale: Scale) -> Attempt<f64> {
         let total = model.surface()?;
-        scale.area(&total, &total)
+        scale.area(&total, &total, self.0)
     }
 }
 
 pub(crate) enum Area<'a> {
-    Signed(&'a Ring),
-    Selected(&'a [Ring]),
+    Signed(&'a Ring, Option<SquareMetres>),
+    Selected(&'a [Ring], Option<SquareMetres>),
 }
 
 impl Problem for Area<'_> {
@@ -27,13 +27,13 @@ impl Problem for Area<'_> {
 
     fn evaluate<T: Endpoint>(&self, model: &Model<T>, scale: Scale) -> Attempt<f64> {
         match self {
-            Area::Signed(ring) => {
+            Area::Signed(ring, limit) => {
                 let area = Directed::integrate(model, std::slice::from_ref(ring))?;
-                scale.area(&area.signed(model, ring)?, &area.total)
+                scale.area(&area.signed(model, ring)?, &area.total, *limit)
             }
-            Area::Selected(rings) => {
+            Area::Selected(rings, limit) => {
                 let area = Directed::integrate(model, rings)?;
-                scale.area(&area.selected()?, &area.total)
+                scale.area(&area.selected()?, &area.total, *limit)
             }
         }
     }
@@ -297,7 +297,7 @@ mod tests {
         let run = |limit| {
             s.0.models.solve(
                 Scale::new(s.equatorial_radius()),
-                Area::Selected(&rings),
+                Area::Selected(&rings, None),
                 limit,
             )
         };
@@ -423,7 +423,7 @@ mod tests {
         let rings = [ring.reversed(), ring];
         let s = Spheroid::wgs84();
         assert!(matches!(
-            s.solve(Area::Selected(&rings)),
+            s.solve(Area::Selected(&rings, None)),
             Err(Error::InsufficientPrecision { .. })
         ));
     }

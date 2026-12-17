@@ -1,12 +1,10 @@
 //! Position along a selected geodesic, parametrised by auxiliary arc.
 //! The line frame follows Karney (2013), eqs. (5)–(14).
 use super::{
-    Problem,
+    Problem, WalkOutput, WithHeading,
     series::{Integrals, Model},
 };
-use crate::numeric::{
-    Angle, Attempt, Endpoint, Failure, Interval as I, Scale, atan2_degrees, rounded_angle,
-};
+use crate::numeric::{Angle, Attempt, Endpoint, Failure, Interval as I, Scale, atan2_degrees};
 use crate::{Error, Point, Spheroid};
 
 pub(super) struct Line<'a, T> {
@@ -215,6 +213,7 @@ impl Spheroid {
                     start: origin,
                     bearing,
                     distance: radius,
+                    output: WithHeading,
                 },
             })?
         };
@@ -245,7 +244,7 @@ struct Sample<'a> {
 }
 
 impl Problem for Sample<'_> {
-    const NAME: &'static str = Direct::NAME;
+    const NAME: &'static str = Direct::<WithHeading>::NAME;
     type Output = Point;
 
     fn evaluate<T: Endpoint>(&self, model: &Model<T>, scale: Scale) -> Attempt<Point> {
@@ -256,7 +255,7 @@ impl Problem for Sample<'_> {
         if T::BITS == 100 {
             if let Some(p) = self
                 .spheroid
-                .local_walk(line.start, line.bearing, line.distance)
+                .local_walk(line.start, line.bearing, line.distance, None)
             {
                 return Ok(p);
             }
@@ -340,15 +339,16 @@ impl Problem for Offset {
     }
 }
 
-pub(super) struct Direct {
+pub(super) struct Direct<O = WithHeading> {
     pub start: Point,
     pub bearing: f64,
     pub distance: f64,
+    pub output: O,
 }
 
-impl Problem for Direct {
+impl<O: WalkOutput> Problem for Direct<O> {
     const NAME: &'static str = "spheroidal walk";
-    type Output = (Point, f64);
+    type Output = O::Output;
     fn evaluate<T: Endpoint>(&self, model: &Model<T>, scale: Scale) -> Attempt<Self::Output> {
         let distance = scale.arc::<T>(self.distance)?;
         let (beta, _) = model.reduced_latitude(self.start.latitude)?;
@@ -363,19 +363,17 @@ impl Problem for Direct {
             .add(&I::from(self.start.longitude))
             .sub(&drift.times(180.).div(&I::pi())?);
         let turns = (lon.midpoint() / 360.).round();
-        let longitude = rounded_angle(&lon.sub(&I::from(360. * turns)))?;
+        let longitude = lon.sub(&I::from(360. * turns));
         let horizontal = x.square().add(&y.square()).sqrt()?.mul(&model.b);
-        let latitude = rounded_angle(&atan2_degrees(&z, &horizontal)?)?.clamp(-90., 90.);
-        let tangent = beta
-            .cos
-            .mul(&az.cos)
-            .mul(&arc.cos)
-            .sub(&beta.sin.mul(&arc.sin));
-        let terminal = rounded_angle(&atan2_degrees(&line.sin_alpha0, &tangent)?)?;
-        Ok((
-            Point::new(longitude, latitude).map_err(Failure::Error)?,
-            terminal,
-        ))
+        let latitude = atan2_degrees(&z, &horizontal)?;
+        self.output.finish(scale, longitude, latitude, || {
+            let tangent = beta
+                .cos
+                .mul(&az.cos)
+                .mul(&arc.cos)
+                .sub(&beta.sin.mul(&arc.sin));
+            atan2_degrees(&line.sin_alpha0, &tangent)
+        })
     }
 }
 

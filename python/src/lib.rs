@@ -225,8 +225,38 @@ fn surface<'a>(obj: &'a Bound<'_, PyAny>) -> PyResult<skarn::Surface<'a>> {
 }
 
 /// A spheroid with equatorial radius in metres and flattening in [-0.02, 0.02].
+///
+/// Optional measurement limits bound absolute numerical error for the
+/// supplied inputs, including final rounding. Omit a limit or pass None
+/// to keep that output's default. A limit must be positive and finite.
+/// An unprovable bound can raise InsufficientPrecisionError.
 #[pyclass(frozen, module = "skarn")]
 struct Spheroid(skarn::Spheroid);
+
+impl Spheroid {
+    fn measurements(
+        &self,
+        linear: Option<f64>,
+        bearing: Option<f64>,
+    ) -> PyResult<skarn::Measurements<'_>> {
+        let mut m = self.0.measurements();
+        if let Some(limit) = linear {
+            m = m.with_linear_error(skarn::Metres::new(limit).map_err(value_error)?);
+        }
+        if let Some(limit) = bearing {
+            m = m.with_bearing_error(skarn::Degrees::new(limit).map_err(value_error)?);
+        }
+        Ok(m)
+    }
+
+    fn area_measurements(&self, limit: Option<f64>) -> PyResult<skarn::Measurements<'_>> {
+        let mut m = self.0.measurements();
+        if let Some(limit) = limit {
+            m = m.with_area_error(skarn::SquareMetres::new(limit).map_err(value_error)?);
+        }
+        Ok(m)
+    }
+}
 
 #[pymethods]
 impl Spheroid {
@@ -256,13 +286,19 @@ impl Spheroid {
     }
 
     /// Return the shortest surface distance in metres.
-    fn distance(&self, start: &Point, end: &Point) -> PyResult<f64> {
-        self.0.distance(start.0, end.0).map_err(value_error)
+    #[pyo3(signature = (start, end, *, max_error_m=None))]
+    fn distance(&self, start: &Point, end: &Point, max_error_m: Option<f64>) -> PyResult<f64> {
+        self.measurements(max_error_m, None)?
+            .distance(start.0, end.0)
+            .map_err(value_error)
     }
 
     /// Sum the lengths of the shortest geodesic edges in metres.
-    fn length(&self, py: Python<'_>, line: &LineString) -> PyResult<f64> {
-        py.detach(|| self.0.length(&line.0)).map_err(value_error)
+    /// max_error_m applies to the total across all edges.
+    #[pyo3(signature = (line, *, max_error_m=None))]
+    fn length(&self, py: Python<'_>, line: &LineString, max_error_m: Option<f64>) -> PyResult<f64> {
+        let m = self.measurements(max_error_m, None)?;
+        py.detach(|| m.length(&line.0)).map_err(value_error)
     }
 
     /// Raise ValueError if the ring is invalid on this spheroid.
@@ -293,23 +329,38 @@ impl Spheroid {
     }
 
     /// Signed area of the smaller side in square metres.
-    fn signed_area(&self, py: Python<'_>, ring: &Ring) -> PyResult<f64> {
-        py.detach(|| self.0.signed_area(&ring.0))
-            .map_err(value_error)
+    #[pyo3(signature = (ring, *, max_error_m2=None))]
+    fn signed_area(&self, py: Python<'_>, ring: &Ring, max_error_m2: Option<f64>) -> PyResult<f64> {
+        let m = self.area_measurements(max_error_m2)?;
+        py.detach(|| m.signed_area(&ring.0)).map_err(value_error)
     }
 
     /// Area of the selected interior in square metres. All boundaries,
     /// including holes, are accumulated before rounding.
-    fn area(&self, py: Python<'_>, geometry: &Bound<'_, PyAny>) -> PyResult<f64> {
+    #[pyo3(signature = (geometry, *, max_error_m2=None))]
+    fn area(
+        &self,
+        py: Python<'_>,
+        geometry: &Bound<'_, PyAny>,
+        max_error_m2: Option<f64>,
+    ) -> PyResult<f64> {
+        let m = self.area_measurements(max_error_m2)?;
         let geometry = surface(geometry)?;
-        py.detach(|| self.0.area(geometry)).map_err(value_error)
+        py.detach(|| m.area(geometry)).map_err(value_error)
     }
 
     /// Total length of the closed boundaries in metres.
-    fn perimeter(&self, py: Python<'_>, geometry: &Bound<'_, PyAny>) -> PyResult<f64> {
+    /// max_error_m applies to the whole perimeter, including holes.
+    #[pyo3(signature = (geometry, *, max_error_m=None))]
+    fn perimeter(
+        &self,
+        py: Python<'_>,
+        geometry: &Bound<'_, PyAny>,
+        max_error_m: Option<f64>,
+    ) -> PyResult<f64> {
+        let m = self.measurements(max_error_m, None)?;
         let geometry = surface(geometry)?;
-        py.detach(|| self.0.perimeter(geometry))
-            .map_err(value_error)
+        py.detach(|| m.perimeter(geometry)).map_err(value_error)
     }
 
     /// Test strict interior membership, excluding the boundary.
@@ -442,25 +493,50 @@ impl Spheroid {
     }
 
     /// Return the initial bearing clockwise from north in degrees.
+    /// max_error_deg measures angular error modulo 360 degrees.
     /// Coincident positions give zero. Ties raise AmbiguousGeodesicError.
-    fn bearing(&self, start: &Point, end: &Point) -> PyResult<f64> {
-        self.0.bearing(start.0, end.0).map_err(value_error)
+    #[pyo3(signature = (start, end, *, max_error_deg=None))]
+    fn bearing(&self, start: &Point, end: &Point, max_error_deg: Option<f64>) -> PyResult<f64> {
+        self.measurements(None, max_error_deg)?
+            .bearing(start.0, end.0)
+            .map_err(value_error)
     }
 
     /// Follow a geodesic from start and return the resulting Point.
     /// The initial bearing is in degrees clockwise from north. Distance
     /// is in metres and must be non-negative. Both inputs must be finite.
-    fn walk(&self, start: &Point, bearing: f64, distance: f64) -> PyResult<Point> {
-        self.0
-            .walk(start.0, bearing, distance)
+    /// max_position_error_m bounds the surface distance to the exact endpoint.
+    #[pyo3(signature = (start, bearing, distance, *, max_position_error_m=None))]
+    fn walk(
+        &self,
+        start: &Point,
+        bearing: f64,
+        distance: f64,
+        max_position_error_m: Option<f64>,
+    ) -> PyResult<Point> {
+        let mut m = self.0.measurements();
+        if let Some(limit) = max_position_error_m {
+            m = m.with_position_error(skarn::Metres::new(limit).map_err(value_error)?);
+        }
+        m.walk(start.0, bearing, distance)
             .map(Point)
             .map_err(value_error)
     }
 
     /// Return (distance, initial bearing) in a single calculation.
+    /// The two error limits apply independently in metres and degrees.
     /// Coincident positions give (0, 0). Ties raise AmbiguousGeodesicError.
-    fn inverse(&self, start: &Point, end: &Point) -> PyResult<(f64, f64)> {
-        self.0.inverse(start.0, end.0).map_err(value_error)
+    #[pyo3(signature = (start, end, *, max_distance_error_m=None, max_bearing_error_deg=None))]
+    fn inverse(
+        &self,
+        start: &Point,
+        end: &Point,
+        max_distance_error_m: Option<f64>,
+        max_bearing_error_deg: Option<f64>,
+    ) -> PyResult<(f64, f64)> {
+        self.measurements(max_distance_error_m, max_bearing_error_deg)?
+            .inverse(start.0, end.0)
+            .map_err(value_error)
     }
 
     fn __repr__(&self) -> String {

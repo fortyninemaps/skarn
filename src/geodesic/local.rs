@@ -15,9 +15,9 @@ use crate::numeric::{
     Degrees, Double, Interval, Scale,
     ball::{Ball, exact},
     lanes::Lanes,
-    longitude_delta, rounded_angle,
+    longitude_delta, rounded_angle, rounded_bearing,
 };
-use crate::{Point, Spheroid};
+use crate::{Metres, Point, Spheroid};
 
 const ONE: Ball = exact(1.);
 
@@ -351,17 +351,16 @@ impl Solution {
         local_arc(self.length)
     }
 
-    pub fn length(&self, scale: Scale) -> Option<f64> {
-        scale.length(&self.length.interval::<Double>()?).ok()
+    pub fn length(&self, scale: Scale, limit: Option<Metres>) -> Option<f64> {
+        scale.length(&self.length.interval::<Double>()?, limit).ok()
     }
 
-    pub fn bearing(&self) -> Option<f64> {
+    pub fn bearing(&self, limit: Option<crate::Degrees>) -> Option<f64> {
         let mut angle = degrees(atan2(self.east, self.north, rotation)?)?;
         if angle.value < 0. {
             angle = angle + exact(360.);
         }
-        let v = rounded_angle(&angle.interval::<Double>()?).ok()?;
-        Some(if v == 360. { 0. } else { v })
+        rounded_bearing(&angle.interval::<Double>()?, limit).ok()
     }
 }
 
@@ -480,7 +479,13 @@ impl Model {
 }
 
 impl Spheroid {
-    pub(super) fn local_walk(&self, start: Point, bearing: f64, distance: f64) -> Option<Point> {
+    pub(super) fn local_walk(
+        &self,
+        start: Point,
+        bearing: f64,
+        distance: f64,
+        limit: Option<Metres>,
+    ) -> Option<Point> {
         let radius = self.equatorial_radius();
         if !(1e-30..=0.12).contains(&(distance / radius)) || start.latitude.abs() == 90. {
             return None;
@@ -510,6 +515,15 @@ impl Spheroid {
         let lon = exact(base.high) + exact(base.low) + degrees(phase - drift)?;
         let lon = lon - exact(360. * (lon.value / 360.).round());
         let lat = degrees(atan2(z, (x * x + y * y).sqrt()? * m.b, rotation)?)?;
+        if let Some(limit) = limit {
+            return Scale::new(radius)
+                .position(
+                    &lon.interval::<Double>()?,
+                    &lat.interval::<Double>()?,
+                    limit,
+                )
+                .ok();
+        }
         // Ziv's rounding test (1991). Both endpoints must give the same
         // binary64 coordinate for this shortcut to succeed.
         let output = |value: Ball| {

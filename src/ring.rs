@@ -1,6 +1,6 @@
 use crate::area::{Area, RingOrientation, SurfaceArea};
 use crate::segment::{Contact, Segment};
-use crate::{Error, Point, Spheroid};
+use crate::{Error, Measurements, Point, Spheroid};
 use std::collections::HashSet;
 use std::ops::Deref;
 
@@ -384,13 +384,15 @@ impl Spheroid {
 
     /// Total surface area in square metres.
     pub fn surface_area(&self) -> Result<f64, Error> {
-        *self.0.surface_area.get_or_init(|| self.solve(SurfaceArea))
+        *self
+            .0
+            .surface_area
+            .get_or_init(|| self.solve(SurfaceArea(None)))
     }
 
     /// Signed area of the smaller side in square metres.
     pub fn signed_area(&self, ring: &Ring) -> Result<f64, Error> {
-        self.validate(ring)?;
-        self.solve(Area::Signed(ring))
+        self.measurements().signed_area(ring)
     }
 
     /// Winding relative to the smaller side. Within eight binary64
@@ -409,28 +411,52 @@ impl Spheroid {
 
     /// Area of the selected interior in square metres, including complements.
     pub fn area<'a>(&self, surface: impl Into<Surface<'a>>) -> Result<f64, Error> {
-        let surface = surface.into();
-        let rings = match surface.0 {
-            Coverage::Empty => return Ok(0.0),
-            Coverage::Full => return self.surface_area(),
-            Coverage::Bounded(rings) => rings,
-        };
-        self.prepare(surface)?;
-        self.solve(Area::Selected(rings.as_slice()))
+        self.measurements().area(surface)
     }
 
     /// Total length of all closed boundaries in metres.
     /// The 16ε relative error bound applies to the sum including all holes.
     pub fn perimeter<'a>(&self, surface: impl Into<Surface<'a>>) -> Result<f64, Error> {
-        let boundary = self.prepare(surface.into())?;
-        self.sum_edges(
+        self.measurements().perimeter(surface)
+    }
+}
+
+impl Measurements<'_> {
+    /// Signed area of the smaller side. Its sign must still be established.
+    pub fn signed_area(&self, ring: &Ring) -> Result<f64, Error> {
+        self.spheroid.validate(ring)?;
+        self.spheroid.solve(Area::Signed(ring, self.area_error))
+    }
+
+    /// Selected area with a single square-metre goal across all boundaries.
+    pub fn area<'a>(&self, surface: impl Into<Surface<'a>>) -> Result<f64, Error> {
+        let surface = surface.into();
+        let s = self.spheroid;
+        let rings = match surface.0 {
+            Coverage::Empty => return Ok(0.0),
+            // The cache contains only a scalar certified for the default goal.
+            Coverage::Full if self.area_error.is_none() => return s.surface_area(),
+            Coverage::Full => return s.solve(SurfaceArea(self.area_error)),
+            Coverage::Bounded(rings) => rings,
+        };
+        s.prepare(surface)?;
+        s.solve(Area::Selected(rings.as_slice(), self.area_error))
+    }
+
+    /// Total boundary length with a single linear goal, including all holes.
+    pub fn perimeter<'a>(&self, surface: impl Into<Surface<'a>>) -> Result<f64, Error> {
+        let boundary = self.spheroid.prepare(surface.into())?;
+        self.spheroid.sum_edges(
             boundary
                 .as_slice()
                 .iter()
                 .map(|edge| (edge.segment.start, edge.segment.end)),
+            self.linear_error,
         )
     }
+}
 
+impl Spheroid {
     /// Strict interior membership. Use [Self::covers] to include boundaries.
     pub fn contains<'a>(
         &self,

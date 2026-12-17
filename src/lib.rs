@@ -22,6 +22,7 @@ pub mod bench_counters;
 mod buffer;
 mod geodesic;
 mod line_string;
+mod measurements;
 mod numeric;
 mod overlay;
 #[cfg(test)]
@@ -31,6 +32,7 @@ mod segment;
 mod sphere;
 
 pub use line_string::LineString;
+pub use measurements::{Degrees, Measurements, Metres, SquareMetres};
 pub use ring::{Orientation, Region, Ring, Surface};
 
 /// An invalid input or a calculation that could not be completed.
@@ -41,6 +43,7 @@ pub enum Error {
     InvalidLatitude,
     InvalidBearing,
     InvalidDistance,
+    InvalidTolerance,
     InvalidRadius,
     UnsupportedFlattening,
     TooFewPoints,
@@ -69,6 +72,7 @@ impl fmt::Display for Error {
             Self::InvalidLatitude => "latitude must be between -90 and 90 degrees",
             Self::InvalidBearing => "bearing must be finite",
             Self::InvalidDistance => "distance must be finite and non-negative",
+            Self::InvalidTolerance => "maximum error must be positive and finite",
             Self::InvalidRadius => "radius must be positive with a finite circumference",
             Self::UnsupportedFlattening => "flattening must be between -0.02 and 0.02",
             Self::TooFewPoints => "a LineString requires at least two points",

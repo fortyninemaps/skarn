@@ -60,11 +60,14 @@ constructed geometry distinguish two questions. Did the construction keep
 the intended topology when it rounded its vertices? What is the area of
 the polygon those vertices now describe?
 
-Keep three quantities separate.
+Keep four quantities separate.
 
 * **Numerical uncertainty** comes from rounding, approximating functions,
   truncating series, solving equations, integrating and accumulating results.
   Skarn must bound it for the particular calculation.
+* **Requested accuracy** sets a maximum numerical error on the returned
+  measurement of the stored inputs. A caller can choose this limit based on
+  input uncertainty. Skarn does no uncertainty propagation between calls.
 * **Geometric tolerance** defines a predicate. Preserve the documented
   segment tolerance `τ = 64 ε a` for now, where `ε = 2⁻⁵²` gives about
   91 nm on WGS84. A policy for snapping GPS measurements would be a
@@ -123,10 +126,47 @@ the cosine and sinc order `n` with `(2n+2)! 2^(k(2n+2)) ≥ 2^(bits+4)`.
 The first omitted cosine term bounds both tails. After `n` terms of
 `atan(t)/t` the tail is at most `2^(−2kn)` for `|t| < 2^−k`.
 
-Set default accuracy goals per output after measuring attainable error,
-cost and retry rates. Keep the trial bit counts internal. Choose the
-arithmetic backend based on wheel size, licensing, portability and
-benchmarks. All geometry algorithms belong in Skarn.
+Keep the trial bit counts internal. Choose the arithmetic backend based on
+wheel size, licensing, portability and benchmarks. All geometry algorithms
+belong in Skarn.
+
+### Requested accuracy for measurements
+
+The [measurement view](src/measurements.rs) sends each goal with the
+problem through all attempts. By default the scalar test above uses
+relative error `16 ε` for lengths and areas, or absolute error `10⁻¹³`
+degrees for angles. An explicit limit sets the absolute term and sets
+the relative term to zero. An inverse solve must satisfy both output
+tests. Check a bearing on its continuous branch, so rounding to 360°
+and returning zero preserves the bound.
+
+For radius `a = m 2ᵉ`, the [scale calculation](src/numeric/mod.rs)
+includes `m` in the length interval and `m²` in the area interval. Let
+`k` be `e` or `2e` respectively. Bring the **rounded** binary64 answer
+back to the interval scale and compare the worst error to `limit 2⁻ᵏ`.
+Round the latter down. Saturate overflow at the largest finite value.
+If scaling gives a subnormal or the smallest normal number, reverse the
+shift and step down one float if rounding enlarged the allowance.
+Keep range checks, side selection and the unique rounding requirement
+for large areas. A full region with a requested area limit re-evaluates
+the surface interval because the default cache stores only the rounded value.
+
+For `walk`, a position goal bounds the geodesic distance to the returned
+point. Let `δφ` and `δλ` be the absolute latitude and wrapped longitude
+differences in radians between the endpoint enclosure and the stored
+point. Follow a meridian to the returned latitude `φ`, then its parallel
+to the returned longitude. Write `c = 1 − f`. The meridional and prime
+vertical radii divided by `a` are at most `max(c², 1/c)` and `max(1, 1/c)`
+respectively, both below 1.05. Since `cos φ ≤ min(1, π/2 − |φ|)`, the
+following path length bounds the distance, including at the poles.
+
+```text
+1.05 a (δφ + δλ min(1, π/2 − |φ|))
+```
+
+Use interval operations throughout and compare the upper bound with the
+metre limit at the length scale. Only the position is requested here.
+Internal stations retain the coordinate and terminal heading checks.
 
 ### Rounding the double-double correction
 
@@ -609,9 +649,9 @@ uses TwoSum to recover each addition residual and rounds the running
 correction outwards. This needs constant storage for any number of edges.
 
 Apply the [scale](src/numeric/mod.rs) once. Check the range of the
-rounded endpoints, then include output rounding in the relative error
-test against the whole interval. A positive total that rounds to zero
-or infinity gives `LengthOverflow`. If the range or the 16ε test remains
+rounded endpoints, then include output rounding in the error test
+against the whole interval. A positive total that rounds to zero
+or infinity gives `LengthOverflow`. If the range or the accuracy test remains
 undecided, replay the original edges, keeping both endpoints in the
 working precision throughout the sum. Exhausting the retries gives
 `InsufficientPrecision`. A single edge uses the scalar solver directly.
@@ -944,10 +984,12 @@ this allowance by 1.03 and add `0.013 R²/(2 × 0.97²)`. Thus enclose
 ```
 
 When the destination lies across a pole, measure its longitude from
-the opposite meridian. Wrap before rounding. Require both ends of each
-coordinate enclosure to round to the same binary64 value. This protects
-small offsets from Greenwich that could otherwise vanish in an addition
-of 180° or 360°.
+the opposite meridian. Wrap before rounding. For the default local
+shortcut, require both ends of each coordinate enclosure to round to the
+same binary64 value. This protects small offsets from Greenwich that could
+otherwise vanish in an addition of 180° or 360°.
+With a [position goal](#requested-accuracy-for-measurements)
+test the rounded endpoint against the full coordinate enclosures.
 
 ### Geodesic experiments
 

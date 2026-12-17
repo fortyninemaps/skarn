@@ -1,10 +1,10 @@
 //! Great circles in a frame centred on the starting meridian. The local
 //! east and north components give the tangent without subtracting two
 //! nearly parallel (or antiparallel) Cartesian unit vectors.
-use crate::geodesic::{Azimuth, Inverse};
+use crate::geodesic::{Azimuth, Inverse, WalkOutput, WithHeading};
 use crate::numeric::{
     Angle, Attempt, Budget, Calculation, Endpoint, Failure, Interval, Scale, atan2, atan2_degrees,
-    longitude_delta, rounded_angle,
+    longitude_delta,
 };
 use crate::{Error, Point, Spheroid};
 
@@ -27,11 +27,22 @@ impl Sphere {
         if distance == 0.0 {
             return Ok((start, bearing));
         }
+        self.direct(start, bearing, distance, WithHeading)
+    }
+
+    pub(crate) fn direct<O: WalkOutput>(
+        self,
+        start: Point,
+        bearing: f64,
+        distance: f64,
+        output: O,
+    ) -> Result<O::Output, Error> {
         Direct {
             sphere: self,
             start,
             bearing,
             distance,
+            output,
         }
         .run(Budget::Extended)
     }
@@ -111,16 +122,17 @@ pub(crate) fn inverse<T: Endpoint>(a: Point, b: Point) -> Attempt<Inverse<T>> {
     })
 }
 
-struct Direct {
+struct Direct<O> {
     sphere: Sphere,
     start: Point,
     bearing: f64,
     distance: f64,
+    output: O,
 }
 
-impl Calculation for Direct {
+impl<O: WalkOutput> Calculation for Direct<O> {
     const NAME: &'static str = "spherical walk";
-    type Output = (Point, f64);
+    type Output = O::Output;
 
     fn evaluate<T: Endpoint>(&self) -> Attempt<Self::Output> {
         let p = Angle::<T>::degrees(self.start.latitude)?;
@@ -134,16 +146,16 @@ impl Calculation for Direct {
         let z = p.sin.mul(&arc.cos).add(&p.cos.mul(&north));
         let longitude = atan2_degrees(&y, &x)?.add(&Interval::from(self.start.longitude));
         let turns = (longitude.midpoint() / 360.0).round();
-        let longitude = rounded_angle(&longitude.sub(&Interval::from(turns * 360.0)))?;
-        let latitude = rounded_angle(&atan2_degrees(&z, &x.hypot(&y)?)?)?;
-        let tangent = p
-            .cos
-            .mul(&heading.cos)
-            .mul(&arc.cos)
-            .sub(&p.sin.mul(&arc.sin));
-        let terminal = rounded_angle(&atan2_degrees(&p.cos.mul(&heading.sin), &tangent)?)?;
-        let point = Point::new(longitude, latitude.clamp(-90.0, 90.0)).map_err(Failure::Error)?;
-        Ok((point, terminal))
+        let longitude = longitude.sub(&Interval::from(turns * 360.0));
+        let latitude = atan2_degrees(&z, &x.hypot(&y)?)?;
+        self.output.finish(self.sphere.0, longitude, latitude, || {
+            let tangent = p
+                .cos
+                .mul(&heading.cos)
+                .mul(&arc.cos)
+                .sub(&p.sin.mul(&arc.sin));
+            atan2_degrees(&p.cos.mul(&heading.sin), &tangent)
+        })
     }
 }
 
