@@ -176,8 +176,8 @@ These rules apply to both `LineString` and `Ring`.
 
 ## Rings and regions
 
-A **ring** is a closed boundary. The inside is defined by the right-hand rule:
-when traversing the ring clockwise, the area to the right is inside.
+A **ring** is a closed boundary. The inside is defined by the side to the left
+when traversing the vertices.
 
 | Python | Rust | Result |
 | --- | --- | --- |
@@ -360,14 +360,14 @@ fn main() -> Result<(), skarn::Error> {
 
 ## Accuracy goals
 
-Each limit sets the maximum numerical error for one result, including final
-rounding. Limits must be finite and greater than zero. Supply them in the
-same units as the measurement. Skarn does no unit conversion.
+
+When working with global geodesics, millimeter accuracy is not required, but for
+some surveying applications, it might be. therefore, the maximum numerical error
+for a result is configurable in skarn. Limits must be finite and greater than
+zero, and are specified in the same units as the measurement.
 
 For example, `WGS84.length(route, max_error=0.10)` allows ten centimetres of
-error over the whole route. If the radius is in miles, `max_error=0.10`
-allows a tenth of a mile on `length` or a tenth of a square mile on `area`.
-The position limit on `walk` also uses miles. Bearings always use degrees.
+error over the whole route.
 
 In Python, pass limits by keyword. Omit a keyword or pass `None` to keep
 the default. In Rust, call `s.measurements()` to get a `Measurements<'_>`
@@ -383,12 +383,14 @@ original unchanged.
 | `walk` destination on the surface | `max_position_error` | `with_position_error(Metres)` |
 | `area`, `signed_area` | `max_error` | `with_area_error(SquareMetres)` |
 
-The Rust view supports the eight measurement methods in the table with
-the same arguments and return types as on `Spheroid`. Create limits with
+The Rust view supports the eight measurement methods in the table with the same
+arguments and return types as on `Spheroid`. Create limits with
 `Metres::new(value)?`, `Degrees::new(value)?` or `SquareMetres::new(value)?`.
-All three take an `f64` and expose it through `.get()`. The names `Metres`
-and `SquareMetres` reflect WGS84's units. For a custom spheroid, pass
-values in the unit of its radius and the square of that unit respectively.
+All three take an `f64` and expose it through `.get()`. The names `Metres` and
+`SquareMetres` reflect WGS84's units. For a custom spheroid, pass values in the
+unit of its radius and the square of that unit respectively.
+
+### Examples
 
 ```python
 from skarn import Point, WGS84
@@ -425,11 +427,10 @@ for the defaults, how Skarn checks a limit and which errors it covers.
 
 ## Errors
 
-In Python, catch `skarn.AmbiguousGeodesicError` or
-`skarn.InsufficientPrecisionError` before `ValueError` if you want to
-handle them separately. Both are subclasses of `ValueError`. Wrong
-argument types can raise `TypeError` and an out-of-range vertex index
-raises `IndexError`.
+Python will raise `skarn.AmbiguousGeodesicError` or
+`skarn.InsufficientPrecisionError` as subclasses of `ValueError`. Wrong argument
+types can raise `TypeError` and an out-of-range vertex index raises
+`IndexError`.
 
 | Python | Rust | What happened and what to try |
 | --- | --- | --- |
