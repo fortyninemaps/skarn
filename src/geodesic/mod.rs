@@ -395,8 +395,8 @@ impl Spheroid {
         )
     }
 
-    /// Shortest distance in metres. This is unique even when several
-    /// geodesics attain it.
+    /// Shortest distance in the unit of the equatorial radius.
+    /// This is unique even when several geodesics attain it.
     pub fn distance(&self, start: Point, end: Point) -> Result<f64, Error> {
         self.measurements().distance(start, end)
     }
@@ -408,10 +408,10 @@ impl Spheroid {
         self.measurements().bearing(start, end)
     }
 
-    /// Follows a geodesic from `start` for `distance` metres, starting at
-    /// `bearing` degrees clockwise from north. Any finite bearing is valid.
-    /// The distance must be finite and non-negative and may extend beyond
-    /// the shortest path to the destination.
+    /// Follows a geodesic from `start` at `bearing` degrees clockwise from
+    /// north. Supply `distance` in the same unit as the equatorial radius.
+    /// Any finite bearing is valid. The distance must be finite and
+    /// non-negative and may extend beyond the shortest path to the destination.
     pub fn walk(&self, start: Point, bearing: f64, distance: f64) -> Result<Point, Error> {
         self.measurements().walk(start, bearing, distance)
     }
@@ -472,7 +472,7 @@ impl Spheroid {
 }
 
 impl Measurements<'_> {
-    /// Shortest distance in metres, even when there are multiple shortest paths.
+    /// Shortest distance as in [`Spheroid::distance`], with the linear error limit.
     pub fn distance(&self, start: Point, end: Point) -> Result<f64, Error> {
         Shortest::distinct(start, end).map_or(Ok(0.), |path| {
             self.spheroid.solve(Distance(path, self.linear_error))

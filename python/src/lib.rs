@@ -224,7 +224,11 @@ fn surface<'a>(obj: &'a Bound<'_, PyAny>) -> PyResult<skarn::Surface<'a>> {
     }
 }
 
-/// A spheroid with equatorial radius in metres and flattening in [-0.02, 0.02].
+/// A spheroid with a positive equatorial radius and flattening in [-0.02, 0.02].
+///
+/// The radius sets the unit for distances and their error limits. Areas and
+/// their limits use the square of that unit. WGS84 uses metres. Angles
+/// always use degrees. Skarn does no unit conversion.
 ///
 /// Optional measurement limits bound absolute numerical error for the
 /// supplied inputs, including final rounding. Omit a limit or pass None
@@ -267,7 +271,7 @@ impl Spheroid {
             .map_err(value_error)
     }
 
-    /// Construct a sphere with the given radius in metres.
+    /// Construct a sphere with the radius in your chosen length unit.
     #[staticmethod]
     fn sphere(radius: f64) -> PyResult<Self> {
         skarn::Spheroid::sphere(radius)
@@ -285,19 +289,20 @@ impl Spheroid {
         self.0.flattening()
     }
 
-    /// Return the shortest surface distance in metres.
-    #[pyo3(signature = (start, end, *, max_error_m=None))]
-    fn distance(&self, start: &Point, end: &Point, max_error_m: Option<f64>) -> PyResult<f64> {
-        self.measurements(max_error_m, None)?
+    /// Return the shortest surface distance. The result and max_error
+    /// use the same unit as the equatorial radius.
+    #[pyo3(signature = (start, end, *, max_error=None))]
+    fn distance(&self, start: &Point, end: &Point, max_error: Option<f64>) -> PyResult<f64> {
+        self.measurements(max_error, None)?
             .distance(start.0, end.0)
             .map_err(value_error)
     }
 
-    /// Sum the lengths of the shortest geodesic edges in metres.
-    /// max_error_m applies to the total across all edges.
-    #[pyo3(signature = (line, *, max_error_m=None))]
-    fn length(&self, py: Python<'_>, line: &LineString, max_error_m: Option<f64>) -> PyResult<f64> {
-        let m = self.measurements(max_error_m, None)?;
+    /// Sum the lengths of the shortest geodesic edges. max_error applies
+    /// to the total across all edges in the unit of the equatorial radius.
+    #[pyo3(signature = (line, *, max_error=None))]
+    fn length(&self, py: Python<'_>, line: &LineString, max_error: Option<f64>) -> PyResult<f64> {
+        let m = self.measurements(max_error, None)?;
         py.detach(|| m.length(&line.0)).map_err(value_error)
     }
 
@@ -306,7 +311,7 @@ impl Spheroid {
         py.detach(|| self.0.validate(&ring.0)).map_err(value_error)
     }
 
-    /// Total spheroid area in square metres.
+    /// Total spheroid area in the square of the radius unit.
     #[getter]
     fn surface_area(&self) -> PyResult<f64> {
         self.0.surface_area().map_err(value_error)
@@ -328,37 +333,38 @@ impl Spheroid {
         )
     }
 
-    /// Signed area of the smaller side in square metres.
-    #[pyo3(signature = (ring, *, max_error_m2=None))]
-    fn signed_area(&self, py: Python<'_>, ring: &Ring, max_error_m2: Option<f64>) -> PyResult<f64> {
-        let m = self.area_measurements(max_error_m2)?;
+    /// Return the signed area of the smaller side. The result and max_error
+    /// use the square of the radius unit.
+    #[pyo3(signature = (ring, *, max_error=None))]
+    fn signed_area(&self, py: Python<'_>, ring: &Ring, max_error: Option<f64>) -> PyResult<f64> {
+        let m = self.area_measurements(max_error)?;
         py.detach(|| m.signed_area(&ring.0)).map_err(value_error)
     }
 
-    /// Area of the selected interior in square metres. All boundaries,
-    /// including holes, are accumulated before rounding.
-    #[pyo3(signature = (geometry, *, max_error_m2=None))]
+    /// Return the selected area, accumulating all boundaries including holes
+    /// before rounding. The result and max_error use the square of the radius unit.
+    #[pyo3(signature = (geometry, *, max_error=None))]
     fn area(
         &self,
         py: Python<'_>,
         geometry: &Bound<'_, PyAny>,
-        max_error_m2: Option<f64>,
+        max_error: Option<f64>,
     ) -> PyResult<f64> {
-        let m = self.area_measurements(max_error_m2)?;
+        let m = self.area_measurements(max_error)?;
         let geometry = surface(geometry)?;
         py.detach(|| m.area(geometry)).map_err(value_error)
     }
 
-    /// Total length of the closed boundaries in metres.
-    /// max_error_m applies to the whole perimeter, including holes.
-    #[pyo3(signature = (geometry, *, max_error_m=None))]
+    /// Return the total length of the closed boundaries. max_error applies
+    /// to the whole perimeter, including holes, in the unit of the equatorial radius.
+    #[pyo3(signature = (geometry, *, max_error=None))]
     fn perimeter(
         &self,
         py: Python<'_>,
         geometry: &Bound<'_, PyAny>,
-        max_error_m: Option<f64>,
+        max_error: Option<f64>,
     ) -> PyResult<f64> {
-        let m = self.measurements(max_error_m, None)?;
+        let m = self.measurements(max_error, None)?;
         let geometry = surface(geometry)?;
         py.detach(|| m.perimeter(geometry)).map_err(value_error)
     }
@@ -397,7 +403,8 @@ impl Spheroid {
     }
 
     /// Approximate a disc or round-ended corridor with geodesic edges.
-    /// Radius is in metres and segments is the number of samples per circle.
+    /// The buffer radius uses the same unit as the equatorial radius.
+    /// segments is the number of samples per circle.
     #[pyo3(signature = (geometry, radius, segments=64))]
     fn buffer<'py>(
         &self,
@@ -503,19 +510,20 @@ impl Spheroid {
     }
 
     /// Follow a geodesic from start and return the resulting Point.
-    /// The initial bearing is in degrees clockwise from north. Distance
-    /// is in metres and must be non-negative. Both inputs must be finite.
-    /// max_position_error_m bounds the surface distance to the exact endpoint.
-    #[pyo3(signature = (start, bearing, distance, *, max_position_error_m=None))]
+    /// The initial bearing is in degrees clockwise from north. Distance must
+    /// be non-negative. Both inputs must be finite. max_position_error bounds
+    /// the surface distance to the exact endpoint. Both distance and
+    /// max_position_error use the same unit as the equatorial radius.
+    #[pyo3(signature = (start, bearing, distance, *, max_position_error=None))]
     fn walk(
         &self,
         start: &Point,
         bearing: f64,
         distance: f64,
-        max_position_error_m: Option<f64>,
+        max_position_error: Option<f64>,
     ) -> PyResult<Point> {
         let mut m = self.0.measurements();
-        if let Some(limit) = max_position_error_m {
+        if let Some(limit) = max_position_error {
             m = m.with_position_error(skarn::Metres::new(limit).map_err(value_error)?);
         }
         m.walk(start.0, bearing, distance)
@@ -524,17 +532,18 @@ impl Spheroid {
     }
 
     /// Return (distance, initial bearing) in a single calculation.
-    /// The two error limits apply independently in metres and degrees.
+    /// max_distance_error uses the same unit as the equatorial radius.
+    /// max_bearing_error_deg applies independently in degrees.
     /// Coincident positions give (0, 0). Ties raise AmbiguousGeodesicError.
-    #[pyo3(signature = (start, end, *, max_distance_error_m=None, max_bearing_error_deg=None))]
+    #[pyo3(signature = (start, end, *, max_distance_error=None, max_bearing_error_deg=None))]
     fn inverse(
         &self,
         start: &Point,
         end: &Point,
-        max_distance_error_m: Option<f64>,
+        max_distance_error: Option<f64>,
         max_bearing_error_deg: Option<f64>,
     ) -> PyResult<(f64, f64)> {
-        self.measurements(max_distance_error_m, max_bearing_error_deg)?
+        self.measurements(max_distance_error, max_bearing_error_deg)?
             .inverse(start.0, end.0)
             .map_err(value_error)
     }

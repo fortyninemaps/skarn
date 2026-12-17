@@ -1,11 +1,11 @@
 //! Lengths and perimeters share one sum in units of the equatorial
-//! radius. Only the total needs to be representable in metres.
+//! radius. Only the total needs to be representable in the output unit.
 use super::{Inverse, Model, Problem, Shortest};
 use crate::numeric::{Attempt, Endpoint, Failure, Interval, Scale, Sum, longitude_delta};
 use crate::{Error, Metres, Point, Spheroid};
 
 // A screening threshold for individual edges. This leaves room for
-// outward rounding of endpoints, summation and conversion to metres.
+// outward rounding of endpoints, summation and final scaling.
 pub(super) const EDGE_TARGET: f64 = 12. * f64::EPSILON;
 
 impl Shortest {

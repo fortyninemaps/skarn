@@ -31,7 +31,8 @@ supports `−0.02 ≤ f ≤ 0.02`, including the sphere at `f = 0`.
 At a fixed flattening, changing `a` scales all lengths by the same factor
 and all areas by its square. The shape of a path in longitude and latitude
 stays the same. Skarn therefore works with lengths in units of `a` and areas
-in units of `a²` until it needs a measurement in metres or square metres.
+in units of `a²`. Scaling the result by `a` or `a²` gives the answer in
+the chosen length unit or its square.
 
 Three angles describe travel on the surface.
 
@@ -242,7 +243,7 @@ closing edge and the rims of holes. Skarn can evaluate several short edges
 together on supported processors. Each gets its own error check and can be
 recomputed separately. The [accumulator](../src/geodesic/length.rs) sums
 the lengths in units of `a` and converts the [total](precision.md#lengths-and-perimeters)
-to metres once.
+to the chosen length unit once.
 
 ## Finite segments
 

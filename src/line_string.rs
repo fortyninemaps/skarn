@@ -47,7 +47,7 @@ impl IntoIterator for LineString {
 }
 
 impl Spheroid {
-    /// Sum the shortest geodesic lengths of consecutive edges in metres.
+    /// Sum consecutive edge lengths in the unit of the equatorial radius.
     /// The 16ε relative error bound applies to the whole path.
     /// An edge without a unique shortest path returns [Error::AmbiguousSegment].
     pub fn length(&self, line: &LineString) -> Result<f64, Error> {

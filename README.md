@@ -5,8 +5,9 @@ and latitude directly on a curved surface. It finds shortest routes,
 measures paths and areas, tests whether points lie inside boundaries,
 builds buffers and combines regions.
 
-For Earth, start with WGS84. Supply **longitude first, then latitude**
-in degrees. Distances are in metres and areas in square metres.
+Supply **longitude first, then latitude** in degrees. For Earth, start
+with WGS84, which uses metres and square metres. On a custom spheroid,
+the radius sets the unit of distance. Areas use the square of that unit.
 
 ## Documentation
 
@@ -179,11 +180,17 @@ If Skarn cannot establish an answer, it can report
 
 Set a maximum error on a measurement using [Python keywords or a Rust
 measurement view](docs/api.md#accuracy-goals). For example,
-`WGS84.length(path, max_error_m=0.10)` sets a ten-centimetre limit on
-the entire path. Limits include rounding of the returned number.
+`WGS84.length(path, max_error=0.10)` sets a ten-centimetre limit on
+the entire path. With a radius in miles, the same limit means a tenth of
+a mile. Limits include rounding of the returned number.
 [Input uncertainty](docs/precision.md) and
 [buffer sampling](docs/precision.md#constructed-geometries) are separate
 sources of error.
+
+When updating Python calls, drop the `_m` and `_m2` suffixes from error
+keywords. Use `max_error` for lengths and areas, `max_distance_error` for
+`inverse` and `max_position_error` for `walk`. Bearing limits still use
+`max_error_deg` and `max_bearing_error_deg`.
 
 ## Development
 

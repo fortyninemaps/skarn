@@ -34,8 +34,9 @@ Jump to the [implementation plan](#implementation-plan),
 ## What the kernel must support
 
 Keep the [public geometry model](docs/api.md). Points use geodetic longitude
-and latitude in degrees. A spheroid has equatorial radius `a` in metres,
-polar radius `b = a(1 − f)` and flattening `−0.02 ≤ f ≤ 0.02`. Support
+and latitude in degrees. A spheroid has equatorial radius `a`, polar radius
+`b = a(1 − f)` and flattening `−0.02 ≤ f ≤ 0.02`. The unit of `a` sets the
+length unit, and areas use its square. WGS84 uses metres. Support
 spheres, oblate and prolate bodies throughout. Geometries own immutable
 coordinates. The chosen spheroid supplies the metric at query time.
 
@@ -100,7 +101,7 @@ cannot certify trigonometric functions or a geodesic solve.
    Otherwise refine. For a scalar result `v` include final rounding in
    `r = max(|v − lo|, |hi − v|)`. A sufficient test is
    `r ≤ absolute_goal + relative_goal × min(|x| for x in [lo, hi])`.
-   Use metres, radians or square metres as appropriate. A magnitude goal
+   Express the absolute goal in the same unit as `v`. A magnitude goal
    never licenses an uncertain sign, ordering or choice of branch.
 3. Tighten the dominant source of error. Subdivide an integral, extend a
    series or narrow a root bracket. If rounding dominates, recompute the
@@ -171,7 +172,7 @@ following path length bounds the distance, including at the poles.
 ```
 
 Use interval operations throughout and compare the upper bound with the
-metre limit at the length scale. Only the position is requested here.
+position limit at the length scale. Only the position is requested here.
 Internal stations retain the coordinate and terminal heading checks.
 
 ### Rounding the double-double correction
@@ -642,8 +643,9 @@ count accepted edges separately from scalar fallbacks.
 
 The [accumulator](src/geodesic/length.rs) encloses `Σᵢ Lᵢ/a` across all
 groups and ring boundaries. Keep each geodesic length in units of the
-equatorial radius `a`. Scaling each edge to binary64 metres can lose
-small contributions or move the sum across the overflow midpoint.
+equatorial radius `a`. Scaling and rounding each edge to binary64 in the
+output unit can lose small contributions or move the sum across the
+overflow midpoint.
 
 In the first pass, try for a relative radius of 12ε on each edge so
 there is room for rounding during summation and scaling. This threshold
@@ -1459,7 +1461,7 @@ crossing, an isolated touch, a shared interval and disjoint arcs.
 It uses the unrounded [inverse tangents](src/geodesic/topology.rs).
 Lengths in the topology code are in units of the equatorial radius.
 Changing that radius alone cannot change which edges meet. A separate
-measurement in metres or square metres can still fail a range check.
+length or area measurement can still fail a range check.
 
 #### Validating and excluding short edges
 
@@ -1766,7 +1768,7 @@ much uncertainty in the bearing.
    [uniform remainder](experiments/identities/area.md#remainder) of at
    most `4(L²+X²)²` in the mean permit evaluation without an inverse
    solve. Multiply the bound by `a² |L|` for this contribution to the
-   edge error in square metres.
+   edge error in the chosen area unit.
 
 ### Other promising candidates
 

@@ -173,6 +173,11 @@ impl Point {
 }
 
 /// A spheroid with precomputed geodesic coefficients. Reuse it across points.
+///
+/// The equatorial radius sets the unit for distances, buffer radii and
+/// linear error limits. Areas and their limits use the square of that unit.
+/// For example, with a radius in miles, areas are in square miles.
+/// Angles are always in degrees.
 #[derive(Clone)]
 pub struct Spheroid(Arc<SpheroidData>);
 
@@ -192,7 +197,7 @@ impl fmt::Debug for Spheroid {
 }
 
 impl Spheroid {
-    /// Takes an equatorial radius in metres and flattening (a − b) / a.
+    /// Takes an equatorial radius in your chosen unit and flattening (a − b) / a.
     /// The radius must be positive with a finite equatorial circumference.
     /// Negative flattening gives a prolate spheroid. The series solution is
     /// restricted to |flattening| ≤ 0.02 to retain full accuracy.
@@ -210,12 +215,12 @@ impl Spheroid {
         })))
     }
 
-    /// A sphere with the given radius in metres.
+    /// A sphere with the given radius in your chosen length unit.
     pub fn sphere(radius: f64) -> Result<Self, Error> {
         Self::new(radius, 0.0)
     }
 
-    /// The WGS84 reference ellipsoid.
+    /// The WGS84 reference ellipsoid, with its radius in metres.
     pub fn wgs84() -> Self {
         Self::new(6_378_137.0, 1.0 / 298.257_223_563).expect("valid WGS84 constants")
     }

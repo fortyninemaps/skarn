@@ -382,7 +382,7 @@ impl Spheroid {
         ))
     }
 
-    /// Total surface area in square metres.
+    /// Total surface area in the square of the radius unit.
     pub fn surface_area(&self) -> Result<f64, Error> {
         *self
             .0
@@ -390,7 +390,7 @@ impl Spheroid {
             .get_or_init(|| self.solve(SurfaceArea(None)))
     }
 
-    /// Signed area of the smaller side in square metres.
+    /// Signed area of the smaller side in the square of the radius unit.
     pub fn signed_area(&self, ring: &Ring) -> Result<f64, Error> {
         self.measurements().signed_area(ring)
     }
@@ -409,12 +409,13 @@ impl Spheroid {
         self.solve(RingOrientation(ring))
     }
 
-    /// Area of the selected interior in square metres, including complements.
+    /// Area of the selected interior, including complements, in the square
+    /// of the radius unit.
     pub fn area<'a>(&self, surface: impl Into<Surface<'a>>) -> Result<f64, Error> {
         self.measurements().area(surface)
     }
 
-    /// Total length of all closed boundaries in metres.
+    /// Total length of all closed boundaries in the unit of the equatorial radius.
     /// The 16ε relative error bound applies to the sum including all holes.
     pub fn perimeter<'a>(&self, surface: impl Into<Surface<'a>>) -> Result<f64, Error> {
         self.measurements().perimeter(surface)
@@ -428,7 +429,7 @@ impl Measurements<'_> {
         self.spheroid.solve(Area::Signed(ring, self.area_error))
     }
 
-    /// Selected area with a single square-metre goal across all boundaries.
+    /// Selected area with a single error limit across all boundaries.
     pub fn area<'a>(&self, surface: impl Into<Surface<'a>>) -> Result<f64, Error> {
         let surface = surface.into();
         let s = self.spheroid;

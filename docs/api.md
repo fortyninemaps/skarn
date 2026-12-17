@@ -1,9 +1,9 @@
 # Python and Rust API
 
 Skarn measures distances and areas on a spheroid (e.g. Earth). Positions are
-defined as (longitude, latitude) pairs in degrees. Distance and area units are
-defined to the spheroid in use. On the WGS84 spheroid that approximates the
-Earth, they use metres and square metres.
+defined as (longitude, latitude) pairs in degrees. The equatorial radius sets
+the unit for distances, including walk distances and buffer radii. Areas use
+the square of that unit. WGS84 uses metres and square metres.
 
 - [Choose a surface and enter points](#spheroids-and-points)
 - [Find a distance, direction or destination](#distances-and-directions)
@@ -30,11 +30,11 @@ predefined spheroids as well as allowing custom spheroids to be defined.
 | Python | Rust | Description |
 | --- | --- | --- |
 | `WGS84` | `Spheroid::wgs84()` | The WGS84 Earth model |
-| `Spheroid.sphere(radius)` | `Spheroid::sphere(radius)?` | A perfectly round surface with the given radius in metres |
+| `Spheroid.sphere(radius)` | `Spheroid::sphere(radius)?` | A perfectly round surface with the radius in your chosen unit |
 | `Spheroid(equatorial_radius, flattening)` | `Spheroid::new(equatorial_radius, flattening)?` | A custom surface |
-| `s.equatorial_radius` | `s.equatorial_radius()` | Distance from the centre to the equator in metres |
+| `s.equatorial_radius` | `s.equatorial_radius()` | Distance from the centre to the equator |
 | `s.flattening` | `s.flattening()` | How much shorter the polar radius is, as a fraction of the equatorial radius |
-| `s.surface_area` | `s.surface_area()?` | Area of the entire surface in square metres |
+| `s.surface_area` | `s.surface_area()?` | Area of the entire surface in square units |
 
 For example, flattening `0.01` makes the polar radius 1% shorter (and oblate
 spheroid), `0` makes a sphere and `-0.01` makes the polar radius 1% longer (a
@@ -56,8 +56,8 @@ example, `Point(181, 0)` stores the same coordinates as `Point(-179, 0)`.
 
 Point equality compares both stored coordinates. At either pole, different
 longitudes refer to the same place but give different reference directions for
-bearings. For example, `Point(0, 90)` and `Point(30, 90)` compare unequal and
-are zero metres apart.
+bearings. For example, `Point(0, 90)` and `Point(30, 90)` compare unequal,
+but the distance between them is zero.
 
 ## Distances and directions
 
@@ -185,7 +185,7 @@ when traversing the ring clockwise, the area to the right is inside.
 | `ring.reversed()` | `ring.reversed()` | A new `Ring` with the vertices in reverse order |
 | `s.validate(ring)` | `s.validate(&ring)?` | `None` or `()` on success, an error if the boundary is invalid on this spheroid |
 | `s.orientation(ring)` | `s.orientation(&ring)?` | The direction around the smaller side, or an indication of equal or nearly equal halves |
-| `s.signed_area(ring)` | `s.signed_area(&ring)?` | Area of the smaller side in square metres, with a sign for direction |
+| `s.signed_area(ring)` | `s.signed_area(&ring)?` | Area of the smaller side, with a sign for direction |
 
 Skarn accepts rings with or without a closing vertex and treats them the same.
 
@@ -360,37 +360,44 @@ fn main() -> Result<(), skarn::Error> {
 
 ## Accuracy goals
 
-The maximum numerical error for a particular result is configurable. For
-example, a limit of `0.10` metres on `length` allows at most ten centimetres of
-error over the whole route. Limits must be finite and greater than zero.
+Each limit sets the maximum numerical error for one result, including final
+rounding. Limits must be finite and greater than zero. Supply them in the
+same units as the measurement. Skarn does no unit conversion.
 
-In Python, pass limits by keyword. Omit a keyword or pass `None` for the default
-maximum accuracy. In Rust, call `s.measurements()` to get a `Measurements<'_>`
+For example, `WGS84.length(route, max_error=0.10)` allows ten centimetres of
+error over the whole route. If the radius is in miles, `max_error=0.10`
+allows a tenth of a mile on `length` or a tenth of a square mile on `area`.
+The position limit on `walk` also uses miles. Bearings always use degrees.
+
+In Python, pass limits by keyword. Omit a keyword or pass `None` to keep
+the default. In Rust, call `s.measurements()` to get a `Measurements<'_>`
 view that borrows `s`. Each `with_…` method returns a new view and leaves the
 original unchanged.
 
 | Result | Python keyword | Rust method on the view |
 | --- | --- | --- |
-| `distance`, `length`, `perimeter` | `max_error_m` | `with_linear_error(Metres)` |
-| `inverse` distance | `max_distance_error_m` | `with_linear_error(Metres)` |
+| `distance`, `length`, `perimeter` | `max_error` | `with_linear_error(Metres)` |
+| `inverse` distance | `max_distance_error` | `with_linear_error(Metres)` |
 | `bearing` | `max_error_deg` | `with_bearing_error(Degrees)` |
 | `inverse` bearing | `max_bearing_error_deg` | `with_bearing_error(Degrees)` |
-| `walk` destination on the surface | `max_position_error_m` | `with_position_error(Metres)` |
-| `area`, `signed_area` | `max_error_m2` | `with_area_error(SquareMetres)` |
+| `walk` destination on the surface | `max_position_error` | `with_position_error(Metres)` |
+| `area`, `signed_area` | `max_error` | `with_area_error(SquareMetres)` |
 
 The Rust view supports the eight measurement methods in the table with
 the same arguments and return types as on `Spheroid`. Create limits with
 `Metres::new(value)?`, `Degrees::new(value)?` or `SquareMetres::new(value)?`.
-All three take an `f64` and expose it through `.get()`.
+All three take an `f64` and expose it through `.get()`. The names `Metres`
+and `SquareMetres` reflect WGS84's units. For a custom spheroid, pass
+values in the unit of its radius and the square of that unit respectively.
 
 ```python
 from skarn import Point, WGS84
 
 a, b = Point(-123, 49), Point(-73, 40)
 distance, bearing = WGS84.inverse(
-    a, b, max_distance_error_m=0.10, max_bearing_error_deg=0.001
+    a, b, max_distance_error=0.10, max_bearing_error_deg=0.001
 )
-end = WGS84.walk(a, bearing, distance, max_position_error_m=0.10)
+end = WGS84.walk(a, bearing, distance, max_position_error=0.10)
 ```
 
 ```rust

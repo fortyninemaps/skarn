@@ -25,14 +25,18 @@ the magnitude of the exact answer. Skarn returns measurements in binary64,
 the standard double-precision format. The symbol `ε` stands for the gap
 between 1 and the next larger binary64 number, `2⁻⁵² ≈ 2.22 × 10⁻¹⁶`.
 
+The length unit is the unit of the equatorial radius. If you give the
+radius in miles, linear limits use miles and area limits use square miles.
+WGS84 uses metres and square metres.
+
 | Result | Default maximum numerical error | What an explicit limit controls |
 | --- | --- | --- |
-| `distance`, distance from `inverse` | `16 ε` relative | Metres |
-| `length`, `perimeter` | `16 ε` relative to the whole sum | Metres on the total |
-| `area`, `signed_area` | `16 ε` relative to the magnitude of the result | Square metres on the total |
+| `distance`, distance from `inverse` | `16 ε` relative | Distance in the chosen length unit |
+| `length`, `perimeter` | `16 ε` relative to the whole sum | Total length in the same unit |
+| `area`, `signed_area` | `16 ε` relative to the magnitude of the result | Total area in square units |
 | `surface_area` | `16 ε` relative | Uses the default only |
 | `bearing`, bearing from `inverse` | 10⁻¹³ degrees | Degrees around the compass |
-| `walk` | 10⁻¹³ degrees in each coordinate | Metres along the surface to the exact endpoint |
+| `walk` | 10⁻¹³ degrees in each coordinate | Surface distance to the exact endpoint in the chosen length unit |
 
 For a 1,000 km path, `16 ε` allows about 3.6 nanometres of error.
 For an area of one square kilometre it allows about 3.6 billionths of
@@ -65,9 +69,9 @@ from skarn import InsufficientPrecisionError, Point, Spheroid
 
 s = Spheroid.sphere(1)
 a, b = Point(0, 0), Point(90, 0)
-print(s.distance(a, b, max_error_m=7e-17))  # 1.5707963267948966
+print(s.distance(a, b, max_error=7e-17))  # 1.5707963267948966
 try:
-    s.distance(a, b, max_error_m=6e-17)
+    s.distance(a, b, max_error=6e-17)
 except InsufficientPrecisionError:
     print("No float is close enough.")
 ```
@@ -206,7 +210,7 @@ no longer than this route.
 Let `δφ` and `δλ` bound the latitude and wrapped longitude differences in
 radians, and let `φ` be the returned latitude. Across the supported range
 of flattenings, a [conservative upper bound](../ALGO.md#requested-accuracy-for-measurements)
-in metres is
+in the same unit as the equatorial radius `a` is
 
 ```text
 1.05 a (δφ + δλ min(1, π/2 − |φ|)).
@@ -228,11 +232,11 @@ The [length accumulator](../src/geodesic/length.rs) sums the lower and
 upper bounds separately in units of the equatorial radius. It keeps a
 correction for digits lost in addition. If the total is too uncertain,
 Skarn can recompute every edge and the sum at higher precision. Only
-the final total has to fit in metres and meet the goal.
+the final total has to be representable in the chosen unit and meet the goal.
 
 This is why adding the results of many calls to `distance` can give
-a different answer. Each call rounds an individual length to a
-binary64 number of metres. A tiny edge that would round to zero on its
+a different answer. Each call rounds an individual length to binary64
+in the chosen unit. A tiny edge that would round to zero on its
 own can still contribute to `length`.
 
 ## Areas and nearly equal halves
@@ -281,8 +285,7 @@ Near half the total surface area `S`, three queries have different jobs.
   Skarn can cancel symmetric contributions and compute the difference
   from `S/2` directly. Only proven equality permits a fixed sign convention
   based on the polar integral. Reversal flips the sign. An unresolved
-  comparison can cause a precision error regardless of the allowed error
-  in square metres.
+  comparison can cause a precision error regardless of the area limit.
 
 ## Contact and boundaries
 
@@ -303,7 +306,7 @@ illustrate the effect of moving its southern endpoint.
 
 Skarn must still determine on which side of the threshold the gap lies.
 If the distance enclosure straddles the threshold, the test needs more
-precision. Setting `max_error_m` on a measurement leaves `τ` unchanged.
+precision. Setting `max_error` on a measurement leaves `τ` unchanged.
 
 Two places can be close enough to count as touching and still be distinct
 vertices. Path overlap, ring validation and Boolean operations preserve
