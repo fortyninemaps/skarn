@@ -42,7 +42,7 @@ struct Solution<T> {
 }
 
 impl<T: Endpoint> Trial<T> {
-    // For sigma < pi/2, m/(a sin sigma) > 0.8 (ALGO.md).
+    // For sigma < pi/2, m/(a sin sigma) > 0.8 (docs/math.md).
     // cos(sigma) is 1-Lipschitz in t. Keep the whole window on
     // this branch, then the residual proves the root is inside.
     fn local_solution(&self, x: &I<T>, pair: &Pair<T>) -> Option<Solution<T>> {
@@ -183,7 +183,7 @@ impl<T: Endpoint> Pair<'_, T> {
         // Shortest::route has excluded the limiting paths. Every interior
         // zero crosses upwards, even in the reflected coordinate. Either
         // inclusion test therefore identifies the only eastgoing minimiser.
-        // See ALGO.md, "Why the inverse root is shortest".
+        // See docs/math.md, "Why the inverse root is shortest".
         //
         // Adapt Karney's bracket safeguard (2013, addendum 6) to auxiliary
         // longitude. The reduced target is < 1.58 and |correction| < 0.07.

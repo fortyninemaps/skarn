@@ -117,7 +117,7 @@ skip all geodesic solves. Their very large gains are specific to those
 inputs. The surface area case measures a warmed lookup on the same
 spheroid. Its first call still needs the calculation.
 
-See [ALGO.md](../../../ALGO.md) for the error bounds. Simpson estimates
+See [the mathematical derivations](../../../docs/math.md) for the error bounds. Simpson estimates
 choose trial points only. Interval residuals, branch tests and the same
 output accuracy goals still decide whether to return a result.
 

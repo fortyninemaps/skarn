@@ -135,13 +135,6 @@ Skarn tracks several sources of error together.
   into a range of possible solutions. It then
   carries the remaining uncertainty into the outputs.
 
-These bounds apply to the particular calculation. As a separate check,
-Skarn's [point benchmarks](../benchmarks/results/identities/README.md#accuracy)
-compared 8,000 walks and inverse queries with 256-bit references. The
-largest observed errors were about 2.06 × 10⁻¹⁶ in relative distance,
-3.69 × 10⁻¹⁴ degrees in bearing and 1.92 × 10⁻¹⁴ degrees in endpoint
-coordinates. Other inputs can give different errors within the limits.
-
 ### Retrying at higher precision
 
 Skarn uses exact identities where possible and tries inexpensive bounded
@@ -209,7 +202,7 @@ no longer than this route.
 
 Let `δφ` and `δλ` bound the latitude and wrapped longitude differences in
 radians, and let `φ` be the returned latitude. Across the supported range
-of flattenings, a [conservative upper bound](../ALGO.md#requested-accuracy-for-measurements)
+of flattenings, a [conservative upper bound](math.md#requested-accuracy-for-measurements)
 in the same unit as the equatorial radius `a` is
 
 ```text
@@ -348,5 +341,5 @@ identifies the operation and the unresolved check.
   A looser goal cannot make that value representable.
 
 See [API errors](api.md#errors) for the full mapping and
-[the numerical derivations](../ALGO.md#when-can-skarn-give-an-answer)
+[the numerical derivations](math.md#numerical-bounds)
 for the error bounds.

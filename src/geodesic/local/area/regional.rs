@@ -1,5 +1,5 @@
 //! Danielsen's area split (1989), as given by Karney (2013), §6.
-//! See ALGO.md for Skarn's shared moments and longitude rescaling.
+//! See docs/math.md for Skarn's shared moments and longitude rescaling.
 use super::{Ball, Model, ONE, Point, Rotation, exact, radians, rotation};
 use std::sync::LazyLock;
 

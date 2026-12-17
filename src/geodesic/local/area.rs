@@ -97,7 +97,7 @@ impl ShortArea {
         };
 
         // The curvature correction and mean remainder are independent of
-        // the origin of H. See the short-ring derivation in ALGO.md.
+        // the origin of H. See the short-ring derivation in docs/math.md.
         let half = exact(0.5);
         let m = (u + z) * half;
         let d = ONE - self.e2 * m * m;

@@ -163,7 +163,7 @@ impl Graph {
 
     // On the auxiliary sphere tan(latitude) interpolates with sine
     // weights. Bound those weights directly from geodetic longitude,
-    // without finding either heading. See ALGO.md for the constants.
+    // without finding either heading. See docs/math.md for the constants.
     fn compare_short(self, lat: f64, left: f64, right: f64) -> Option<Ordering> {
         let span = left + right;
         if span > 20.

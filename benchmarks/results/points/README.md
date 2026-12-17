@@ -93,7 +93,7 @@ equatorial radius 6,378,137 m.
 
 ## Which changes helped
 
-The [short arc calculation](../../../ALGO.md#short-arcs-for-point-queries)
+The [short arc calculation](../../../docs/math.md#short-arcs-for-point-queries)
 evaluates the same auxiliary-sphere integrals as the general solver.
 It uses a scalar estimate, then checks the residual, the shortest-path
 branch for an inverse and the error bounds on the requested outputs.
@@ -181,4 +181,4 @@ rounding preserves the +1.7737721814186065 × 10⁻¹⁴° offset. Both
 directions are regression tests. After the fix all 7,291 short walks
 in the reviewer's high-precision checks matched the rounded references.
 The 5,693 inverse checks stayed within the accuracy goals. These samples
-supplement the [error bounds](../../../ALGO.md#short-arcs-for-point-queries).
+supplement the [error bounds](../../../docs/math.md#short-arcs-for-point-queries).

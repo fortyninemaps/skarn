@@ -1,7 +1,7 @@
 # Where analytical error bounds could help next
 
 **Research snapshot against `02fa29f`.** The following experiments run
-in temporary copies. The subsequent [production walk](../../../ALGO.md#normalised-walks)
+in temporary copies. The subsequent [production walk](../../../docs/math.md#normalised-walks)
 uses a tighter amplitude bound. See the [production results](../../../benchmarks/results/walks/README.md)
 for the effect on both APIs.
 Timings cover release Rust calls on one Intel Core i7-8550U, including

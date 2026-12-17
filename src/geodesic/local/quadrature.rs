@@ -60,7 +60,7 @@ impl Rule {
     }
 
     // Coefficient bounds for both integrands, including the Legendre
-    // norm. See ALGO.md for the power series and the rounding margins.
+    // norm. See docs/math.md for the power series and the rounding margins.
     fn coefficient(self) -> f64 {
         match self {
             Self::One => 0.044,
@@ -145,7 +145,7 @@ impl Model {
 
         // Bound |a| by the squared amplitude of z(v). This can be much
         // smaller than one near the equator. The floor covers rounding
-        // and the omitted low limbs (ALGO.md, “Normalised walks”).
+        // and the omitted low limbs (docs/math.md, “Normalised walks”).
         let amp = b.abs() + t * (rate2 + z2) + 1e-12;
         let inputs = (rate.value.abs() + t) * z.radius() + (z.value.abs() + t) * rate.radius();
         let mean_error = t * ((8. * U * amp + 0.6 * inputs) * e.upper() + 0.4 * amp * e.radius())
@@ -278,7 +278,7 @@ mod tests {
     #[test]
     fn both_fourier_majorants_fit_the_quadrature_bounds() {
         // Coefficients in y² of D = 1 - sqrt(1 - K cosh² y),
-        // V = m D / (1 - m D). See ALGO.md, "Short integrals".
+        // V = m D / (1 - m D). See docs/math.md, "Short integrals".
         let one = Reference::from(1.);
         let k = Reference::from(42.).over(1000);
         let m = Reference::from(51.).over(100);

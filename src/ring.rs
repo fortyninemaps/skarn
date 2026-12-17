@@ -223,7 +223,7 @@ impl Edge {
                 radius: [2.; 3],
             };
         };
-        // For unit speed, in units of a, |normal''| < 8 (ALGO.md).
+        // For unit speed, in units of a, |normal''| < 8 (docs/math.md).
         // Linear interpolation therefore misses each component by
         // at most L². Use whichever of the two proven bounds is tighter.
         // Include normal uncertainty, rounding and public proximity.

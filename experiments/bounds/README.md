@@ -5,7 +5,7 @@ keeps Skarn's compensated input reduction and trial longitude. It then
 evaluates the short arc in binary64 with one error budget for each output.
 For walks, keep compensated arithmetic and tighten the integration bound.
 The [prototype](filter.rs) runs in a temporary copy. The subsequent
-[production solver](../../ALGO.md#short-arcs-for-point-queries) keeps
+[production solver](../../docs/math.md#short-arcs-for-point-queries) keeps
 more compensated arithmetic and uses a tighter Fourier estimate for
 quadrature. See the [production results](../../benchmarks/results/bounds/README.md)
 for the measured effects. Throughout this snapshot, “current” means `e146574`.
@@ -114,7 +114,7 @@ reduced latitudes. With primes denoting differentiation by `t`,
 ```
 
 On this short branch both terms in the numerator of `p′` are in [0, 1].
-The [near-side proof](../../ALGO.md#shortening-the-solves) gives
+The [near-side proof](../../docs/math.md#shortening-the-solves) gives
 `dλ_end/dt > 0.8` throughout the root window. Hence the root lies
 within `1.25 |F|` of the trial and the sine along that interval is at
 least `s − 1.25 |F|`. Integrate the resulting bound on `|dp/dλ_end|`
@@ -168,7 +168,7 @@ on the unit interval bounds the error of either **mean** by
 
 The denominator is the squared-norm factor for monic shifted Legendre
 polynomials. Multiply by the arc for the integral. The original
-[radius-one bound](../../ALGO.md#short-integrals) uses a uniform
+[radius-one bound](../../docs/math.md#short-integrals) uses a uniform
 `0.06 θ^(2n)` numerator. At `θ = 0.125` the old five-node allowance
 is about 9.31 × 10⁻¹⁷. The new worst-case bound is below 4.93 × 10⁻¹⁹.
 
@@ -193,7 +193,7 @@ Assume IEEE binary64 round-to-nearest with gradual underflow, ordinary
 Rust operation order and no reassociation. The following is a hand
 analysis of [filter.rs](filter.rs). The compensated input operations,
 `atan2` check, final metre scaling and output tests retain their
-[existing error analysis](../../ALGO.md#short-arcs-for-point-queries).
+[existing error analysis](../../docs/math.md#short-arcs-for-point-queries).
 No accuracy assumption about a library trigonometric function is needed
 for a trial proposal.
 

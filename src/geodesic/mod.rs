@@ -261,7 +261,7 @@ impl Distance {
             return equator.then(|| delta.radians::<T>().abs().widen(&shift()));
         }
 
-        // An oblate half-turn minimises for 0 ≤ u ≤ cos β (ALGO.md,
+        // An oblate half-turn minimises for 0 ≤ u ≤ cos β (docs/math.md,
         // "Symmetries and cut tests"). Its endpoint misses the requested
         // longitude by the residual. The parallel has radius a cos β ≤ a.
         let gap = gap.mul(&I::pi()).over(180);

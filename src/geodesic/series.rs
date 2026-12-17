@@ -1,6 +1,6 @@
 //! Karney (2013), eqs. (7)–(9) and (40), defines the auxiliary-sphere
 //! integrals I₁, I₃ and J. Skarn integrates all three by the bounded
-//! power-moment recurrence in ALGO.md. See CITATIONS.md for references.
+//! power-moment recurrence in docs/math.md. See CITATIONS.md for references.
 use super::area::Authalic;
 use crate::numeric::{Angle, Attempt, Endpoint, Interval as I, Sum};
 use std::sync::OnceLock;

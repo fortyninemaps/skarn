@@ -5,7 +5,7 @@ evaluation and a cost comparison. The opportunity is to calculate the
 small nonspherical correction with a few terms in the arc length and
 to preserve its sign when endpoints nearly reflect across the equator.
 
-The [area formula](../../../ALGO.md#bounded-edge-integration) contains
+The [area formula](../../../docs/math.md#bounded-edge-integration) contains
 the correction `p ∫ z K(z²) dσ` with `p = sin α₀`. Here `K` is the
 divided difference of the authalic series `G`. Write `E = |e²|` and
 `q = |e′²| < 0.042`. Let `θ ≤ 0.125`, `b = sin(θ/2)`, `B = b²`.

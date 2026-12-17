@@ -1,6 +1,6 @@
 //! A short calculation uses the same double-double centre as the interval
 //! endpoints, carrying one absolute error radius through each operation.
-//! All arguments are dimensionless. See ALGO.md for the rounding budget.
+//! All arguments are dimensionless. See docs/math.md for the rounding budget.
 use super::{Endpoint, Interval, interval::two_sum, lanes::Lanes};
 use std::ops::{Add, Mul, Neg, Sub};
 

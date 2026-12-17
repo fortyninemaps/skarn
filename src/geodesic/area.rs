@@ -1,6 +1,6 @@
 //! Integrate the authalic area form along an auxiliary-sphere arc.
 //! Danielsen (1989) and Karney (2013), eqs. (58)–(61), separate the
-//! spherical excess from the ellipsoidal correction. See ALGO.md for
+//! spherical excess from the ellipsoidal correction. See docs/math.md for
 //! Skarn's power moments and remainder bounds. Areas are in units of a².
 use super::{Azimuth, Inverse, Model, ShortArea, Shortest};
 use crate::numeric::{

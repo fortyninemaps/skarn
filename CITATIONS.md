@@ -2,7 +2,8 @@
 
 The [algorithms guide](docs/algorithms.md) explains how Skarn uses these
 methods. [Precision and error](docs/precision.md) describes the numerical
-checks, and [ALGO.md](ALGO.md) gives the detailed derivations and experiments.
+checks. [Mathematical foundations](docs/math.md) gives the derivations
+and proofs. [ALGO.md](ALGO.md) records experiments and reference calculations.
 Each entry below links the relevant step to its Rust implementation.
 Rust comments cite sources by author and year where available.
 GeographicLib serves as a test reference.
@@ -29,7 +30,9 @@ and [author's addenda](https://geographiclib.sourceforge.io/geod-addenda.html).
 ellipsoid of revolution](https://doi.org/10.1007/s00190-023-01813-2),
 *Journal of Geodesy* 98, article 4. Appendix A.1 lists cases with multiple
 shortest geodesics. The [inverse solver](src/geodesic/inverse.rs) checks
-these symmetries before returning a unique path. The paper's elliptic
+these symmetries before returning a unique path. Equations (21)–(24)
+give the [divided difference for the area correction](docs/math.md#an-established-area-identity).
+The paper's elliptic
 integral solver is outside the production implementation.
 
 **Lang.** Urs Lang, [Riemannian and Metric Geometry](https://people.math.ethz.ch/~lang/RG.pdf#page=14),
@@ -39,7 +42,7 @@ when the trial endpoint moves along a parallel. [Theorem 1.23](https://people.ma
 guarantees a shortest path on a compact connected spheroid.
 [Theorem 3.16](https://people.math.ethz.ch/~lang/RG.pdf#page=45) excludes
 a conjugate point strictly inside a shortest path. The [inverse branch
-argument](ALGO.md#why-the-inverse-root-is-shortest) uses both results.
+argument](docs/math.md#why-the-inverse-root-is-shortest) uses both results.
 
 ## Directed area
 

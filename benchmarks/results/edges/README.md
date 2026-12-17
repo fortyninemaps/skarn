@@ -39,7 +39,7 @@ four eligible edges on x86-64 CPUs with AVX2 and FMA. Inspection of the
 release binary confirmed packed double-precision adds, products, divisions
 and fused operations. The initial four-lane version wasted work on pairs.
 The two-lane kernel handles these and two-edge tails. Other targets
-keep the scalar path. See the [numerical checks](../../../ALGO.md#several-edges-at-once).
+keep the scalar path. See the [numerical checks](../../../docs/math.md#several-edges-at-once).
 
 - All 22 cases returned identical values to the scalar revision in both
   APIs. Allocation counts, allocated bytes, local solver successes and

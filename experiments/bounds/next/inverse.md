@@ -92,7 +92,7 @@ integrating its variation over this monotone interval gives
 Re-evaluate the tangents over the narrowed root box. Widening each
 by the whole `r` in an earlier experiment triggered extra precision
 retries on some far-side cases. The slope test proves a local root.
-The [existing branch argument](../../../ALGO.md#direct-and-inverse-solves) is still needed to
+The [existing branch argument](../../../docs/math.md#direct-and-inverse-solves) is still needed to
 identify the shortest path. If any condition fails, retain the
 original interval Newton calculation.
 

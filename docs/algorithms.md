@@ -207,7 +207,7 @@ On short arcs a lower bound on the slope gives a simpler check.
 After excluding the limiting cases above, every possible
 shortest route must solve this equation and every root in the allowed
 range crosses zero in the same direction. That leaves at most one root.
-The [branch analysis](../ALGO.md#why-the-inverse-root-is-shortest) gives
+The [branch analysis](math.md#why-the-inverse-root-is-shortest) gives
 the argument for both signs of flattening.
 
 ## Short arcs and path lengths
@@ -229,7 +229,7 @@ Moving the endpoint east or west at fixed latitude changes the length
 at a known rate. In units of `a`, the rate per radian of longitude
 is `u`. A trial that overshoots by `F` radians
 therefore gives the corrected estimate `s/a − u F`. The remaining
-error is of second order in `F`. Skarn [bounds that remainder](../ALGO.md#accepting-an-inverse-solution)
+error is of second order in `F`. Skarn [bounds that remainder](math.md#accepting-an-inverse-solution)
 and separately bounds the change in bearing.
 
 For a short walk, the starting point and direction are already known.
@@ -259,7 +259,7 @@ allowed flattenings, a path length below `2.9 a` guarantees uniqueness of
 the shortest route between the endpoints. Skarn can often prove that
 bound using a simple path that interpolates latitude and unwrapped
 longitude. Longer candidates need the inverse solver's full check.
-The [curvature argument](../ALGO.md#validating-and-excluding-short-edges)
+The [curvature argument](math.md#validating-and-excluding-short-edges)
 explains the cutoff.
 
 To skip comparisons between distant edges, Skarn bounds the
@@ -423,13 +423,13 @@ Several alternatives save work or reduce cancellation.
   of triangles. Each triangle's signed solid angle gives its area on a
   unit sphere. A singular fan or an uncertain half-surface comparison
   can use the polar integral.
-- For [small rings](../ALGO.md#small-rings-in-geodetic-coordinates) within
+- For [small rings](math.md#small-rings-in-geodetic-coordinates) within
   60° of the equator and spanning at most 0.0004° in each coordinate,
   Skarn can measure the strips from each ring's southernmost latitude.
   A constant change of origin cancels over the closed ring. An endpoint
   formula with a curvature correction then works with much smaller values.
 - In a larger boundary, short edges can use the same curvature correction
-  with a common equatorial origin. [Regional edges](../ALGO.md#regional-edges-on-spheroids)
+  with a common equatorial origin. [Regional edges](math.md#regional-edges-on-spheroids)
   spanning up to 4° in each coordinate within the same latitude band
   can share moments between the longitude and area corrections. Skarn
   rescales the trial area to the known longitude span and bounds the
@@ -500,5 +500,5 @@ on the [sampling resolution](precision.md#constructed-geometries).
 Increasing `segments` adds samples to the curves.
 
 For proofs and detailed remainder estimates, see the
-[derivations in ALGO.md](../ALGO.md). The [references](../CITATIONS.md)
+[mathematical foundations](math.md). The [references](../CITATIONS.md)
 connect the published methods to the Rust implementation.

@@ -17,8 +17,10 @@ the radius sets the unit of distance. Areas use the square of that unit.
   geodesics, finds crossings and measures the area inside a boundary.
 - [Precision and error](docs/precision.md) describes the accuracy of
   each result, how to set an error limit and what happens near a tie.
+- [Mathematical foundations](docs/math.md) derives the geodesic and
+  area formulas, proves the shortest-path tests and bounds numerical error.
 
-For more detail, see the [mathematical derivations and experiments](ALGO.md)
+See also the [experiments and implementation notes](ALGO.md)
 and [published algorithms and references](CITATIONS.md).
 
 ## Python

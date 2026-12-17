@@ -1,6 +1,6 @@
 //! An allocation-free retry for geodesics. Each endpoint is the exact
 //! sum of two non-overlapping binary64 numbers. Keep the leading sum or
-//! product and bound roundoff on the residual (see ALGO.md).
+//! product and bound roundoff on the residual (see docs/math.md).
 use super::interval::{Endpoint, adjacent, two_sum};
 
 // two_sum normalises the pair, so ordering the leading parts first is valid.

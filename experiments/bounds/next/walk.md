@@ -4,7 +4,7 @@ The [walk experiment](walk.patch) applies to `02fa29f`. The bounds below are a h
 derivation for the exact evaluation order in the patch. They assume
 round-to-nearest binary64, gradual underflow, the current checked ball
 operations and the existing quadrature table and rotation bounds.
-The [production implementation](../../../ALGO.md#normalised-walks)
+The [production implementation](../../../docs/math.md#normalised-walks)
 tightens the amplitude bound below. It received an independent code
 review and [numerical checks](../../../benchmarks/results/walks/README.md#accuracy).
 The derivation has no formal verification.

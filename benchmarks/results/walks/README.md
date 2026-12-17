@@ -1,6 +1,6 @@
 # Normalised short walks
 
-The [short walk solver](../../../ALGO.md#normalised-walks) integrates
+The [short walk solver](../../../docs/math.md#normalised-walks) integrates
 changes from the initial speeds. The smaller corrections allow binary64
 arithmetic at the quadrature nodes. The solver still requires each
 coordinate interval to round to one value. A failed check restarts

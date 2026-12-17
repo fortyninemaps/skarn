@@ -42,7 +42,7 @@ four-vertex perimeter is in ring validation, which this change leaves
 in place. For a 64-vertex line the measured speedup was 2.00× in Rust and 2.03×
 in Python.
 
-[Graph order and longitude strips](../../../ALGO.md#comparing-short-graphs-and-headings)
+[Graph order and longitude strips](../../../docs/math.md#comparing-short-graphs-and-headings)
 allow both normal orientation and interior queries to finish without
 a geodesic solve. For a 16-segment point buffer the number of solves
 fell from 34 to 16. Each short offset already has the requested
@@ -61,7 +61,7 @@ rounding at binary64 precision. Starting the projection with extra digits
 when either edge lies strictly in one hemisphere removed that pass.
 
 For a separate check, intersect two skew quadrilaterals with no
-meridian edges. The [general algorithm](../../../ALGO.md#constructing-crossings)
+meridian edges. The [general algorithm](../../../docs/math.md#constructing-crossings)
 advances both trial positions in auxiliary radians and certifies
 the result in physical distance. The last row uses the original
 near-antipodal pair in the fixed suite.

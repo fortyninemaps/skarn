@@ -2,7 +2,7 @@
 
 [Speedups](speedups.md) · [Historical comparison](tables.md) · [Raw timings](results.csv) · [Run metadata](run.json) · [Accuracy checks](checks.json)
 
-The [short-arc solver](../../../ALGO.md#short-arcs-for-point-queries)
+The [short-arc solver](../../../docs/math.md#short-arcs-for-point-queries)
 reduced Python distance, bearing and inverse times by 18–31% at 16 m
 and 39–43% at 265 km. The comparison uses the same vectorised Skarn
 build at `e146574` as the starting point for both APIs. The earlier
@@ -55,7 +55,7 @@ the same 8,000 seeded samples as the [prototype study](../../../experiments/boun
 These span 1 µm to 740 km on a sphere, WGS84 and both flattening limits
 at an equatorial radius of 6,378,137 m. The reference uses 256-bit Arb
 elliptic integrals, solving each inverse for the rounded input coordinates
-from a walk. These are observed errors. The [derivation](../../../ALGO.md#short-integrals)
+from a walk. These are observed errors. The [derivation](../../../docs/math.md#short-integrals)
 provides the bounds used for acceptance.
 
 | Largest measured error | `e146574` | This build | Target |

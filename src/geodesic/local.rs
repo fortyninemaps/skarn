@@ -1,6 +1,6 @@
 //! Short geodesics. A scalar proposal is accepted only after bounding
 //! the ellipsoidal residual, the output errors and the branch. See
-//! ALGO.md for the quadrature and arithmetic error budgets.
+//! docs/math.md for the quadrature and arithmetic error budgets.
 //!
 //! Inline the arithmetic into the caller's CPU feature context in release
 //! builds. Forcing the same inlining without optimisation creates large
@@ -274,7 +274,7 @@ fn series<T: Lanes>(x: Ball<T>, n: usize) -> (Ball<T>, Ball<T>) {
 }
 
 // At quadrature nodes |x| < 0.126. Walks use the tighter sine error
-// proportional to |x| derived in ALGO.md. Scalar proposals may use
+// proportional to |x| derived in docs/math.md. Scalar proposals may use
 // this polynomial on a wider range.
 #[cfg_attr(not(debug_assertions), inline(always))]
 fn small_rotation<T: Lanes>(x: T) -> (T, T) {

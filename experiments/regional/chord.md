@@ -24,7 +24,7 @@ Z before normalising, reduced sine z and squared horizontal length P are
 The cross product of the chord and its derivative in v is the endpoint
 cross product. Its magnitude is sin θ and vertical component is Y.
 Consequently dσ/dv = sin θ/D and dω/dv = Y/P, where σ and ω are
-auxiliary arc and longitude. As in [Skarn's area derivation](../../ALGO.md),
+auxiliary arc and longitude. As in [Skarn's area derivation](../../docs/math.md#authalic-line-integral),
 w(z) = √(c²+E z²), dλ = w dω and H(z) = ∫₀ᶻ w(u) du.
 
 Use ⟨·⟩ for the uniform mean in x. Since 1−w = E P/[D(1+w)],
@@ -56,7 +56,7 @@ Thus |A| < .52, |A_g| < .54, |J_g| < 32 and
 |F′−1| ≤ .041(.52 + .08²·.54/2) < .022. Require an upper bound
 r ≥ |F(t)| with r ≤ 1e−6. The slope brackets a unique root within
 r/.978 of t. The arc has length at most 1.021·2 asin √.003 < .12,
-inside Skarn's [2.9 bound](../../ALGO.md) for the shortest path.
+inside Skarn's [2.9 bound](../../docs/math.md#validating-and-excluding-short-edges) for the shortest path.
 The positive horizontal length excludes a pole. The longitude lift is
 unambiguous on this short arc.
 

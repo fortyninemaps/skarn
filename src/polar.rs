@@ -1,5 +1,5 @@
 //! Bounded reference for geodesic polygons with vertices on one parallel
-//! near a pole. See ALGO.md for the metric, moment recurrence and tails.
+//! near a pole. See docs/math.md for the metric, moment recurrence and tails.
 //! Work in units of a² until every directed boundary has been accumulated.
 use crate::Ring;
 use crate::numeric::{Angle, Attempt, Endpoint, Failure, Interval, Sum, longitude_delta};
