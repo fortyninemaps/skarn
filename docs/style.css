@@ -180,11 +180,6 @@ td code { overflow-wrap: anywhere; }
 [data-page="api"] th { width: 31%; }
 [data-page="api"] th:last-child { width: auto; }
 pre { font-size: 0.97rem; }
-pre:has(.language-text) {
-  border: 0;
-  border-left: 2px solid var(--rule);
-  background: var(--wash);
-}
 pre:has(.language-python, .language-rust)::before {
   display: block;
   margin-bottom: 0.6em;
@@ -195,6 +190,15 @@ pre:has(.language-python, .language-rust)::before {
 }
 pre:has(.language-python)::before { content: 'Python'; }
 pre:has(.language-rust)::before { content: 'Rust'; }
+
+/* Keep long derivations scrollable from their first symbol on narrow screens. */
+.katex { font-size: 1em; }
+.equation {
+  max-width: var(--measure);
+  overflow-x: auto;
+  margin: 1.25em 0;
+}
+.equation .katex-display { min-width: max-content; margin: 0.25em 0; }
 
 /* Contents page. Place the illustration beside its introductory paragraph. */
 .cover article {
@@ -271,6 +275,7 @@ pre:has(.language-rust)::before { content: 'Rust'; }
 @media (max-width: 35rem) {
   header nav { font-size: 0.95rem; gap: 0.5rem; }
   footer { gap: 0.7rem; }
+  .equation { font-size: 1rem; }
   pre { font-size: 0.88rem; }
   .body table { overflow-wrap: anywhere; }
 }
@@ -281,6 +286,6 @@ pre:has(.language-rust)::before { content: 'Rust'; }
   .chapter article:has(.contents) { display: block; }
   pre { white-space: pre-wrap; }
   table { min-width: 0; overflow-wrap: anywhere; }
-  tr, pre { break-inside: avoid; }
+  tr, pre, .equation { break-inside: avoid; }
   h1, h2, h3, h4 { break-after: avoid; }
 }

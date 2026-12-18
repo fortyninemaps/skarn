@@ -198,17 +198,20 @@ keywords. Use `max_error` for lengths and areas, `max_distance_error` for
 
 ## Development
 
-To rebuild the static documentation, install `markdown-it-py` in a
-Python environment and run the generator from the repository root.
+To build the documentation, use Python 3.10 or later and Node.js 22.12
+or later with npm. Install the dependencies once from the repository root.
 
 ```sh
 python3 -m pip install 'markdown-it-py>=3,<5'
-python3 docs/build.py
+npm ci --prefix docs
 ```
 
-Open `docs/site/index.html` directly, or serve `docs/site/` as a static
-directory. Edit the Markdown, stylesheet and illustration in `docs/`.
-The generator replaces its output in `docs/site/` on each run.
+Run `python3 docs/build.py` after editing the Markdown, stylesheet or
+illustration in `docs/`. Write inline equations as `$a^2$` and display
+equations in fenced code blocks labelled `math`. The generator renders
+them with KaTeX and copies its fonts and stylesheet into `docs/site/`.
+Open `docs/site/index.html` directly or serve the directory as a static
+site. Both work offline.
 
 Run `cargo test` for the Rust core. To rebuild the Python extension in an
 active virtual environment and test both workspace members, run

@@ -1,9 +1,8 @@
-# Geometry on a spheroid
+# Accurate and fast geometry on a spheroid
 
-Skarn is a Python and Rust library for measuring paths and areas on
-curved surfaces. Start with longitude and latitude in degrees. Choose a
-spheroid, such as WGS84 for Earth, and Skarn follows the surface between
-your points.
+Skarn is a Rust library (with Python bindings) for measuring paths and areas on
+curved surfaces. It aims to rigorously and quickly compute results within
+configurable error tolerances.
 
 ![A globe with two points on the same northern parallel. The shorter arc bends towards the North Pole.](geodesic.svg)
 

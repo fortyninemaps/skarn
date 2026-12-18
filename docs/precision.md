@@ -22,8 +22,8 @@ report [insufficient precision](#when-a-calculation-fails).
 Skarn uses two kinds of error limit. An **absolute** limit allows a
 fixed difference in the result's units. A **relative** limit scales with
 the magnitude of the exact answer. Skarn returns measurements in binary64,
-the standard double-precision format. The symbol `ε` stands for the gap
-between 1 and the next larger binary64 number, `2⁻⁵² ≈ 2.22 × 10⁻¹⁶`.
+the standard double-precision format. The symbol $\varepsilon$ stands for the gap
+between 1 and the next larger binary64 number, $2^{-52} \approx 2.22 \times 10^{-16}$.
 
 The length unit is the unit of the equatorial radius. If you give the
 radius in miles, linear limits use miles and area limits use square miles.
@@ -31,14 +31,14 @@ WGS84 uses metres and square metres.
 
 | Result | Default maximum numerical error | What an explicit limit controls |
 | --- | --- | --- |
-| `distance`, distance from `inverse` | `16 ε` relative | Distance in the chosen length unit |
-| `length`, `perimeter` | `16 ε` relative to the whole sum | Total length in the same unit |
-| `area`, `signed_area` | `16 ε` relative to the magnitude of the result | Total area in square units |
-| `surface_area` | `16 ε` relative | Uses the default only |
-| `bearing`, bearing from `inverse` | 10⁻¹³ degrees | Degrees around the compass |
-| `walk` | 10⁻¹³ degrees in each coordinate | Surface distance to the exact endpoint in the chosen length unit |
+| `distance`, distance from `inverse` | $16 \varepsilon$ relative | Distance in the chosen length unit |
+| `length`, `perimeter` | $16 \varepsilon$ relative to the whole sum | Total length in the same unit |
+| `area`, `signed_area` | $16 \varepsilon$ relative to the magnitude of the result | Total area in square units |
+| `surface_area` | $16 \varepsilon$ relative | Uses the default only |
+| `bearing`, bearing from `inverse` | $10^{-13}$ degrees | Degrees around the compass |
+| `walk` | $10^{-13}$ degrees in each coordinate | Surface distance to the exact endpoint in the chosen length unit |
 
-For a 1,000 km path, `16 ε` allows about 3.6 nanometres of error.
+For a 1,000 km path, $16 \varepsilon$ allows about 3.6 nanometres of error.
 For an area of one square kilometre it allows about 3.6 billionths of
 a square metre. Exact zeros such as the distance from a point to itself
 and the perimeter of a full region stay zero.
@@ -61,8 +61,8 @@ that request different outputs can finish at different working precisions
 and return slightly different last digits.
 
 **Final rounding matters.** On a sphere with a radius of one metre, a
-quarter turn along the equator is exactly `π/2` metres. The nearest
-binary64 number is about `6.12 × 10⁻¹⁷` metres away from that value.
+quarter turn along the equator is exactly $\pi/2$ metres. The nearest
+binary64 number is about $6.12 \times 10^{-17}$ metres away from that value.
 
 ```python
 from skarn import InsufficientPrecisionError, Point, Spheroid
@@ -84,21 +84,21 @@ this example to check distances, path totals and areas.
 
 ### Enclosing the result
 
-An **enclosure** is a range `[lo, hi]` known to contain the mathematical
+An **enclosure** is a range $[\mathrm{lo}, \mathrm{hi}]$ known to contain the mathematical
 answer. A fast estimate can suggest where to look. The range around the
 estimate determines what Skarn can conclude.
 
-For a proposed rounded result `v`, the largest possible error over the
+For a proposed rounded result $v$, the largest possible error over the
 enclosure is the distance to the farther endpoint.
 
-```text
-error = max(|v − lo|, |hi − v|)
+```math
+\text{error} = \max\bigl(\lvert v - \mathrm{lo}\rvert, \lvert\mathrm{hi} - v\rvert\bigr)
 ```
 
 For an absolute goal, this error must be at most the requested limit.
 For a relative goal, Skarn uses the smallest possible magnitude in the
-interval. For example, if `0 < lo ≤ hi`, the default distance check
-requires `error ≤ 16 ε × lo`. The [interval calculation](../src/numeric/interval.rs)
+interval. For example, if $0 < \mathrm{lo} \le \mathrm{hi}$, the default distance check
+requires $\text{error} \le 16 \varepsilon \times \mathrm{lo}$. The [interval calculation](../src/numeric/interval.rs)
 rounds the possible error upwards and the available allowance downwards.
 
 Some questions require a decision. To establish that one crossing comes
@@ -122,10 +122,10 @@ Skarn tracks several sources of error together.
   left out. This preserves small differences near 0°, 180° and the poles.
 - When **integrating a series**, Skarn bounds the terms beyond the
   last power it uses. For example, the
-  [geodesic integrals](algorithms.md#on-a-spheroid) share a variable `x`
-  with `|x| ≤ q < 1`. Their power coefficients have magnitude at most one.
-  After degree `N`, summing the remaining geometric series bounds the
-  omitted integral by `|Δσ| q^(N+1) / (1 − q)`, where `Δσ` is the angle
+  [geodesic integrals](algorithms.md#on-a-spheroid) share a variable $x$
+  with $|x| \le q < 1$. Their power coefficients have magnitude at most one.
+  After degree $N$, summing the remaining geometric series bounds the
+  omitted integral by $|\Delta\sigma| q^{N+1} / (1 - q)$, where $\Delta\sigma$ is the angle
   travelled on the auxiliary sphere in radians. Short-arc quadrature has
   separate bounds on variation between samples and arithmetic at the
   samples.
@@ -165,9 +165,9 @@ rounding and verification techniques.
 ### Converting to output units
 
 Skarn keeps the equatorial radius as a multiplier and a power of two,
-`a = m × 2ᵉ` with `0.5 ≤ m < 1`. It multiplies a length interval by `m`
-or an area interval by `m²`, applying the power of two at the end. This
-avoids overflowing an intermediate `a²` when the area itself might fit.
+$a = m \times 2^e$ with $0.5 \le m < 1$. It multiplies a length interval by $m$
+or an area interval by $m^2$, applying the power of two at the end. This
+avoids overflowing an intermediate $a^2$ when the area itself might fit.
 
 The [conversion](../src/numeric/mod.rs) brings the rounded output back to
 the scale of the interval for the error check. It scales an absolute
@@ -183,7 +183,7 @@ Earth a tiny distance north of the equator.
 | Destination | `distance` to the nearest metre | `bearing` |
 | --- | ---: | --- |
 | (179.8°, 0°) | 20,000,239 m | Two equally short routes, so the bearing is ambiguous |
-| (179.8°, 10⁻²⁰⁰°) | 20,000,239 m | The tiny shift breaks the symmetry, but Skarn runs out of precision |
+| (179.8°, ${10^{-200}}^\circ$) | 20,000,239 m | The tiny shift breaks the symmetry, but Skarn runs out of precision |
 
 The [distance solver](../src/geodesic/mod.rs) can use a nearby pair of
 points whose shortest distance is easier to establish. The triangle
@@ -200,13 +200,14 @@ returned point. It follows a meridian to the returned latitude, then
 travels east or west along that latitude. The shortest distance can be
 no longer than this route.
 
-Let `δφ` and `δλ` bound the latitude and wrapped longitude differences in
-radians, and let `φ` be the returned latitude. Across the supported range
+Let $\delta\varphi$ and $\delta\lambda$ bound the latitude and wrapped longitude differences in
+radians, and let $\varphi$ be the returned latitude. Across the supported range
 of flattenings, a [conservative upper bound](math.md#requested-accuracy-for-measurements)
-in the same unit as the equatorial radius `a` is
+in the same unit as the equatorial radius $a$ is
 
-```text
-1.05 a (δφ + δλ min(1, π/2 − |φ|)).
+```math
+1.05\,a\left(\delta\varphi + \delta\lambda
+  \min\left(1,\frac{\pi}{2} - \lvert\varphi\rvert\right)\right).
 ```
 
 The longitude term shrinks towards either pole, where all longitudes
@@ -269,21 +270,21 @@ selecting a side and checks the accuracy of the excluded area as well.
 When the magnitude can reach half the surface, it also requires the
 scaled interval endpoints to round to the same number.
 
-Near half the total surface area `S`, three queries have different jobs.
+Near half the total surface area $S$, three queries have different jobs.
 
 - `area` measures the selected side, whether it is smaller or larger.
-- `orientation` reports `"hemisphere"` in a band of `8 ε × (S/2)` on either
+- `orientation` reports `"hemisphere"` in a band of $8 \varepsilon \times (S/2)$ on either
   side of half, about 0.45 m² on WGS84.
 - `signed_area` must determine the smaller side even within that band.
   Skarn can cancel symmetric contributions and compute the difference
-  from `S/2` directly. Only proven equality permits a fixed sign convention
+  from $S/2$ directly. Only proven equality permits a fixed sign convention
   based on the polar integral. Reversal flips the sign. An unresolved
   comparison can cause a precision error regardless of the area limit.
 
 ## Contact and boundaries
 
 The **contact tolerance** defines which points count as touching. For an
-equatorial radius `a`, the tolerance is `τ = 64 ε a`, about 91 nanometres
+equatorial radius $a$, the tolerance is $\tau = 64 \varepsilon a$, about 91 nanometres
 on WGS84. It applies to `point_on_segment`, `segments_intersect`, and the
 boundary check in `contains` and `covers`. A point within this distance of
 a boundary is covered and fails the strict interior test.
@@ -294,17 +295,17 @@ illustrate the effect of moving its southern endpoint.
 
 | Southern endpoint latitude | Gap on WGS84 | `segments_intersect` |
 | --- | ---: | --- |
-| 7 × 10⁻¹³ degrees north | about 77 nm | True |
-| 9 × 10⁻¹³ degrees north | about 100 nm | False |
+| $7 \times 10^{-13}$ degrees north | about 77 nm | True |
+| $9 \times 10^{-13}$ degrees north | about 100 nm | False |
 
 Skarn must still determine on which side of the threshold the gap lies.
 If the distance enclosure straddles the threshold, the test needs more
-precision. Setting `max_error` on a measurement leaves `τ` unchanged.
+precision. Setting `max_error` on a measurement leaves $\tau$ unchanged.
 
 Two places can be close enough to count as touching and still be distinct
 vertices. Path overlap, ring validation and Boolean operations preserve
 that distinction. A narrow gap remains a gap and a shared interval shorter
-than `τ` still counts for `overlaps`.
+than $\tau$ still counts for `overlaps`.
 
 ## Constructed geometries
 

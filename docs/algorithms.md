@@ -23,23 +23,23 @@ for how Skarn decides when an answer is accurate enough to return.
 ## The surface model
 
 Rotating an ellipse about its polar axis gives a spheroid. Its equatorial
-radius is `a`, its polar radius is `b` and its flattening is `f = (a − b)/a`.
+radius is $a$, its polar radius is $b$ and its flattening is $f = (a - b)/a$.
 Earth's WGS84 model is **oblate**, with a shorter polar radius. Negative
 flattening gives a **prolate** model with a longer polar radius. Skarn
-supports `−0.02 ≤ f ≤ 0.02`, including the sphere at `f = 0`.
+supports $-0.02 \le f \le 0.02$, including the sphere at $f = 0$.
 
-At a fixed flattening, changing `a` scales all lengths by the same factor
+At a fixed flattening, changing $a$ scales all lengths by the same factor
 and all areas by its square. The shape of a path in longitude and latitude
-stays the same. Skarn therefore works with lengths in units of `a` and areas
-in units of `a²`. Scaling the result by `a` or `a²` gives the answer in
+stays the same. Skarn therefore works with lengths in units of $a$ and areas
+in units of $a^2$. Scaling the result by $a$ or $a^2$ gives the answer in
 the chosen length unit or its square.
 
 Three angles describe travel on the surface.
 
-- Longitude `λ` locates a meridian, a line running from pole to pole.
-- Geodetic latitude `φ` is the angle the local surface normal (the direction
+- Longitude $\lambda$ locates a meridian, a line running from pole to pole.
+- Geodetic latitude $\varphi$ is the angle the local surface normal (the direction
   straight up) makes with the equatorial plane.
-- Azimuth `α` is the forward bearing, measured clockwise from local north.
+- Azimuth $\alpha$ is the forward bearing, measured clockwise from local north.
   At a pole the supplied longitude sets the reference meridian. For tests
   of position, all longitudes at that pole describe the same point.
 
@@ -54,18 +54,20 @@ curve for the full distance. This is the **direct problem**.
 
 ### On a sphere
 
-Geodesics are great circles cut out by planes through the centre. Let `p`
-be the unit vector from the centre to the starting point and `t` the unit
-tangent in the starting direction. After travelling distance `s` the new
+Geodesics are great circles cut out by planes through the centre. Let $p$
+be the unit vector from the centre to the starting point and $t$ the unit
+tangent in the starting direction. After travelling distance $s$ the new
 position is a rotation in that plane.
 
-```text
-θ = s / a
-q = p cos θ + t sin θ
+```math
+\begin{aligned}
+\theta &= \frac{s}{a} \\
+q &= p \cos\theta + t \sin\theta
+\end{aligned}
 ```
 
 Given both positions, the shorter arc has angle
-`atan2(|p × q|, p · q)`. The two arguments give the sine and cosine of
+$\operatorname{atan2}(|p \times q|, p \cdot q)$. The two arguments give the sine and cosine of
 the angle, so the formula distinguishes points very close together from
 points almost opposite each other. The [sphere calculation](../src/sphere.rs)
 works in the starting point's east and north directions. It uses small
@@ -76,42 +78,44 @@ when the vectors are almost parallel or opposite.
 
 The [auxiliary sphere construction](../CITATIONS.md#geodesics) represents
 the geodesic by a great circle. To use it, Skarn replaces geodetic latitude
-by **reduced latitude** `β`. The bearing at a point is the same on both
+by **reduced latitude** $\beta$. The bearing at a point is the same on both
 curves. Distance and longitude need corrections along the curve.
 
-```text
-β = atan2((1 − f) sin φ, cos φ)
-u = cos β sin α
+```math
+\begin{aligned}
+\beta &= \operatorname{atan2}((1-f)\sin\varphi, \cos\varphi) \\
+u &= \cos\beta \sin\alpha
+\end{aligned}
 ```
 
-The second equation is Clairaut's relation. The value `u` stays constant
-along a geodesic. When `u` is positive, for example, the path continues
+The second equation is Clairaut's relation. The value $u$ stays constant
+along a geodesic. When $u$ is positive, for example, the path continues
 to make eastward progress even as its bearing changes.
 
-Let `σ` measure angle along the great circle from its northbound equator
-crossing, and let `ω` denote longitude on the auxiliary sphere. Write
-`Δ` for the change between two points. The following integrals run between
-their values of `σ`.
+Let $\sigma$ measure angle along the great circle from its northbound equator
+crossing, and let $\omega$ denote longitude on the auxiliary sphere. Write
+$\Delta$ for the change between two points. The following integrals run between
+their values of $\sigma$.
 
-```text
-k² = f(2 − f)(1 − u²) / (1 − f)²
-x  = k² sin² σ                     D = √(1 + x)
-
-I₁ = ∫ D dσ
-I₃ = ∫ (2 − f) / (1 + (1 − f) D) dσ
-J  = ∫ (x / D) dσ
-
-s  = b I₁                         Δλ = Δω − f u I₃
+```math
+\begin{aligned}
+k^2 &= \frac{f(2-f)(1-u^2)}{(1-f)^2} \\
+x &= k^2 \sin^2\sigma, \qquad D = \sqrt{1+x} \\[4pt]
+I_1 &= \int D\,d\sigma \\
+I_3 &= \int \frac{2-f}{1+(1-f)D}\,d\sigma \\
+J &= \int \frac{x}{D}\,d\sigma \\[4pt]
+s &= b I_1, \qquad \Delta\lambda = \Delta\omega - f u I_3
+\end{aligned}
 ```
 
-Here `k²` is a conventional name for a parameter that can be negative
-on a prolate body. `I₁` converts arc angle to distance and `I₃` accounts
-for the longitude drift. `J` helps measure how the endpoint moves when
+Here $k^2$ is a conventional name for a parameter that can be negative
+on a prolate body. $I_1$ converts arc angle to distance and $I_3$ accounts
+for the longitude drift. $J$ helps measure how the endpoint moves when
 the starting bearing changes, which is useful for finding a route to a
 given endpoint.
 
 The [general calculation](../src/geodesic/series.rs) expands the three
-integrands in powers of the same small quantity `x`. It can therefore
+integrands in powers of the same small quantity $x$. It can therefore
 integrate each power once and reuse it in all three sums. These integrals
 of powers are called **moments**. Integration by parts gives each moment
 from the previous one and the endpoints. Skarn caches the coefficients
@@ -119,8 +123,8 @@ on the spheroid and includes a [bound on the omitted terms](precision.md#boundin
 
 ### Turning a distance into an endpoint
 
-Given `s`, Skarn needs the arc angle that makes `I₁ = s/b`. The derivative
-of `I₁` is `D`, which stays positive and close to one. That gives an initial
+Given $s$, Skarn needs the arc angle that makes $I_1 = s/b$. The derivative
+of $I_1$ is $D$, which stays positive and close to one. That gives an initial
 range for the answer. A Newton step corrects a trial angle by dividing the
 distance mismatch by the derivative. If a step leaves the range, Skarn
 bisects it. The remaining mismatch bounds the error in the arc angle.
@@ -167,7 +171,7 @@ shortest routes. Other ties depend on the shape.
   latitudes are equal and opposite and the longitudes are nearly 180°
   apart. Skarn compares the longitude still to go before 180° with
   the maximum half-turn correction. On the equator the transition occurs
-  at `180° × (1 − f)`. On WGS84 a separation of 179.8° is beyond it. Two
+  at $180^\circ \times (1 - f)$. On WGS84 a separation of 179.8° is beyond it. Two
   equally short routes leave the equator, one north and one south.
 - On a **prolate spheroid**, a pair of routes reflected east and west
   can reach the opposite meridian sooner than a route through a pole.
@@ -186,18 +190,18 @@ only when the caller needs distance alone.
 ### Solving for longitude
 
 Skarn reflects westward travel eastward for the solve and restores the
-direction afterwards. For a trial auxiliary separation `t` and target
-separation `L`, the remaining error, or **residual**, is
+direction afterwards. For a trial auxiliary separation $t$ and target
+separation $L$, the remaining error, or **residual**, is
 
-```text
-F(t) = t − f u I₃ − L.
+```math
+F(t) = t - f u I_3 - L.
 ```
 
-Near opposite longitudes the solver works with the gaps to π and
+Near opposite longitudes the solver works with the gaps to $\pi$ and
 reverses the sign of the residual. This keeps small offsets visible.
 A spherical estimate or [Karney's near-antipodal approximation](../CITATIONS.md#geodesics)
 supplies a starting point. The slope for a Newton step is
-`m / (a sin Δσ)`, where `m` is the reduced length. As in a walk, the
+$m / (a \sin \Delta\sigma)$, where $m$ is the reduced length. As in a walk, the
 solver keeps a bracket and can bisect it.
 
 To verify the result, Skarn uses an [interval Newton test](../CITATIONS.md#numerical-methods).
@@ -226,10 +230,10 @@ The trial arc must be at most 0.125 radians, about 800 km on Earth.
 Other checks can send even a very short edge to the general solver.
 
 Moving the endpoint east or west at fixed latitude changes the length
-at a known rate. In units of `a`, the rate per radian of longitude
-is `u`. A trial that overshoots by `F` radians
-therefore gives the corrected estimate `s/a − u F`. The remaining
-error is of second order in `F`. Skarn [bounds that remainder](math.md#accepting-an-inverse-solution)
+at a known rate. In units of $a$, the rate per radian of longitude
+is $u$. A trial that overshoots by $F$ radians
+therefore gives the corrected estimate $s/a - u F$. The remaining
+error is of second order in $F$. Skarn [bounds that remainder](math.md#accepting-an-inverse-solution)
 and separately bounds the change in bearing.
 
 For a short walk, the starting point and direction are already known.
@@ -242,7 +246,7 @@ include allowances for both arithmetic error and variation between samples.
 closing edge and the rims of holes. Skarn can evaluate several short edges
 together on supported processors. Each gets its own error check and can be
 recomputed separately. The [accumulator](../src/geodesic/length.rs) sums
-the lengths in units of `a` and converts the [total](precision.md#lengths-and-perimeters)
+the lengths in units of $a$ and converts the [total](precision.md#lengths-and-perimeters)
 to the chosen length unit once.
 
 ## Finite segments
@@ -255,7 +259,7 @@ use only the finite arcs.
 ### Ruling out pairs
 
 First Skarn checks that each edge is a unique shortest route. For the
-allowed flattenings, a path length below `2.9 a` guarantees uniqueness of
+allowed flattenings, a path length below $2.9 a$ guarantees uniqueness of
 the shortest route between the endpoints. Skarn can often prove that
 bound using a simple path that interpolates latitude and unwrapped
 longitude. Longer candidates need the inverse solver's full check.
@@ -305,10 +309,10 @@ to construct a new crossing point.
 ### Testing proximity
 
 `point_on_segment` also accepts a gap within the
-[contact tolerance](precision.md#contact-and-boundaries) `τ`.
-Suppose a point is distance `d` from the start of an edge. If it is within
-`τ` of a place on that edge, the distance along the edge to that place must
-lie between `d − τ` and `d + τ`. Skarn restricts the search to this short
+[contact tolerance](precision.md#contact-and-boundaries) $\tau$.
+Suppose a point is distance $d$ from the start of an edge. If it is within
+$\tau$ of a place on that edge, the distance along the edge to that place must
+lie between $d - \tau$ and $d + \tau$. Skarn restricts the search to this short
 window, projects onto the tangent there and bounds how far the curve can
 depart from it.
 
@@ -354,14 +358,14 @@ For a region with several rings, Skarn checks how they fit together.
 They may touch at a point if neither passes through the other. They
 cannot cross or share a stretch. For each ring, Skarn counts how many
 other directed interiors contain its boundary away from contacts. These
-counts must all agree on a value `k`. A query point off every boundary
-is outside if it belongs to `k` interiors and inside if it belongs to
-`k + 1`.
+counts must all agree on a value $k$. A query point off every boundary
+is outside if it belongs to $k$ interiors and inside if it belongs to
+$k + 1$.
 
 For example, in a park with a pond cut out, the pond's ring selects
 everything outside the pond. A point in the park on dry land belongs to
 both interiors. Points in the pond or outside the park belong to just
-one. This gives `k = 1` and handles a hole without assuming a particular
+one. This gives $k = 1$ and handles a hole without assuming a particular
 order of rings.
 
 ## Directed area
@@ -380,29 +384,31 @@ of a geodesic on the authalic sphere generally curves away from the great
 circle between its endpoints. Skarn integrates along the image of the
 actual edge.
 
-With `z = sin β`, define the following quantities.
+With $z = \sin \beta$, define the following quantities.
 
-```text
-w(z) = √((1 − f)² + f(2 − f) z²)
-H(z) = ∫₀ᶻ w(t) dt
-S    = 4π a² H(1)
+```math
+\begin{aligned}
+w(z) &= \sqrt{(1-f)^2 + f(2-f)z^2} \\
+H(z) &= \int_0^z w(t)\,dt \\
+S &= 4\pi a^2 H(1)
+\end{aligned}
 ```
 
-Here `a² H(z)` measures the signed area from the equator to this latitude
-per radian of longitude. `S` is the total surface area. Using the North
+Here $a^2 H(z)$ measures the signed area from the equator to this latitude
+per radian of longitude. $S$ is the total surface area. Using the North
 Pole as a reference, a thin strip between an edge and that pole has
-area `a² (H(1) − H(z)) dλ`. Summing the strips around every directed
-boundary gives a directed sum `B`.
+area $a^2 (H(1) - H(z))\,d\lambda$. Summing the strips around every directed
+boundary gives a directed sum $B$. Let $n$ be the number of eastward
+turns minus the number of westward turns.
 
-```text
-B = (number of eastward turns minus westward turns) × S/2
-    − a² Σ ∫ H(z) dλ.
+```math
+B = n\,\frac{S}{2} - a^2 \sum \int H(z)\,d\lambda.
 ```
 
 Skarn counts the turns as integers. On the eastward equator circuit the
-integral vanishes and the turn contributes `S/2`. A small ring crossing
+integral vanishes and the turn contributes $S/2$. A small ring crossing
 the 180° line and coming back has zero net turns. Choosing the South Pole
-instead changes the total by whole multiples of `S` and can reduce
+instead changes the total by whole multiples of $S$ and can reduce
 cancellation for southern rings. A pole on the boundary gets a common
 reference meridian for both incident edges.
 
@@ -413,7 +419,7 @@ of [Danielsen and Karney](../CITATIONS.md#directed-area). Each non-meridional
 edge contributes a term proportional to the change in forward bearing and
 a smooth correction for the spheroid. Skarn computes the change from the
 two tangents before rounding the bearings. It integrates the correction
-as a series of odd powers of `z` along the auxiliary arc. This avoids
+as a series of odd powers of $z$ along the auxiliary arc. This avoids
 dividing by a quantity that vanishes at a pole. A meridian contributes
 only when longitude jumps at a pole.
 
@@ -440,12 +446,12 @@ Several alternatives save work or reduce cancellation.
 
 The [area calculation](../src/area.rs) adds all directed contributions,
 including holes. For a region with a boundary, `area` adds or subtracts
-whole multiples of `S` until the result lies between zero and `S`. Empty
+whole multiples of $S$ until the result lies between zero and $S$. Empty
 and full regions are separate cases. For a single ring, reversal negates
-each contribution, exchanging a selected area `A` with `S − A`.
+each contribution, exchanging a selected area $A$ with $S - A$.
 
-`signed_area` returns `A` when `A < S/2` and
-`A − S` when `A > S/2`. This gives the smaller side with a sign for
+`signed_area` returns $A$ when $A < S/2$ and
+$A - S$ when $A > S/2$. This gives the smaller side with a sign for
 direction. [Nearly equal halves](precision.md#areas-and-nearly-equal-halves)
 require separate decisions for signed area and orientation.
 

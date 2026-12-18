@@ -1,9 +1,11 @@
-"""Build the static Skarn manual with Python 3.10+ and markdown-it-py."""
+"""Build the static Skarn manual with Python 3.10+, markdown-it-py and KaTeX."""
 
+import json
 import re
+import subprocess
 from html import escape
 from pathlib import Path
-from shutil import copyfile
+from shutil import copyfile, copytree, which
 from urllib.parse import urljoin, urlsplit
 
 try:
@@ -15,6 +17,7 @@ except ModuleNotFoundError as error:
 
 DOCS = Path(__file__).resolve().parent
 SITE = DOCS / "site"
+KATEX = DOCS / "node_modules" / "katex"
 REPOSITORY = "https://github.com/fortyninemaps/skarn"
 CHAPTERS = {
     "api": "API",
@@ -74,8 +77,55 @@ def signature(tokens, idx, options, env):
     return f"<code>{code}</code>"
 
 
+def inline_math(state, silent):
+    """Read $...$ before Markdown can interpret TeX escapes or subscripts."""
+    if state.src[state.pos] != "$":
+        return False
+    start = state.pos + 1
+    end = state.src.find("$", start, state.posMax)
+    while end > start and state.src[end - 1] == "\\":
+        end = state.src.find("$", end + 1, state.posMax)
+    if end <= start or state.src[start].isspace() or state.src[end - 1].isspace():
+        return False
+    if not silent:
+        state.push("math_inline", "math", 0).content = state.src[start:end]
+    state.pos = end + 1
+    return True
+
+
+def render_math(path, tokens):
+    """Typeset a chapter in one Node process. Only KaTeX output becomes HTML."""
+    equations = []
+    for token in tokens:
+        if token.type == "fence" and token.info.strip() == "math":
+            equations.append((token, True))
+        elif token.type == "inline":
+            for child in token.children:
+                if child.type == "math_inline":
+                    equations.append((child, False))
+    if not equations:
+        return
+    result = subprocess.run(
+        ["node", "render-math.cjs"],
+        cwd=DOCS,
+        input=json.dumps([(t.content, display) for t, display in equations]),
+        capture_output=True,
+        encoding="utf-8",
+    )
+    if result.returncode:
+        raise SystemExit(f"{path.name}: {result.stderr.strip()}")
+    for (token, display), html in zip(equations, json.loads(result.stdout), strict=True):
+        if display:
+            token.type = "html_block"
+            token.content = f'<div class="equation" tabindex="0">{html}</div>\n'
+        else:
+            token.type = "html_inline"
+            token.content = html
+
+
 def chapter(path):
     md = MarkdownIt("commonmark", {"html": False}).enable("table")
+    md.inline.ruler.before("escape", "math_inline", inline_math)
     tokens = md.parse(path.read_text(encoding="utf-8"))
     title = path.stem.capitalize()
     used = {"top"}
@@ -100,6 +150,7 @@ def chapter(path):
                 if child.type == "link_open":
                     child.attrSet("href", site_link(child.attrGet("href")))
 
+    render_math(path, tokens)
     # Keep wide tables and preformatted examples scrollable by keyboard.
     md.renderer.rules["table_open"] = lambda *_: '<div class="scroll" tabindex="0"><table>\n'
     md.renderer.rules["table_close"] = lambda *_: '</table></div>\n'
@@ -139,6 +190,7 @@ def page(path, navigation):
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>{escape(title)} · Skarn documentation</title>
+  <link rel="stylesheet" href="katex/katex.min.css">
   <link rel="stylesheet" href="style.css">
 </head>
 <body id="top">
@@ -161,12 +213,18 @@ def page(path, navigation):
 
 
 def build():
+    if not which("node") or not KATEX.is_dir():
+        raise SystemExit("Install Node.js and run 'npm ci --prefix docs' from the repository root.")
     sources = {p.stem: p for p in sorted(DOCS.glob("*.md")) if p.is_file()}
     navigation = {s: label for s, label in CHAPTERS.items() if s in sources}
     for stem in sources:
         if stem != "index":
             navigation.setdefault(stem, stem.capitalize())
-    SITE.mkdir(exist_ok=True)
+    assets = SITE / "katex"
+    assets.mkdir(parents=True, exist_ok=True)
+    copyfile(KATEX / "LICENSE", assets / "LICENSE")
+    copyfile(KATEX / "dist/katex.min.css", assets / "katex.min.css")
+    copytree(KATEX / "dist/fonts", assets / "fonts", dirs_exist_ok=True)
     for asset in (DOCS / "style.css", *DOCS.glob("*.svg")):
         copyfile(asset, SITE / asset.name)
     for path in sources.values():
