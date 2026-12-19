@@ -6,6 +6,7 @@ mod length;
 mod line;
 mod local;
 mod series;
+mod short_walk;
 pub(crate) mod topology;
 
 use crate::numeric::{
@@ -510,7 +511,10 @@ impl Measurements<'_> {
             return Ok(start);
         }
         let s = self.spheroid;
-        if let Some(point) = s.local_walk(start, bearing, distance, self.position_error) {
+        if let Some(point) = s
+            .short_walk(start, bearing, distance, self.position_error)
+            .or_else(|| s.local_walk(start, bearing, distance, self.position_error))
+        {
             #[cfg(feature = "bench-counters")]
             {
                 crate::bench_counters::attempt::<f64>(false);

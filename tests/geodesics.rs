@@ -788,3 +788,37 @@ fn inverse_across_the_chord_refinement_threshold() {
         assert_eq!(s.bearing(a, b), Ok(azimuth));
     }
 }
+
+#[test]
+fn walks_near_one_kilometre_round_to_elliptic_integral_endpoints() {
+    // Independent 256-bit elliptic integrals, experiments/bounds/check.py.
+    // Reduce bearings in degrees before converting to radians. In
+    // particular, f64::MAX % 360. is exactly 128 degrees.
+    // The 447 m case is within 0.0001 ulp of a rounding midpoint.
+    let wgs = Spheroid::wgs84().flattening();
+    #[rustfmt::skip]
+    let walks = [
+        (wgs, point(-123., 49.), 85., 500., point(-122.99319271494677, 49.000391652199305)),
+        (wgs, point(-123., 49.), 85., 447., point(-122.99391429221973, 49.00035015609665)),
+        (-0.02, point(16., 75.), 90., 1020.50192, point(16.036081195904828, 74.99999716718551)),
+        (0.02, point(-90., -75.), -765., 1020.50192, point(-90.02456837727951, -74.99361969824629)),
+        (-0.02, point(11., -75.), -225., 1020.5019200000005, point(11.025524238404184, -75.00658473543967)),
+        (0.02, point(130., 75.00000000000001), 12., 1020.50192, point(130.0072310160522, 75.00882395485449)),
+        (0., point(-12., 30.), f64::MAX, 300., point(-11.997547865456934, 29.998340802939136)),
+        (wgs, point(179.997, 49.), 89.99999999999999, 1000., point(-179.9893335317697, 48.99999919064191)),
+    ];
+    for (f, start, bearing, distance, end) in walks {
+        let spheroid = Spheroid::new(6_378_137., f).unwrap();
+        assert_eq!(spheroid.walk(start, bearing, distance), Ok(end));
+    }
+}
+
+#[test]
+fn short_walks_keep_the_same_endpoint_at_extreme_scales() {
+    let start = point(-123., 49.);
+    let end = point(-122.98939990569441, 49.00060969182976);
+    for radius in [f64::from_bits(1 << 34), 6_378_137., 2_f64.powi(1020)] {
+        let spheroid = Spheroid::new(radius, Spheroid::wgs84().flattening()).unwrap();
+        assert_eq!(spheroid.walk(start, 85., radius / 8192.), Ok(end));
+    }
+}

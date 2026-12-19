@@ -23,6 +23,8 @@ and [author's addenda](https://geographiclib.sourceforge.io/geod-addenda.html).
   safeguard in addendum 6. Skarn solves for auxiliary longitude.
   Dividing the ellipsoidal derivative by the corresponding spherical derivative
   gives the slope in this variable.
+- [Walks by coordinate increments](src/geodesic/short_walk.rs) use the
+  line frame and integrands from equations (5)–(14) with two Gauss nodes.
 - Section 6 supplies the area decomposition and pole correction discussed
   below. Skarn uses a separate series expansion and truncation bounds.
 
@@ -119,7 +121,8 @@ Oishi, [Accurate sum and dot product](https://doi.org/10.1137/030601818),
 Algorithms 3.1 and 3.5 give Knuth's TwoSum and TwoProductFMA.
 Skarn uses the residuals in [interval arithmetic](src/numeric/interval.rs),
 [total lengths and perimeters](src/geodesic/length.rs),
-[double-double arithmetic](src/numeric/double.rs) and
+[double-double arithmetic](src/numeric/double.rs),
+[walk endpoints](src/geodesic/short_walk.rs) and
 [error propagation](src/numeric/ball.rs).
 
 **Rump (2010).** Siegfried M. Rump, [Verification methods: Rigorous
@@ -144,12 +147,14 @@ box of two distance parameters.
 **Ziv (1991).** Abraham Ziv, [Fast evaluation of elementary mathematical
 functions with correctly rounded last bit](https://doi.org/10.1145/114697.116813),
 *ACM Transactions on Mathematical Software* 17, 410–423.
-[Short walks](src/geodesic/local.rs) and [constructed crossings](src/geodesic/topology.rs)
+[Walks by increments](src/geodesic/short_walk.rs),
+[short walks](src/geodesic/local.rs) and [constructed crossings](src/geodesic/topology.rs)
 test whether both ends of an enclosure round to the same coordinate.
 Accuracy criteria vary by output.
 
 **DLMF.** NIST, [Digital Library of Mathematical Functions, §3.5(v)](https://dlmf.nist.gov/3.5#v),
 equations (3.5.19)–(3.5.21). The [short-arc quadrature](src/geodesic/local/quadrature.rs)
-uses Gauss–Legendre rules on the unit interval. The remainder formula
-supplies the polynomial norm factor. Skarn bounds derivatives and
-rounding separately for each integrand.
+uses Gauss–Legendre rules on the unit interval.
+[Walks by increments](src/geodesic/short_walk.rs) use two nodes.
+The remainder formula supplies the polynomial norm factor. Skarn bounds
+derivatives and rounding separately for each integrand.
