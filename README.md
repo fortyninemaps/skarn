@@ -5,22 +5,18 @@ and latitude on a curved surface. Skarn finds shortest routes,
 measures paths and areas, tests whether points lie inside boundaries,
 builds buffers and combines regions.
 
-Supply **longitude first, then latitude** in degrees. For Earth, start
-with WGS84, which uses metres and square metres. On a custom spheroid,
-the radius sets the unit of distance. Areas use the square of that unit.
-
 ## Documentation
 
 The [documentation index](docs/index.md) links the four guides.
 
-- The [Python and Rust API](docs/api.md) puts the two languages side by
-  side, with examples, return types and guidance on handling errors.
-- [How Skarn works](docs/algorithms.md) explains how Skarn follows
-  geodesics, finds crossings and measures the area inside a boundary.
-- [Precision and error](docs/precision.md) describes the accuracy of
-  each result, how to set an error limit and what happens near a tie.
-- [Mathematical foundations](docs/math.md) derives the geodesic and
-  area formulas, proves the shortest-path tests and bounds numerical error.
+- [Python and Rust API Guide](docs/api.md) provides a quick overview to the
+  types and operations in Skarn.
+- [Algorithms](docs/algorithms.md) serves as a reference to the underlying
+  algorithms Skarn implements.
+- [Precision and error](docs/precision.md) describes how Skarn thinks about
+  numerical errors and result precision.
+- [Mathematical foundations](docs/math.md) derives the geodesic and area
+  formulae, proves the shortest-path tests and bounds numerical error.
 
 See also the [experiments and implementation notes](ALGO.md)
 and [published algorithms and references](CITATIONS.md).
@@ -34,9 +30,6 @@ python3 -m venv .venv
 source .venv/bin/activate
 python -m pip install .
 ```
-
-The shortest route from 179° east to 179° west on the equator crosses
-the 180° line. The initial bearing is 90° (due east).
 
 ```python
 from skarn import WGS84, Point, Spheroid
@@ -54,9 +47,6 @@ print(round(east.longitude, 6), east.latitude)  # -178.754212 0.0
 sphere = Spheroid.sphere(6_371_000)
 print(round(sphere.distance(start, end), 3))  # 222389.853
 ```
-
-Use `inverse` for both distance and bearing. Reuse a spheroid across
-calls to share precomputed coefficients.
 
 ## Rust
 
@@ -84,118 +74,6 @@ fn main() -> Result<(), skarn::Error> {
     Ok(())
 }
 ```
-
-## Coordinates and bearings
-
-[Points](docs/api.md#spheroids-and-points) store coordinates independently
-of the spheroid. Longitudes wrap to `[-180, 180)`. Latitudes run from
-−90° to 90°. A [bearing](docs/api.md#distances-and-directions) is the
-initial direction clockwise from true north.
-
-Coincident positions give zero distance and zero bearing. When several
-routes tie for shortest, `distance` can still give the common length.
-`bearing` and `inverse` report `skarn.AmbiguousGeodesicError` in Python
-or `Error::AmbiguousGeodesic` in Rust.
-
-**API change.** In Rust, `distance` and `bearing` now return
-`Result<f64, Error>` and `inverse` returns `Result<(f64, f64), Error>`.
-Python returns a number or a pair on success. Both languages use the
-zero convention above in place of the previous optional bearing.
-
-## Line strings and segments
-
-```python
-from skarn import WGS84, LineString, Point
-
-path = LineString([Point(179, 0), Point(-179, 0), Point(-179, 1)])
-print(round(WGS84.length(path), 3))  # 333213.37
-
-a, b = path[:2]
-assert WGS84.point_on_segment(Point(180, 0), a, b)
-assert WGS84.segments_intersect(a, b, Point(180, -1), Point(180, 1))
-
-other = LineString([Point(-178, 0), Point(180, 0)])
-assert WGS84.overlaps(path, other)
-assert WGS84.overlap(path, other) == [LineString([Point(180, 0), b])]
-```
-
-Each [line string](docs/api.md#line-strings-and-segments) follows the
-shortest route between successive points. If several routes tie, insert
-a waypoint along the intended path. A crossing counts as an intersection.
-An overlap requires a shared stretch of positive length.
-
-## Rings
-
-```python
-from skarn import WGS84, Point, Ring
-
-# Cross the antimeridian twice, enclosing a small patch of the Pacific.
-ring = Ring([Point(179, -1), Point(-179, -1), Point(-179, 1), Point(179, 1)])
-WGS84.validate(ring)
-assert WGS84.orientation(ring) == "counterclockwise"
-assert WGS84.contains(ring, Point(180, 0))
-assert WGS84.contains(ring.reversed(), Point(0, 0))
-assert not WGS84.contains(ring, ring[0])
-assert WGS84.covers(ring, ring[0])
-print(WGS84.perimeter(ring), WGS84.area(ring))
-```
-
-A [ring](docs/api.md#rings-and-regions) closes automatically. The interior
-lies to the left in the direction of travel through the vertices. Reversing
-the ring selects the other side. Boundary points satisfy `covers` and
-fail `contains`.
-
-## Buffers and Boolean operations
-
-```python
-from skarn import WGS84, LineString, Point
-
-origin = Point(179, 0)
-disc = WGS84.buffer(origin, radius=500, segments=32)
-route = LineString([origin, Point(-179, 0)])
-corridor = WGS84.buffer(route, radius=1_000)
-with_hole = WGS84.difference(corridor, disc)
-assert len(with_hole.rings) == 2
-assert not WGS84.contains(with_hole, origin)
-assert WGS84.contains(with_hole, Point(180, 0))
-assert WGS84.intersection(with_hole, disc).is_empty
-assert WGS84.union(disc, disc.reversed()).is_full
-```
-
-[Buffers](docs/api.md#buffers) approximate discs and corridors with
-shortest-path edges. Increase `segments` for finer sampling.
-[Combining areas](docs/api.md#combining-areas) returns a `Region` that
-can include holes and separate parts. Keep the same spheroid throughout
-a series of operations.
-
-## Spheroids and accuracy
-
-Skarn accepts spheres and spheroids with flattening from −0.02 to 0.02.
-The [Rust implementation](docs/algorithms.md) checks numerical error for
-the stored inputs and retries with wider arithmetic when necessary.
-GeographicLib is a test-only dependency.
-
-The [default limits](docs/precision.md#default-limits) allow about
-3.6 nanometres of error on a 1,000 km path, regardless of edge count.
-For an unresolved accuracy check, Python raises
-`skarn.InsufficientPrecisionError` and Rust returns
-`Error::InsufficientPrecision`.
-
-### Optional accuracy goals
-
-Set a maximum error on a measurement using [Python keywords or a Rust
-measurement view](docs/api.md#accuracy-goals). For example,
-`WGS84.length(path, max_error=0.10)` sets a ten-centimetre limit on
-the entire path. With a radius in miles, the same limit means a tenth of
-a mile. Limits include rounding of the returned number.
-[Input uncertainty](docs/precision.md) and
-[buffer sampling](docs/precision.md#constructed-geometries) are separate
-sources of error.
-
-When updating Python calls, drop the `_m` and `_m2` suffixes from error
-keywords. Use `max_error` for lengths and areas, `max_distance_error` for
-`inverse` and `max_position_error` for `walk`. Bearing limits still use
-`max_error_deg` and `max_bearing_error_deg`.
 
 ## Development
 
@@ -240,9 +118,3 @@ The [walk benchmarks](benchmarks/results/walks/README.md) use `--with-bounds`
 to compare against the solver before walk normalisation at `02fa29f`.
 The [analytical shortcuts](benchmarks/results/identities/README.md) use
 `--with-walk` to compare point, ring and buffer operations against `9027a4b`.
-
-## Planned operations
-
-- Compute a convex hull from points or line strings
-- [Optimise](ALGO.md#implementation-plan) the Rust kernel and Python calls
-  while preserving the precision checks.
