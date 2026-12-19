@@ -18,6 +18,8 @@ and [author's addenda](https://geographiclib.sourceforge.io/geod-addenda.html).
   and the distance and longitude integrals. Equations (38)–(40) give
   reduced length, geodesic scale and the integral J. Skarn evaluates
   the integrals together using [power moments](src/geodesic/series.rs).
+  [Two-step walks](src/geodesic/local/quadrature.rs) advance height and
+  slope in the same auxiliary frame and add the two sets of integrals.
 - The [inverse solver](src/geodesic/inverse.rs) uses the derivative in
   equation (46), the near-antipodal astroid in §5 and the bracket
   safeguard in addendum 6. Skarn solves for auxiliary longitude.

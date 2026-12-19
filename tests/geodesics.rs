@@ -38,7 +38,8 @@ fn local_inverse_matches_elliptic_integrals_across_scales() {
 #[test]
 fn almost_due_east_across_each_quadrature_threshold() {
     // From (13°, 47°), walk due east on the auxiliary sphere for
-    // (1 ± 0.0001) times each of the four transitions and the arc cap.
+    // (1 ± 0.0001) times each of the four transitions and the old and
+    // new arc caps of 0.125 and 0.17 radians.
     // Round the endpoints, then re-solve with 320-bit elliptic integrals.
     // Small changes in the latitude matter when the north terms cancel.
     let a = point(13., 47.);
@@ -54,6 +55,8 @@ fn almost_due_east_across_each_quadrature_threshold() {
         (0.02, 18.343698960852006, 46.87311397249091, 410694.67668365914, 90.0),
         (-0.02, 23.645216493392944, 46.512685985351794, 804530.6253607617, 90.0),
         (0.02, 23.23346027249765, 46.532591068011534, 789765.7875820973, 89.99999999999999),
+        (-0.02, 27.40410154305505, 46.103246772635586, 1094213.477538345, 89.99999999999999),
+        (0.02, 26.85099349280346, 46.13938680252613, 1074031.5631735353, 90.00000000000001),
     ];
     for (i, (f, x, y, length, bearing)) in pairs.into_iter().enumerate() {
         let s = Spheroid::new(6_378_137., f).unwrap();
@@ -116,6 +119,27 @@ fn short_arcs_match_elliptic_integrals_across_the_date_line_and_near_poles() {
             point(153., -83.),
             471696.00965890253,
             229.41156261654405,
+        ),
+        (
+            wgs,
+            point(179., 47.),
+            point(-177., 55.),
+            932833.3974458893,
+            15.971729970507258,
+        ),
+        (
+            0.02,
+            point(32., -2.),
+            point(32.0001, 7.),
+            962426.9220056101,
+            0.0006605740656470021,
+        ),
+        (
+            -0.02,
+            point(174., -83.),
+            point(-146., -77.),
+            966443.8517758461,
+            70.0876927863271,
         ),
     ] {
         let s = Spheroid::new(6_378_137., f).unwrap();
@@ -214,6 +238,9 @@ fn short_walks_round_both_coordinates_near_the_equator_and_poles() {
         (-0.02, point(0., 0.), 30., 490_000., point(2.2039983059889305, 3.6634321460221297)),
         (wgs, point(0., 0.), 73., 730_000., point(6.273513105015584, 1.9263213463426874)),
         (0.02, point(-4., 3.), 88., 765_000., point(2.8784306200264074, 3.2266230297309995)),
+        (-0.02, point(32., 87.), 2., 900_000., point(-151.13646966802776, 84.75161435922477)),
+        (wgs, point(179., 47.), 63., 1_000_000., point(-168.4118438707217, 50.4241530168507)),
+        (0.02, point(32., -2.), 0.0001, 1_000_000., point(32.000015736058835, 7.351116072599892)),
     ];
     for (f, start, bearing, distance, end) in walks {
         let spheroid = Spheroid::new(6_378_137., f).unwrap();
@@ -222,6 +249,34 @@ fn short_walks_round_both_coordinates_near_the_equator_and_poles() {
         assert_eq!(spheroid.walk(start, bearing, distance), Ok(end));
         #[cfg(feature = "bench-counters")]
         assert_eq!(skarn::bench_counters::take_local(), 1);
+    }
+}
+
+#[test]
+fn regional_walk_at_the_split_and_the_outer_limit() {
+    // WGS84 elliptic integrals at 320 bits on the stored distances.
+    // Test adjacent binary64 distances on both sides of each cut.
+    let s = Spheroid::wgs84();
+    let start = point(27., 43.);
+    for (cut, expected) in [
+        (0.12, point(34.63852521066035, 47.27528067465351)),
+        (0.17, point(38.17629698968407, 48.89057695650353)),
+    ] {
+        let bits = (cut * s.equatorial_radius()).to_bits();
+        for i in [bits - 1, bits, bits + 1] {
+            #[cfg(feature = "bench-counters")]
+            skarn::bench_counters::take_local();
+            let end = s.walk(start, 49., f64::from_bits(i)).unwrap();
+            let local = cut == 0.12 || i <= bits;
+            #[cfg(feature = "bench-counters")]
+            assert_eq!(skarn::bench_counters::take_local(), u64::from(local));
+            if local {
+                assert_eq!(end, expected);
+            } else {
+                assert_close(end.longitude(), 38.176296989684076, 1e-13);
+                assert_close(end.latitude(), expected.latitude(), 1e-13);
+            }
+        }
     }
 }
 
@@ -739,18 +794,23 @@ fn a_symmetric_distance_can_prove_underflow_without_retries() {
 fn a_loose_equatorial_projection_falls_back_to_the_original_pair() {
     let s = Spheroid::wgs84();
     let a = point(0., 0.);
-    let b = point(7.5, 2_f64.powi(-44));
-    // The 6 nm latitude allowance exceeds the 3 nm distance budget.
-    let expected = 834_896.180_949_551_8;
-    #[cfg(feature = "bench-counters")]
-    skarn::bench_counters::take();
-    assert_close(
-        s.distance(a, b).unwrap(),
-        expected,
-        16. * f64::EPSILON * expected,
-    );
-    #[cfg(feature = "bench-counters")]
-    assert_eq!(skarn::bench_counters::take()[4], 1);
+    // The first pair now resolves locally. Beyond the arc cap the 6 nm
+    // latitude allowance still exceeds the 4.2 nm distance budget.
+    for (lon, expected) in [
+        (7.5, 834_896.180_949_551_8),
+        (10.5, 1_168_854.653_329_372_4),
+    ] {
+        let b = point(lon, 2_f64.powi(-44));
+        #[cfg(feature = "bench-counters")]
+        skarn::bench_counters::take();
+        assert_close(
+            s.distance(a, b).unwrap(),
+            expected,
+            16. * f64::EPSILON * expected,
+        );
+        #[cfg(feature = "bench-counters")]
+        assert_eq!(skarn::bench_counters::take()[4], u64::from(lon == 10.5));
+    }
 }
 
 #[test]

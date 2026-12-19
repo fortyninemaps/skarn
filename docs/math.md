@@ -778,7 +778,7 @@ k = I_3'-1 = -\frac{c d}{1+cD} = -\frac{m d}{1+m d}.
 \end{gathered}
 ```
 
-For $\theta \le 1/8$, [Gauss–Legendre quadrature](../src/geodesic/local/quadrature.rs)
+For $\theta \le 0.17$, [Gauss–Legendre quadrature](../src/geodesic/local/quadrature.rs)
 integrates the two corrections $d, k$ for the inverse. Add one to each
 mean and multiply by $\theta$. [Walks](#normalised-walks) first divide each
 integrand by the corresponding initial value. Spheres need neither correction.
@@ -830,16 +830,18 @@ on the unit interval.
 | 2 | 0.0004 | 0.001 |
 | 3 | 0.0115 | 0.00001 |
 | 4 | 0.065 | 0.00000007 |
-| 5 | 0.125 inclusive | 0.00000000051 |
+| 5 | 0.17 inclusive | 0.00000000051 |
 
 Choose the order using an upper bound on the arc. All remainders in
-the table are below $0.01\mu$. At the arc cap the five-node bound is at
-most $2.0 \times 10^{-20}$ in the mean.
+the table are below $0.01\mu$. For five nodes the mean error is at most
+$4.32 \times 10^{-19}$ at the inverse cap of 0.17 and $2.0 \times 10^{-20}$
+at the walk step limit of 0.125.
 
 Enclose tabulated nodes and weights to $10^{-16}$ absolute. At each node
-the leading argument has magnitude below 0.126. Degree 11 sine and
-degree 10 cosine have remainders below $4 \times 10^{-20}$. The nonconstant
-terms inside cosine and sinc sum in absolute value to less than 0.009.
+the leading argument has magnitude below 0.171. Degree 11 sine and
+degree 10 cosine have remainders below $0.171^{13}/13!$ and
+$0.171^{12}/12!$, both below $1.31 \times 10^{-18}$. The nonconstant
+terms inside cosine and sinc sum in absolute value to less than 0.015.
 Allow 20 unit roundoffs times this sum for coefficients, squaring and
 Horner evaluation, then two roundings for the final sum and product.
 Use $5 \times 10^{-16}$ per component plus the argument uncertainty for the
@@ -849,20 +851,23 @@ inverse. For walks retain the dependence of the sine error on the arc.
 
 Inverses evaluate both correction means in binary64. Write $\delta v$ for the
 absolute error about the leading limb of an input $v$, including the
-low limb. Use an upper bound for $K$ throughout. Require
-$R = \delta z_0 + 0.126 \delta r_0 + \delta\theta \le 10^{-6}$. Add the quadrature remainder and the
-following common radius to each computed mean before combining with
-the compensated arc.
+low limb. Use an upper bound for $K$ throughout. For an upper bound
+$a_\theta \le 0.17$ on the arc, set $h = \max(0.126,a_\theta)$.
+Require $R = \delta z_0 + h \delta r_0 + \delta\theta \le 10^{-6}$.
+Add the quadrature remainder and the following common radius to each
+computed mean before combining with the compensated arc.
 
 ```math
 K (32\mu + 2R + \delta c) + \delta({e'}^2)
 ```
 
-* At a node the exact sinusoid has slope at most one. Node rounding
-  and multiplying by the arc cost less than $0.25\mu$ in the argument.
-  At the rounded argument the coefficient of the rate has magnitude
-  below 0.126. By the unit amplitude, the two rotation errors contribute
-  less than $6.4\mu$ together and the rounded dot product less than $2.1\mu$.
+* At a node the exact sinusoid has slope at most one. The largest
+  node is below 0.954. Node rounding and multiplying by the arc cost
+  less than $(0.91+0.954)\mu \times 0.17 < 0.32\mu$ in the argument.
+  The rounded argument has magnitude below $a_\theta$, so the coefficient
+  of the rate has magnitude below $h$. By the unit amplitude, the two
+  rotation errors contribute less than $6.4\mu$ together and the
+  rounded dot product less than $2.1\mu$.
   Thus the height error is at most $R + 9\mu$.
 * The height has magnitude at most $1 + R + 9\mu$ after rounding. Squaring,
   including both rounded products in ${e'}^2 z^2$, gives an error bounded by
@@ -880,8 +885,9 @@ K (32\mu + 2R + \delta c) + \delta({e'}^2)
 
 ### Accepting an inverse solution
 
-For an inverse, exclude poles and differences above 7° latitude or
-40° longitude. Put $W_i = 1 - e^2 \sin^2\varphi_i$. The reduced-latitude formula
+For an inverse, exclude poles. Limit the magnitudes of the leading
+limbs of the latitude and longitude differences to 10° and 40° respectively.
+Put $W_i = 1 - e^2 \sin^2\varphi_i$. The reduced-latitude formula
 gives $\sin(\beta_2-\beta_1) = c \sin(\varphi_2-\varphi_1)/\sqrt{W_1 W_2}$. This preserves the exact
 geodetic latitude difference before evaluating the sine. Reuse the rotation
 for that difference to recover the second latitude by angle addition.
@@ -904,18 +910,25 @@ q = E^2 + N^2, \qquad s = \sqrt q, \qquad p = \frac{\cos\beta_1\, E}{s}.
 ```
 
 Here $E,N$ are the east and north components of the endpoint projected
-onto the starting tangent plane. Use the [small-step polynomials](#trigonometric-series)
-for the latitude difference and for $|t| \le 0.13$.
-For larger longitude steps use the full rotation. Since $|d\beta/d\varphi| < 1.021$,
+onto the starting tangent plane. For both the latitude difference and
+the trial longitude, use the [small-step polynomials](#trigonometric-series)
+up to 0.13 radians in magnitude and the full rotation above that limit.
+Since $|d\beta/d\varphi| < 1.021$, $|\beta_2-\beta_1| < 0.179$ including
+the low limb of the latitude difference. Thus
 $\cos \theta = \cos(\beta_2-\beta_1) - \cos \beta_1 \cos \beta_2 (1-\cos t) > 0.68$.
-Thus $\theta = \arcsin s$. Require $q \le 1/64$ and evaluate $\theta = s (1 + H(q))$,
-keeping the leading sine and final product compensated. In binary64 use
-the terms of $H$ through degree eight, with coefficients
-$a_j = \binom{2j}{j}/(4^j (2j+1))$ starting at $j = 1$. The coefficients
-decrease, so $|H'| \le a_1/(1-q)^2 < 0.18$ and
-$a_9 q^9/(1-q) < 10^{-18}$ bounds the tail. Rounding the coefficients and
-Horner operations costs below $20\mu a_1 q/(1-q) < 10^{-15} q$.
-The integral check still requires $\theta \le 0.125$.
+The principal branch $\theta = \arcsin s$ applies.
+
+Require $q \le 1/32$ and evaluate $\theta = s (1 + H(q))$, keeping the
+leading sine and final product compensated. Use the binary64 polynomial
+with coefficients $a_j = \binom{2j}{j}/(4^j (2j+1))$ from $j = 1$
+through $n = 8$ for $q \le 1/64$ and $n = 10$ otherwise. Select the
+degree from the upper bound on $q$. The coefficients decrease, so
+$|H'| \le a_1/(1-q)^2 < 0.18$. At the respective limits the tail
+$a_{n+1} q^{n+1}/(1-q)$ is below $5.51 \times 10^{-19}$ and
+$2.10 \times 10^{-19}$. Allow $10^{-18}$ in both cases. Rounding the
+coefficients and Horner operations costs below
+$24\mu a_1 q/(1-q) < 10^{-15} q$. The integral check requires
+$\theta \le 0.17$.
 
 The trial ends at longitude difference $\Delta\lambda + F$, where
 $F = g - f p \Delta I_3$. This expression retains the low part of the target
@@ -923,7 +936,9 @@ even for a tiny residual. Let $M = \max |F|$ over the residual interval.
 Apply the [near-side derivative bound](#shortening-the-solves) after
 reflecting westward paths. Require $2M \le 0.01$ and a window of radius
 $2M$ around the trial that excludes zero, except for an exact meridian
-where the root is known. The arc cap keeps $\cos \theta > 2M$.
+where the root is known. Throughout this window $|t| \le 0.81$
+and $\theta \le 0.18$ since the endpoint moves at speed at most one
+on the auxiliary sphere. Thus $\cos\theta > 0$ and $\cos t > 0$.
 The slope exceeds 0.8, so the root is within $1.25 M$ of the trial.
 The vector $(E,N)$ changes at speed at most one. Widen each component
 by $2M$ for the bearing calculation.
@@ -945,18 +960,18 @@ $1/(0.8 \times 7\hat{s}/8)$. Integrating once more gives the corrected length
 $L - p F$ with a remainder at most $M^2/(1.4 \hat{s})$. Widen by $M^2/\hat{s}$
 before scaling and checking the requested accuracy.
 
-The solution is uniquely shortest. The arc anywhere in the window is
-at most 0.135, so the length in units of $a$ is below 0.14. In these
+The solution is uniquely shortest. Since $cD = \sqrt{c^2 + e^2 z^2} < 1.021$,
+the length in units of $a$ is below $1.021 \times 0.18 < 0.19$. In these
 units write the surface as $x^{\mathsf T} A x = 1$, $A = \operatorname{diag}(1,1,c^{-2})$, with
 eigenvalues between 0.96 and 1.05. A geodesic of constant speed at
-most 0.14 on [0, 1] satisfies $x'' = -\lambda_x A x$, where
-$\lambda_x = {x'}^{\mathsf T} A x' / |A x|^2 \le 1.05 \times 0.14^2 / 0.96$. For two such paths
+most 0.19 on [0, 1] satisfies $x'' = -\lambda_x A x$, where
+$\lambda_x = {x'}^{\mathsf T} A x' / |A x|^2 \le 1.05 \times 0.19^2 / 0.96$. For two such paths
 with the same endpoints, $d = x-y$ vanishes at both ends. Integration
 by parts and the two surface equations give
 
 ```math
 \int |d'|^2 = \int \frac{(\lambda_x + \lambda_y)\,d^{\mathsf T} A d}{2}
-  \le 0.023\int |d|^2 \le 0.023\int |d'|^2.
+  \le 0.042\int |d|^2 \le 0.042\int |d'|^2.
 ```
 
 The last inequality follows by integrating $d'$ from zero and applying
@@ -1119,8 +1134,14 @@ check passes the original inputs to the next solver.
 
 ### Normalised walks
 
-For a nonpolar start and $10^{-30} \le \operatorname{distance}/a \le 0.12$, let $N$ now denote
-the norm used to convert the starting latitude to reduced latitude.
+For a nonpolar start, screen the binary64 ratio $\operatorname{distance}/a$
+against $[10^{-30},0.17]$. On a nonspherical body, take one step for
+an estimated ratio up to 0.12 and two equal distance steps above 0.12.
+The step count affects accuracy and cost only. Each trial must satisfy
+the same arc and error bounds.
+
+For each step let $N$ denote the norm used to convert the starting
+latitude to reduced latitude.
 Then $N^2 = \cos^2 \varphi_1 + c^2 \sin^2 \varphi_1$. Since
 $z_0 = c \sin \varphi_1/N$, $N D(0) = 1$ for either sign of flattening.
 Normalise both integrands by the respective initial values. Both corrections now
@@ -1138,8 +1159,9 @@ k(v) = \frac{I_3'(v)}{J_0}-1 = -\frac{q d(v)}{1+q d(v)}.
 \end{gathered}
 ```
 
-Retain the compensated goal $G = N \operatorname{distance}/(ac)$. Use the midpoint
-for a first estimate when the leading limb of $G$ is below 0.0005 and two
+For physical step length $s_{\mathrm{step}}$, retain the compensated goal
+$G = N s_{\mathrm{step}}/(ac)$. Use the midpoint for a first estimate
+when the leading limb of $G$ is below 0.0005 and two
 Gauss nodes otherwise. Treat the resulting trial arc $t$ as an exact
 binary64 number. Require $0 \le t < 0.125$ and choose the quadrature order
 at $t$. Only the residual controls the error of the proposal. On a
@@ -1221,6 +1243,27 @@ this allowance by 1.03 and add $0.013 R^2/(2 \times 0.97^2)$. Thus enclose
 \end{aligned}
 ```
 
+For two steps, let $\theta_1$ be the auxiliary arc at half the requested
+distance. Rotate the initial height and rate by the enclosed first arc.
+The second step starts with
+
+```math
+\begin{gathered}
+z_1 = z_0 \cos\theta_1 + r_0 \sin\theta_1, \qquad
+r_1 = r_0 \cos\theta_1 - z_0 \sin\theta_1, \\
+N_1 = 1 / D(\theta_1) = (1 + {e'}^2 z_1^2)^{-1/2}.
+\end{gathered}
+```
+
+This rotation preserves $z_1^2+r_1^2 \le 1$ and gives the same height
+function with origin shifted by $\theta_1$. The formulas remain valid
+at a pole. Carry the first arc's uncertainty through the rotation and
+normalisation with [ball arithmetic](#arithmetic-and-angles). Check
+the bounds on the new inputs before the second solve. Integrals over
+consecutive arcs add, so sum the two angles and the two $\Delta I_3$
+enclosures before computing the destination. The initial Clairaut
+constant applies to the full drift. No rounded midpoint enters the solve.
+
 For a destination across a pole, measure longitude from
 the opposite meridian. Wrap before rounding. For the default local
 shortcut, require both ends of each coordinate enclosure to round to the
@@ -1236,6 +1279,11 @@ calculation. Each lane has a separate angle reduction, series degree,
 quadrature order, residual and rounding budget. Converting a ball to
 an interval requires finite leading limb, correction and radius. An
 inconclusive lane can be recomputed from the original endpoints.
+
+The [regional area integral](../src/geodesic/local/area/regional.rs)
+also uses the longitude proposal from the inverse solve. The 4°
+coordinate limits and the bounds on trial longitude and squared
+half-chord for area remain independent of the limits for length.
 
 ### Total length and perimeter
 

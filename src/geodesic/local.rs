@@ -273,7 +273,7 @@ fn series<T: Lanes>(x: Ball<T>, n: usize) -> (Ball<T>, Ball<T>) {
     (x * (one + xx * s).widen(err), (one + xx * c).widen(err))
 }
 
-// At quadrature nodes |x| < 0.126. Walks use the tighter sine error
+// At quadrature nodes |x| < 0.171. Walks use the tighter sine error
 // proportional to |x| derived in docs/math.md. Scalar proposals may use
 // this polynomial on a wider range.
 #[cfg_attr(not(debug_assertions), inline(always))]
@@ -307,15 +307,48 @@ fn small_steps<T: Lanes>(x: Ball<T>) -> (Ball<T>, Ball<T>) {
     )
 }
 
+// Apply the same step-size choice to the latitude difference and the
+// trial longitude. In a batch each angle keeps its own error budget.
+#[cfg_attr(not(debug_assertions), inline(always))]
+fn steps<T: Lanes>(
+    mut angle: Ball<T>,
+    rotate: impl Fn(Ball<T>) -> Option<Rotation<T>>,
+) -> Option<(Ball<T>, Ball<T>)> {
+    let bound = angle.upper();
+    angle.value = angle.value.checked(|i| bound.lane(i) <= 0.8)?;
+    by_order(
+        bound,
+        |x| x <= 0.13,
+        #[cfg_attr(not(debug_assertions), inline(always))]
+        |small| {
+            if small {
+                Some(small_steps(angle))
+            } else {
+                let Rotation { sin, cos } = rotate(angle)?;
+                Some((sin, Ball::splat(ONE) - cos))
+            }
+        },
+    )
+}
+
 // The latitude difference and trial longitude screens put the auxiliary
 // arc in the first quadrant. Evaluate asin(s)/s as one plus a correction,
 // retaining the low limb of s even when the correction is tiny.
 #[cfg_attr(not(debug_assertions), inline(always))]
 fn short_arc<T: Lanes>(mut q: Ball<T>) -> Option<(Ball<T>, Ball<T>)> {
     let bound = q.upper();
-    q.value = q.value.checked(|i| bound.lane(i) <= 1. / 64.)?;
+    q.value = q.value.checked(|i| bound.lane(i) <= 1. / 32.)?;
     let s = q.sqrt()?;
-    let mut p = T::splat(6435. / 557056.);
+    // The first omitted term starts at q⁹ or q¹¹ respectively.
+    let mut p = T::from_fn(|i| {
+        const A8: f64 = 6435. / 557056.;
+        if bound.lane(i) <= 1. / 64. {
+            A8
+        } else {
+            let x = q.value.lane(i);
+            A8 + x * (12155. / 1245184. + x * (46189. / 5505024.))
+        }
+    });
     for a in [
         143. / 10240.,
         231. / 13312.,
@@ -378,7 +411,7 @@ impl Input {
         }
         let dl = longitude_delta(a.longitude, b.longitude);
         let dp = longitude_delta(a.latitude, b.latitude);
-        if dl.high.abs() > 40. || dp.high.abs() > 7. {
+        if dl.high.abs() > 40. || dp.high.abs() > 10. {
             return None;
         }
         Some(Self {
@@ -404,15 +437,14 @@ impl Model {
         rotate: impl Fn(Ball<T>) -> Option<Rotation<T>> + Copy,
     ) -> Option<Solution<T>> {
         let b = Ball::splat(self.b);
-        let one = Ball::splat(ONE);
         let dp = Ball::exact(T::from_fn(|i| input(i).dp.high))
             + Ball::exact(T::from_fn(|i| input(i).dp.low));
         let dl = Ball::exact(T::from_fn(|i| input(i).dl.high))
             + Ball::exact(T::from_fn(|i| input(i).dl.low));
 
-        // Reuse the small rotation needed for the exact latitude
+        // Reuse the rotation needed for the exact latitude
         // difference to obtain the second geodetic latitude frame.
-        let (sin, versine) = small_steps(radians(dp)?);
+        let (sin, versine) = steps(radians(dp)?, rotate)?;
         let first = rotate(radians(Ball::exact(T::from_fn(|i| input(i).start)))?)?;
         let second = Rotation {
             sin: first.sin + (first.cos * sin - first.sin * versine),
@@ -433,22 +465,8 @@ impl Model {
                 target.value.lane(i),
             )
         });
-        let mut t = target + Ball::exact(guess);
-        let bound = t.upper();
-        t.value = t.value.checked(|i| bound.lane(i) <= 0.8)?;
-        let (sin, versine) = by_order(
-            bound,
-            |x| x <= 0.13,
-            #[cfg_attr(not(debug_assertions), inline(always))]
-            |small| {
-                if small {
-                    Some(small_steps(t))
-                } else {
-                    let Rotation { sin, cos } = rotate(t)?;
-                    Some((sin, one - cos))
-                }
-            },
-        )?;
+        let t = target + Ball::exact(guess);
+        let (sin, versine) = steps(t, rotate)?;
         let east = q_cos * sin;
         let north = meridian + p.sin * q_cos * versine;
         let (s, arc) = short_arc(east * east + north * north)?;
@@ -487,7 +505,7 @@ impl Spheroid {
         limit: Option<Metres>,
     ) -> Option<Point> {
         let radius = self.equatorial_radius();
-        if !(1e-30..=0.12).contains(&(distance / radius)) || start.latitude.abs() == 90. {
+        if !(1e-30..=0.17).contains(&(distance / radius)) || start.latitude.abs() == 90. {
             return None;
         }
         let (am, ae) = libm::frexp(radius);
@@ -547,7 +565,19 @@ mod tests {
 
     #[test]
     fn short_arc_encloses_the_principal_angle() {
-        for x in [1e-22, 2.4e-8, 0.0004, 0.0115, 0.065, 0.124999999999] {
+        for x in [
+            1e-22,
+            2.4e-8,
+            0.0004,
+            0.0115,
+            0.065,
+            0.124999999999,
+            0.125,
+            0.125000000001,
+            0.15,
+            0.17,
+            0.17677669529663,
+        ] {
             let square = exact(x) * exact(x);
             let (sine, arc) = short_arc(square).unwrap();
             let s = Reference::from(x);
@@ -557,7 +587,19 @@ mod tests {
             assert!(arc.interval().unwrap().encloses(&angle));
         }
         assert!(short_arc(exact(0.)).is_none());
-        assert!(short_arc(exact(1. / 64.).widen(1e-12)).is_none());
+        // Select the longer series when the interval crosses 1/64.
+        let (_, arc) = short_arc(exact(1. / 64.).widen(1e-12)).unwrap();
+        for x in [1. / 64. - 1e-13, 1. / 64. + 1e-13] {
+            let q = Reference::from(x);
+            let s = q.sqrt().unwrap();
+            let c = Reference::from(1.).sub(&q).sqrt().unwrap();
+            assert!(
+                arc.interval()
+                    .unwrap()
+                    .encloses(&crate::numeric::atan2(&s, &c).unwrap())
+            );
+        }
+        assert!(short_arc(exact(1. / 32.).widen(1e-12)).is_none());
     }
 
     #[test]
@@ -580,7 +622,8 @@ mod tests {
     #[test]
     fn rotation_enclosures_cover_series_transitions_and_quadrants() {
         for x in [
-            0., 1e-30, 2.4e-8, 0.000999, 0.001, 0.125, 0.12999, 0.13, 0.7855, 1.58, 3.13, 6.27,
+            0., 1e-30, 2.4e-8, 0.000999, 0.001, 0.125, 0.12999, 0.13, 0.17, 0.171, 0.7855, 1.58,
+            3.13, 6.27,
         ] {
             for x in [x, -x] {
                 let r = rotation(exact(x)).unwrap();
@@ -594,6 +637,11 @@ mod tests {
                     let dc = Reference::from(1.17 * u);
                     assert!(Reference::from(s).widen(&ds).encloses(&angle.sin));
                     assert!(Reference::from(c).widen(&dc).encloses(&angle.cos));
+                } else if x.abs() <= 0.171 {
+                    let (s, c) = small_rotation(x);
+                    let pad = Reference::from(5e-16);
+                    assert!(Reference::from(s).widen(&pad).encloses(&angle.sin));
+                    assert!(Reference::from(c).widen(&pad).encloses(&angle.cos));
                 }
             }
         }
