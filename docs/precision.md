@@ -169,6 +169,12 @@ The correction can be positive or negative. Discarding the correction
 and using $v$ alone would require an error allowance of at least
 $|c|+r$ to cover the same interval.
 
+With a sufficiently large absolute distance or position limit, Skarn
+can try a [single binary64 centre](math.md#explicit-limits-on-short-point-queries)
+on short arcs. The radius includes any discarded correction and a larger
+rounding allowance at each step. An inconclusive bound triggers a new
+calculation with corrections from the original inputs.
+
 For two balls with centres $A$ and $B$ and radii $r$ and $s$, the
 uncertainty inherited from the operands depends on the operation.
 Let $|\delta A| \le r$ and $|\delta B| \le s$ bound the two errors.
@@ -187,7 +193,7 @@ error also scales with the other operand. Expanding the product gives
 Skarn adds an allowance for rounding the correction and computing the
 radius. Division can amplify uncertainty sharply near zero. The short-arc
 calculation requires a positive denominator sufficiently far from zero.
-A failed check triggers a fallback to the general solver. The
+A failed check triggers a retry. The
 [arithmetic bounds](math.md#arithmetic-and-angles) give the allowances
 for each operation.
 

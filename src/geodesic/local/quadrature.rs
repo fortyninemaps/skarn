@@ -1,6 +1,6 @@
 //! Short auxiliary arcs. Integrate the two small corrections to the
 //! distance and longitude means and add the leading arc only once.
-use super::{Ball, Lanes, Model, ONE, by_order, exact, small_rotation};
+use super::{Ball, Lanes, Model, ONE, Scalar, by_order, exact, small_rotation};
 
 // Gauss–Legendre rules on [0,1]. See DLMF §3.5(v), eqs. (3.5.19)–(3.5.21),
 // for the remainder in terms of the monic Legendre polynomial's norm.
@@ -46,6 +46,18 @@ impl Rule {
             Self::Four
         } else {
             Self::Five
+        }
+    }
+
+    // For an explicit limit the quadrature can spend up to 2e-12
+    // radians on either integral. Always charge the actual tail below.
+    fn for_binary64(a: f64) -> Self {
+        if a < 0.001 {
+            Self::One
+        } else if a < 0.03 {
+            Self::Two
+        } else {
+            Self::Three
         }
     }
 
@@ -169,15 +181,59 @@ impl Model {
         Some((theta, initial_drift * advance.widen(0.025 * r2)))
     }
 
+    // A binary64 proposal for I₁(θ) = target. Reuse the inverse integrals
+    // (Karney, 2013, eqs. 7–9) to bound the residual and longitude drift.
+    pub(super) fn binary_walk_arc(
+        &self,
+        z: Scalar<false>,
+        rate: Scalar<false>,
+        norm: Scalar<false>,
+        target: Scalar<false>,
+    ) -> Option<(Scalar<false>, Scalar<false>)> {
+        if self.f.value == 0. {
+            return Some((target, target));
+        }
+
+        let init = target.value * norm.value;
+        if !(0.0..0.125).contains(&init) {
+            return None;
+        }
+        let speed = |v: f64| {
+            let (s, c) = small_rotation(v);
+            let h = z.value * c + rate.value * s;
+            (1. + self.ep2.value * h * h).sqrt()
+        };
+        let t = if init < 0.001 {
+            target.value / speed(init * 0.5)
+        } else {
+            let mean = 0.5 * (speed(init * TWO[0].0) + speed(init * TWO[1].0));
+            init + (target.value - init * mean) / speed(init)
+        };
+        if !(0.0..0.125).contains(&t) {
+            return None;
+        }
+        let trial = Ball::exact(t);
+        let (i1, i3) = self.inverse_integrals(z, rate, trial)?;
+        let residual = i1 - target;
+        let bound = residual.upper();
+
+        // With I₁ as parameter the derivatives of θ and I₃ differ from
+        // one by less than 0.021 and 0.031 globally (docs/math.md).
+        Some((
+            (trial - residual).widen(0.021 * bound),
+            (i3 - residual).widen(0.031 * bound),
+        ))
+    }
+
     // Inverses need a bounded length and direction. A common analytical
     // radius for the two means suffices even with binary64 nodes.
     #[cfg_attr(not(debug_assertions), inline(always))]
-    pub(super) fn inverse_integrals<T: Lanes>(
+    pub(super) fn inverse_integrals<T: Lanes, const C: bool>(
         &self,
-        z: Ball<T>,
-        rate: Ball<T>,
-        mut arc: Ball<T>,
-    ) -> Option<(Ball<T>, Ball<T>)> {
+        z: Ball<T, C>,
+        rate: Ball<T, C>,
+        mut arc: Ball<T, C>,
+    ) -> Option<(Ball<T, C>, Ball<T, C>)> {
         let a = arc.upper();
         // Height error at a node. The coefficient of rate is sin(t θ),
         // and the exact sinusoid has slope at most one.
@@ -196,7 +252,7 @@ impl Model {
         let b = T::splat(self.b.value);
         by_order(
             a,
-            Rule::for_arc,
+            if C { Rule::for_arc } else { Rule::for_binary64 },
             #[cfg_attr(not(debug_assertions), inline(always))]
             |rule| {
                 let (mut u, mut v) = (T::splat(0.), T::splat(0.));
@@ -230,7 +286,7 @@ mod tests {
     type Reference = Interval<Fixed<256>>;
 
     #[test]
-    fn normalised_walk_encloses_the_arc_and_drift_before_coordinate_rounding() {
+    fn walk_integrals_enclose_the_arc_and_drift_before_coordinate_rounding() {
         // Run the general moment recurrence forwards at a known arc,
         // then invert its distance using the short-walk quadrature.
         for (f, latitude, bearing) in [
@@ -252,10 +308,14 @@ mod tests {
             let heading = rotation(radians(exact(bearing)).unwrap()).unwrap();
             let rate = p.cos * heading.cos;
 
-            // All five quadrature orders and both sides of the change
-            // from a midpoint proposal to the two-node proposal.
+            let binary_rotation = |x| rotation::<false>(radians(Ball::exact(x)).unwrap()).unwrap();
+            let (bp, bn) = model.reduced_latitude(binary_rotation(latitude)).unwrap();
+            let br = bp.cos * binary_rotation(bearing).cos;
+
+            // Both sides of the changes in proposal and quadrature order.
             for t in [
-                1e-30, 2.39e-8, 0.000399, 0.000499, 0.000501, 0.01149, 0.06499, 0.117,
+                1e-30, 2.39e-8, 0.000399, 0.000499, 0.000501, 0.000999, 0.001001, 0.01149, 0.02999,
+                0.03001, 0.06499, 0.117, 0.124,
             ] {
                 let arc = Reference::from(t);
                 let angle = Angle::radians(&arc).unwrap();
@@ -265,6 +325,15 @@ mod tests {
                 let target = exact(high) + exact(low);
                 assert!(target.interval().unwrap().encloses(&integrals.i1));
 
+                let (theta, i3) = model
+                    .binary_walk_arc(bp.sin, br, bn, Ball::splat(target))
+                    .unwrap();
+                assert!(theta.interval().unwrap().encloses(&arc), "f={f} t={t}");
+                assert!(
+                    i3.interval().unwrap().encloses(&integrals.i3),
+                    "f={f} t={t}"
+                );
+
                 let (theta, i3) = model.walk_arc(p.sin, rate, norm, target).unwrap();
                 assert!(theta.interval().unwrap().encloses(&arc), "f={f} t={t}");
                 assert!(
@@ -272,6 +341,15 @@ mod tests {
                     "f={f} t={t}"
                 );
             }
+        }
+    }
+
+    #[test]
+    fn binary64_integral_remainders_fit_the_order_selection() {
+        for (limit, n) in [(0.001_f64, 1), (0.03, 2), (0.125, 3)] {
+            let rule = Rule::for_binary64(f64::from_bits(limit.to_bits() - 1));
+            assert_eq!(rule.nodes().len(), n);
+            assert!(limit * rule.tail(limit, 0.042) < 2e-12);
         }
     }
 

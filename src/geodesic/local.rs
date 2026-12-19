@@ -21,20 +21,24 @@ use crate::{Metres, Point, Spheroid};
 
 const ONE: Ball = exact(1.);
 
+// C selects the centre precision throughout a calculation. Only distance
+// and walk with explicit limits can try an uncompensated centre.
+type Scalar<const C: bool> = Ball<f64, C>;
+
 #[derive(Clone, Copy)]
-struct Rotation<T = f64> {
-    sin: Ball<T>,
-    cos: Ball<T>,
+struct Rotation<T = f64, const C: bool = true> {
+    sin: Ball<T, C>,
+    cos: Ball<T, C>,
 }
 
 // Split only where lanes need different polynomial degrees or quadrature
 // rules. A lane always gets the same expression it would evaluate alone.
 #[cfg_attr(not(debug_assertions), inline(always))]
-fn by_order<T: Lanes, O: Copy + Eq>(
+fn by_order<T: Lanes, const C: bool, O: Copy + Eq>(
     limit: T,
     order: impl Fn(f64) -> O,
-    evaluate: impl Fn(O) -> Option<(Ball<T>, Ball<T>)>,
-) -> Option<(Ball<T>, Ball<T>)> {
+    evaluate: impl Fn(O) -> Option<(Ball<T, C>, Ball<T, C>)>,
+) -> Option<(Ball<T, C>, Ball<T, C>)> {
     let rule = |i| order(limit.lane(i));
     let mut result = None;
     for i in 0..T::WIDTH {
@@ -43,7 +47,7 @@ fn by_order<T: Lanes, O: Copy + Eq>(
             continue;
         }
         let (a, b) = evaluate(n)?;
-        let choose = |x: Ball<T>, y: Ball<T>| {
+        let choose = |x: Ball<T, C>, y: Ball<T, C>| {
             Ball::from_fn(|j| if rule(j) == n { x.lane(j) } else { y.lane(j) })
         };
         result = Some(match result {
@@ -55,18 +59,18 @@ fn by_order<T: Lanes, O: Copy + Eq>(
 }
 
 #[cfg_attr(not(debug_assertions), inline(always))]
-fn radians<T: Lanes>(degrees: Ball<T>) -> Option<Ball<T>> {
+fn radians<T: Lanes, const C: bool>(degrees: Ball<T, C>) -> Option<Ball<T, C>> {
     (degrees * Ball::splat(Ball::PI)).div(Ball::splat(exact(180.)))
 }
 
-// Keep a single shared copy of the scalar rotation routine. The packed
-// solver supplies its own instantiation of the same calculation.
-fn rotation(angle: Ball) -> Option<Rotation> {
+// Share scalar rotations at each precision. The packed solver supplies
+// a separate instantiation in the target CPU feature context.
+fn rotation<const C: bool>(angle: Scalar<C>) -> Option<Rotation<f64, C>> {
     rotate(angle)
 }
 
 #[cfg_attr(not(debug_assertions), inline(always))]
-fn rotate<T: Lanes>(angle: Ball<T>) -> Option<Rotation<T>> {
+fn rotate<T: Lanes, const C: bool>(angle: Ball<T, C>) -> Option<Rotation<T, C>> {
     let k = T::from_fn(|i| (angle.value.lane(i) / std::f64::consts::FRAC_PI_2).round());
     let mut x = angle - Ball::exact(k * 0.5) * Ball::splat(Ball::PI);
     let limit = x.upper();
@@ -88,7 +92,7 @@ fn rotate<T: Lanes>(angle: Ball<T>) -> Option<Rotation<T>> {
         #[cfg_attr(not(debug_assertions), inline(always))]
         |n| Some(series(x, n)),
     )?;
-    let component = |sin: Ball<T>, cos: Ball<T>| {
+    let component = |sin: Ball<T, C>, cos: Ball<T, C>| {
         Ball::from_fn(
             #[cfg_attr(not(debug_assertions), inline(always))]
             |i| match (k.lane(i) as i32).rem_euclid(4) {
@@ -108,11 +112,11 @@ fn rotate<T: Lanes>(angle: Ball<T>) -> Option<Rotation<T>> {
 // The library angle is a proposal modulo a turn. Verify the quadrant
 // with a positive dot product and bound atan(t) − t by |t|³.
 #[cfg_attr(not(debug_assertions), inline(always))]
-fn atan2<T: Lanes>(
-    y: Ball<T>,
-    x: Ball<T>,
-    rotate: impl Fn(Ball<T>) -> Option<Rotation<T>>,
-) -> Option<Ball<T>> {
+fn atan2<T: Lanes, const C: bool>(
+    y: Ball<T, C>,
+    x: Ball<T, C>,
+    rotate: impl Fn(Ball<T, C>) -> Option<Rotation<T, C>>,
+) -> Option<Ball<T, C>> {
     let proposal = T::from_fn(|i| y.value.lane(i).atan2(x.value.lane(i)));
     let a = Ball::exact(proposal.checked(|i| proposal.lane(i).abs() <= 3.15)?);
     let Rotation { sin, cos } = rotate(a)?;
@@ -122,8 +126,8 @@ fn atan2<T: Lanes>(
     Some(a + t.widen(bound * bound * bound))
 }
 
-fn degrees(r: Ball) -> Option<Ball> {
-    (r * exact(180.)).div(Ball::PI)
+fn degrees<const C: bool>(r: Scalar<C>) -> Option<Scalar<C>> {
+    (r * Ball::exact(180.)).div(Ball::splat(Ball::PI))
 }
 
 struct Model {
@@ -144,10 +148,10 @@ impl Model {
     }
 
     #[cfg_attr(not(debug_assertions), inline(always))]
-    fn reduced_latitude<T: Lanes>(
+    fn reduced_latitude<T: Lanes, const C: bool>(
         &self,
-        Rotation { sin, cos }: Rotation<T>,
-    ) -> Option<(Rotation<T>, Ball<T>)> {
+        Rotation { sin, cos }: Rotation<T, C>,
+    ) -> Option<(Rotation<T, C>, Ball<T, C>)> {
         let y = Ball::splat(self.b) * sin;
         let norm = (cos * cos + y * y).sqrt()?;
         Some((
@@ -232,7 +236,7 @@ impl Model {
 
 // Factorials through 22! are exactly representable.
 #[cfg_attr(not(debug_assertions), inline(always))]
-fn series<T: Lanes>(x: Ball<T>, n: usize) -> (Ball<T>, Ball<T>) {
+fn series<T: Lanes, const C: bool>(x: Ball<T, C>, n: usize) -> (Ball<T, C>, Ball<T, C>) {
     use std::sync::LazyLock;
     static TERMS: LazyLock<[(Ball, Ball); 11]> = LazyLock::new(|| {
         let mut factorial: f64 = 1.;
@@ -297,7 +301,7 @@ fn corrections<T: Lanes>(y: T) -> (T, T) {
 // For |x| ≤ 0.13 keep the small corrections separate. In particular,
 // the north component needs 1 - cos(x) even for tiny longitude differences.
 #[cfg_attr(not(debug_assertions), inline(always))]
-fn small_steps<T: Lanes>(x: Ball<T>) -> (Ball<T>, Ball<T>) {
+fn small_steps<T: Lanes, const C: bool>(x: Ball<T, C>) -> (Ball<T, C>, Ball<T, C>) {
     let q = x * x;
     let (s, c) = corrections(q.value);
     let error = q.radius() * 0.51 + q.upper() * 2e-15;
@@ -309,9 +313,9 @@ fn small_steps<T: Lanes>(x: Ball<T>) -> (Ball<T>, Ball<T>) {
 
 // The latitude difference and trial longitude screens put the auxiliary
 // arc in the first quadrant. Evaluate asin(s)/s as one plus a correction,
-// retaining the low limb of s even when the correction is tiny.
+// retaining the low limb of s in compensated calculations.
 #[cfg_attr(not(debug_assertions), inline(always))]
-fn short_arc<T: Lanes>(mut q: Ball<T>) -> Option<(Ball<T>, Ball<T>)> {
+fn short_arc<T: Lanes, const C: bool>(mut q: Ball<T, C>) -> Option<(Ball<T, C>, Ball<T, C>)> {
     let bound = q.upper();
     q.value = q.value.checked(|i| bound.lane(i) <= 1. / 64.)?;
     let s = q.sqrt()?;
@@ -333,10 +337,10 @@ fn short_arc<T: Lanes>(mut q: Ball<T>) -> Option<(Ball<T>, Ball<T>)> {
     Some((s, s * ratio))
 }
 
-pub(super) struct Solution<T = f64> {
-    length: Ball<T>,
-    east: Ball<T>,
-    north: Ball<T>,
+pub(super) struct Solution<T = f64, const C: bool = true> {
+    length: Ball<T, C>,
+    east: Ball<T, C>,
+    north: Ball<T, C>,
 }
 
 fn local_arc(length: Ball) -> Option<Interval<f64>> {
@@ -346,13 +350,15 @@ fn local_arc(length: Ball) -> Option<Interval<f64>> {
     length.interval()
 }
 
+impl<const C: bool> Solution<f64, C> {
+    pub fn length(&self, scale: Scale, limit: Option<Metres>) -> Option<f64> {
+        scale.length(&self.length.interval::<Double>()?, limit).ok()
+    }
+}
+
 impl Solution {
     pub fn arc(&self) -> Option<Interval<f64>> {
         local_arc(self.length)
-    }
-
-    pub fn length(&self, scale: Scale, limit: Option<Metres>) -> Option<f64> {
-        scale.length(&self.length.interval::<Double>()?, limit).ok()
     }
 
     pub fn bearing(&self, limit: Option<crate::Degrees>) -> Option<f64> {
@@ -390,6 +396,25 @@ impl Input {
 }
 
 impl Shortest {
+    pub(super) fn local_distance(
+        &self,
+        f: f64,
+        scale: Scale,
+        limit: Option<Metres>,
+    ) -> Option<f64> {
+        if limit.is_some_and(|cap| scale.allows_binary64_centre(cap)) {
+            let input = Input::new(self.start, self.end)?;
+            let model = Model::new(f)?;
+            if let Some(result) = model
+                .solve(|_| input, rotation::<false>)
+                .and_then(|s| s.length(scale, limit))
+            {
+                return Some(result);
+            }
+        }
+        self.local(f)?.length(scale, limit)
+    }
+
     pub(super) fn local(&self, f: f64) -> Option<Solution> {
         let input = Input::new(self.start, self.end)?;
         Model::new(f)?.solve(|_| input, rotation)
@@ -398,11 +423,11 @@ impl Shortest {
 
 impl Model {
     #[cfg_attr(not(debug_assertions), inline(always))]
-    fn solve<T: Lanes>(
+    fn solve<T: Lanes, const C: bool>(
         &self,
         input: impl Fn(usize) -> Input,
-        rotate: impl Fn(Ball<T>) -> Option<Rotation<T>> + Copy,
-    ) -> Option<Solution<T>> {
+        rotate: impl Fn(Ball<T, C>) -> Option<Rotation<T, C>> + Copy,
+    ) -> Option<Solution<T, C>> {
         let b = Ball::splat(self.b);
         let one = Ball::splat(ONE);
         let dp = Ball::exact(T::from_fn(|i| input(i).dp.high))
@@ -494,27 +519,53 @@ impl Spheroid {
         let (dm, de) = libm::frexp(distance);
         let m = Model::new(self.flattening())?;
         let target = exact(libm::scalbn(dm, de - ae)).div(exact(am) * m.b)?;
-        let (p, norm) = m.reduced_latitude(rotation(radians(exact(start.latitude))?)?)?;
-        let heading = rotation(radians(exact(bearing % 360.))?)?;
+        if limit.is_some_and(|cap| Scale::new(radius).allows_binary64_centre(cap)) {
+            if let Some(point) = m.walk(start, bearing, radius, limit, |z, rate, norm| {
+                m.binary_walk_arc(z, rate, norm, Ball::splat(target))
+            }) {
+                return Some(point);
+            }
+        }
+        m.walk(start, bearing, radius, limit, |z, rate, norm| {
+            m.walk_arc(z, rate, norm, target)
+        })
+    }
+}
+
+impl Model {
+    fn walk<const C: bool>(
+        &self,
+        start: Point,
+        bearing: f64,
+        radius: f64,
+        limit: Option<Metres>,
+        integrate: impl FnOnce(Scalar<C>, Scalar<C>, Scalar<C>) -> Option<(Scalar<C>, Scalar<C>)>,
+    ) -> Option<Point> {
+        let (p, norm) = self.reduced_latitude(rotation(radians(Ball::exact(start.latitude))?)?)?;
+        let heading = rotation(radians(Ball::exact(bearing % 360.))?)?;
         let rate = p.cos * heading.cos;
-        let (angle, i3) = m.walk_arc(p.sin, rate, norm, target)?;
+        let (angle, i3) = integrate(p.sin, rate, norm)?;
         let a = rotation(angle)?;
-        let drift = m.f * p.cos * heading.sin * i3;
+        let drift = Ball::splat(self.f) * p.cos * heading.sin * i3;
         let north = heading.cos * a.sin;
         let x = p.cos * a.cos - p.sin * north;
         let y = heading.sin * a.sin;
         let z = p.sin * a.cos + p.cos * north;
-        // Across a pole, measure from the opposite meridian. Carry the
-        // exact offset so a tiny residual survives crossing Greenwich.
+        // Across a pole, measure from the opposite meridian. Include
+        // both parts of the offset to preserve small changes near Greenwich.
         let (meridian, phase) = if x.value < 0. {
             (180., atan2(-y, -x, rotation)?)
         } else {
             (0., atan2(y, x, rotation)?)
         };
         let base = longitude_delta(meridian, start.longitude);
-        let lon = exact(base.high) + exact(base.low) + degrees(phase - drift)?;
-        let lon = lon - exact(360. * (lon.value / 360.).round());
-        let lat = degrees(atan2(z, (x * x + y * y).sqrt()? * m.b, rotation)?)?;
+        let lon = Ball::exact(base.high) + Ball::exact(base.low) + degrees(phase - drift)?;
+        let lon = lon - Ball::exact(360. * (lon.value / 360.).round());
+        let lat = degrees(atan2(
+            z,
+            (x * x + y * y).sqrt()? * Ball::splat(self.b),
+            rotation,
+        )?)?;
         if let Some(limit) = limit {
             return Scale::new(radius)
                 .position(
@@ -526,7 +577,7 @@ impl Spheroid {
         }
         // Ziv's rounding test (1991). Both endpoints must give the same
         // binary64 coordinate for this shortcut to succeed.
-        let output = |value: Ball| {
+        let output = |value: Scalar<C>| {
             let range = value.interval::<Double>()?;
             let (a, b) = range.scaled_endpoints(0);
             if a != b {
@@ -544,6 +595,38 @@ mod tests {
     use crate::numeric::{Angle, Fixed, Interval};
 
     type Reference = Interval<Fixed<256>>;
+
+    #[test]
+    fn binary64_length_encloses_the_general_solver_before_scaling() {
+        let point = |x, y| Point::new(x, y).unwrap();
+        for f in [-0.02, 0., Spheroid::wgs84().flattening(), 0.02] {
+            let model = Model::new(f).unwrap();
+            let reference = crate::geodesic::Model::<Fixed<256>>::new(f);
+            for (a, b) in [
+                (point(-123., 49.), point(-122.999, 49.001)),
+                (point(15., -3.), point(15., -3.01)),
+                (point(179.1, 0.), point(-179.3, 0.)),
+                (point(-179., -81.), point(153., -83.)),
+                (point(35., 47.), point(44., 46.65)),
+            ] {
+                let input = Input::new(a, b).unwrap();
+                let result = model.solve(|_| input, rotation::<false>).unwrap();
+                let scale = Scale::new(6_378_137.);
+                let cap = Metres::new(0.1).unwrap();
+                assert!(result.length(scale, Some(cap)).is_some());
+                let path = Shortest { start: a, end: b };
+                let crate::geodesic::Inverse::Unique { length, .. } =
+                    path.solve(&reference).unwrap()
+                else {
+                    panic!("non-unique short arc");
+                };
+                assert!(
+                    result.length.interval().unwrap().encloses(&length),
+                    "f={f} {a:?} {b:?}"
+                );
+            }
+        }
+    }
 
     #[test]
     fn short_arc_encloses_the_principal_angle() {
@@ -587,6 +670,9 @@ mod tests {
                 let angle = Angle::radians(&Reference::from(x)).unwrap();
                 assert!(r.sin.interval().unwrap().encloses(&angle.sin));
                 assert!(r.cos.interval().unwrap().encloses(&angle.cos));
+                let binary = rotation::<false>(Ball::exact(x)).unwrap();
+                assert!(binary.sin.interval().unwrap().encloses(&angle.sin));
+                assert!(binary.cos.interval().unwrap().encloses(&angle.cos));
                 if x.abs() <= 0.125 {
                     let (s, c) = small_rotation(x);
                     let u = f64::EPSILON * 0.5;

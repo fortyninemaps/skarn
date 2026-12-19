@@ -128,6 +128,12 @@ impl Scale {
         Self { mantissa, exponent }
     }
 
+    // Screen out requests unlikely to benefit from an uncompensated
+    // centre. The complete scaled interval still has to pass the limit.
+    pub(crate) fn allows_binary64_centre(self, limit: Metres) -> bool {
+        scaled_limit(limit.get(), self.exponent) >= self.mantissa * 1e-11
+    }
+
     pub(crate) fn arc<T: Endpoint>(self, distance: f64) -> Attempt<Interval<T>> {
         let (mantissa, exponent) = libm::frexp(distance);
         let shift = exponent - self.exponent;

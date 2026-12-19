@@ -297,7 +297,7 @@ impl Problem for Distance {
     type Output = f64;
 
     fn local(&self, f: f64, scale: Scale) -> Option<Self::Output> {
-        self.0.local(f)?.length(scale, self.1)
+        self.0.local_distance(f, scale, self.1)
     }
 
     fn evaluate<T: Endpoint>(&self, model: &Model<T>, scale: Scale) -> Attempt<f64> {

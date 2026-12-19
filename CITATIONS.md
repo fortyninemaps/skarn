@@ -16,8 +16,10 @@ and [author's addenda](https://geographiclib.sourceforge.io/geod-addenda.html).
 
 - Equations (5)–(14) define the [line frame](src/geodesic/line.rs)
   and the distance and longitude integrals. Equations (38)–(40) give
-  reduced length, geodesic scale and the integral J. Skarn evaluates
-  the integrals together using [power moments](src/geodesic/series.rs).
+  reduced length, geodesic scale and the integral J. The general solver
+  evaluates the integrals together using [power moments](src/geodesic/series.rs).
+  The [short-arc solver](src/geodesic/local/quadrature.rs) uses I₁ and
+  I₃ to bound the arc and longitude drift of a walk.
 - The [inverse solver](src/geodesic/inverse.rs) uses the derivative in
   equation (46), the near-antipodal astroid in §5 and the bracket
   safeguard in addendum 6. Skarn solves for auxiliary longitude.

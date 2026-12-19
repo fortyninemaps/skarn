@@ -23,7 +23,7 @@ pub(crate) fn attempt<T: crate::numeric::Endpoint>(first_retry: bool) {
 
 /// Total solves, retries at double-double, 128 and 256 bits, then solves
 /// that needed at least one retry. The first pass includes local solves
-/// with a compensated centre and binary64 radius.
+/// with a binary64 or compensated centre and binary64 radius.
 pub fn take() -> [u64; 5] {
     COUNTS.replace([0; 5])
 }
