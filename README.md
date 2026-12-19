@@ -118,3 +118,11 @@ The [walk benchmarks](benchmarks/results/walks/README.md) use `--with-bounds`
 to compare against the solver before walk normalisation at `02fa29f`.
 The [analytical shortcuts](benchmarks/results/identities/README.md) use
 `--with-walk` to compare point, ring and buffer operations against `9027a4b`.
+
+### LLM Use
+
+Skarn has been developed from the outset with heavy assistance from automated
+programming tools (i.e. AI agents). I understand how this is may be
+objectionable to some users, which I why I document this explicitly. My
+perspective on this is that Skarn is a tool not art, and I've used methods
+currently available to make Skarn work correctly and efficiently.
