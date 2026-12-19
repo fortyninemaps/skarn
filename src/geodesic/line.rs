@@ -4,7 +4,7 @@ use super::{
     Problem, WalkOutput, WithHeading,
     series::{Integrals, Model},
 };
-use crate::numeric::{Angle, Attempt, Endpoint, Failure, Interval as I, Scale, atan2_degrees};
+use crate::numeric::{Angle, Attempt, Endpoint, Failure, Interval as I, Scale, Trig};
 use crate::{Error, Point, Spheroid};
 
 pub(super) struct Line<'a, T> {
@@ -139,6 +139,10 @@ impl<'a, T: Endpoint> Line<'a, T> {
     }
 
     pub(super) fn advance(&self, distance: &I<T>) -> Attempt<(Angle<T>, I<T>)> {
+        self.advance_with(distance, Trig::Interval)
+    }
+
+    fn advance_with(&self, distance: &I<T>, trig: Trig) -> Attempt<(Angle<T>, I<T>)> {
         let mut target = distance.div(&self.model.b)?;
         let mut secular = I::from(0.);
         if target.midpoint() > std::f64::consts::TAU {
@@ -164,7 +168,7 @@ impl<'a, T: Endpoint> Line<'a, T> {
         }
         let mut bracket = target.widen(&radius);
         for _ in 0..12 {
-            let angle = Angle::radians(&x)?;
+            let angle = trig.radians(&x)?;
             let path = self.path(&x, &angle)?;
             let residual = path.integrals.i1.sub(&target);
             bracket = x.widen(&residual.abs().times(1.04));
@@ -177,7 +181,7 @@ impl<'a, T: Endpoint> Line<'a, T> {
                 // directly from the certified arc error.
                 let i3 = path.integrals.i3.widen(&residual.abs().times(1.08));
                 let drift = self.model.f.mul(&self.sin_alpha0).mul(&secular.add(&i3));
-                return Ok((Angle::radians(&bracket)?, drift));
+                return Ok((trig.radians(&bracket)?, drift));
             }
             let next = x.sub(&residual.div(&path.d2)?).center();
             x = if lo.below(&next) && next.below(&hi) {
@@ -186,7 +190,7 @@ impl<'a, T: Endpoint> Line<'a, T> {
                 lo.add(&hi).over(2).center()
             };
         }
-        let angle = Angle::radians(&bracket)?;
+        let angle = trig.radians(&bracket)?;
         let path = self.path(&bracket, &angle)?;
         let drift = self
             .model
@@ -210,6 +214,7 @@ impl Spheroid {
             self.solve(Sample {
                 spheroid: self,
                 line: Direct {
+                    trig: Trig::Interval,
                     start: origin,
                     bearing,
                     distance: radius,
@@ -344,6 +349,7 @@ pub(super) struct Direct<O = WithHeading> {
     pub bearing: f64,
     pub distance: f64,
     pub output: O,
+    pub trig: Trig,
 }
 
 impl<O: WalkOutput> Problem for Direct<O> {
@@ -351,28 +357,30 @@ impl<O: WalkOutput> Problem for Direct<O> {
     type Output = O::Output;
     fn evaluate<T: Endpoint>(&self, model: &Model<T>, scale: Scale) -> Attempt<Self::Output> {
         let distance = scale.arc::<T>(self.distance)?;
-        let (beta, _) = model.reduced_latitude(self.start.latitude)?;
-        let az = Angle::degrees(self.bearing)?;
+        let (beta, _) = model.reduce(self.trig.degrees(self.start.latitude)?)?;
+        let az = self.trig.degrees(self.bearing)?;
         let line = Line::new(model, &beta, &az)?;
-        let (arc, drift) = line.advance(&distance)?;
+        let (arc, drift) = line.advance_with(&distance, self.trig)?;
         let north = az.cos.mul(&arc.sin);
         let x = beta.cos.mul(&arc.cos).sub(&beta.sin.mul(&north));
         let y = az.sin.mul(&arc.sin);
         let z = beta.sin.mul(&arc.cos).add(&beta.cos.mul(&north));
-        let lon = atan2_degrees(&y, &x)?
+        let lon = self
+            .trig
+            .atan2_degrees(&y, &x)?
             .add(&I::from(self.start.longitude))
             .sub(&drift.times(180.).div(&I::pi())?);
         let turns = (lon.midpoint() / 360.).round();
         let longitude = lon.sub(&I::from(360. * turns));
         let horizontal = x.square().add(&y.square()).sqrt()?.mul(&model.b);
-        let latitude = atan2_degrees(&z, &horizontal)?;
+        let latitude = self.trig.atan2_degrees(&z, &horizontal)?;
         self.output.finish(scale, longitude, latitude, || {
             let tangent = beta
                 .cos
                 .mul(&az.cos)
                 .mul(&arc.cos)
                 .sub(&beta.sin.mul(&arc.sin));
-            atan2_degrees(&line.sin_alpha0, &tangent)
+            self.trig.atan2_degrees(&line.sin_alpha0, &tangent)
         })
     }
 }

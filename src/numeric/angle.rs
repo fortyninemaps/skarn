@@ -1,6 +1,7 @@
 //! Quadrant reduction precedes conversion to radians. Trigonometric
-//! enclosures use series with explicit remainders, never a libm estimate.
+//! enclosures include explicit remainders, even for a library proposal.
 use super::interval::two_sum;
+use super::rotation;
 use super::{Attempt, Endpoint, Failure, Interval};
 
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -44,22 +45,52 @@ pub(crate) struct Angle<T> {
 
 impl<T: Endpoint> Angle<T> {
     pub(crate) fn degrees(value: f64) -> Attempt<Self> {
-        Self::difference(Degrees {
+        Trig::Interval.degrees(value)
+    }
+
+    pub(crate) fn difference(value: Degrees) -> Attempt<Self> {
+        Trig::Interval.difference(value)
+    }
+
+    pub(crate) fn radians(value: &Interval<T>) -> Attempt<Self> {
+        Trig::Interval.radians(value)
+    }
+}
+
+// A different valid coordinate rounding can change the shape of a buffer.
+// Keep interval series for geometric constructions. Point measurements
+// can first try a compensated centre with a bounded radius.
+#[derive(Clone, Copy)]
+pub(crate) enum Trig {
+    Interval,
+    Compensated,
+}
+
+impl Trig {
+    fn compensated<R>(self, f: impl FnOnce() -> Option<R>) -> Option<R> {
+        match self {
+            Self::Interval => None,
+            Self::Compensated => f(),
+        }
+    }
+
+    pub(crate) fn degrees<T: Endpoint>(self, value: f64) -> Attempt<Angle<T>> {
+        self.difference(Degrees {
             high: value % 360.0,
             low: 0.0,
         })
     }
 
-    pub(crate) fn difference(value: Degrees) -> Attempt<Self> {
+    pub(crate) fn difference<T: Endpoint>(self, value: Degrees) -> Attempt<Angle<T>> {
         let quadrant = (value.high / 90.0).round();
         let residual = Degrees {
             high: value.high - 90.0 * quadrant,
             low: value.low,
         };
-        Self::reduced(&residual.radians(), quadrant as i64)
+        self.reduced(&residual.radians(), quadrant as i64)
     }
 
-    pub(crate) fn radians(value: &Interval<T>) -> Attempt<Self> {
+    pub(crate) fn radians<T: Endpoint>(self, value: &Interval<T>) -> Attempt<Angle<T>> {
         let quadrant = (value.midpoint() / std::f64::consts::FRAC_PI_2).round();
         let pi = Interval::pi();
         let residual = |q| value.sub(&pi.times(0.5 * q));
@@ -68,21 +99,23 @@ impl<T: Endpoint> Angle<T> {
         // integer at every precision. If the series rejects the residual,
         // try one neighbour from the original interval to avoid carrying
         // over the rounding error of the first subtraction.
-        let neighbour = match Self::reduced(&x, quadrant as i64) {
+        let neighbour = match self.reduced(&x, quadrant as i64) {
             Err(Failure::Retry(_)) if x.positive() => quadrant + 1.,
             Err(Failure::Retry(_)) if x.negative() => quadrant - 1.,
             result => return result,
         };
-        Self::reduced(&residual(neighbour), neighbour as i64)
+        self.reduced(&residual(neighbour), neighbour as i64)
     }
 
-    fn reduced(x: &Interval<T>, quadrant: i64) -> Attempt<Self> {
+    fn reduced<T: Endpoint>(self, x: &Interval<T>, quadrant: i64) -> Attempt<Angle<T>> {
         if !x.abs().below(&Interval::from(0.8)) {
             return Err(Failure::Retry("angular range reduction"));
         }
         let one = Interval::from(1.0);
         let (sin, cos) = if x.is_zero() {
             (Interval::from(0.0), one)
+        } else if let Some(pair) = self.compensated(|| rotation::sin_cos(x)) {
+            pair
         } else {
             let n = circular_order(T::BITS, reduction(x, 0));
             let square = x.square();
@@ -102,14 +135,18 @@ impl<T: Endpoint> Angle<T> {
             2 => (sin.neg(), cos.neg()),
             _ => (cos.neg(), sin),
         };
-        Ok(Self { sin, cos })
+        Ok(Angle { sin, cos })
     }
 }
 
 /// Rotate by a multiple of 45° so that atan only needs a small argument.
 /// Midpoints choose a candidate octant. The positive denominator and
 /// series domain are checked over the full interval.
-fn octant<T: Endpoint>(y: &Interval<T>, x: &Interval<T>) -> Attempt<(f64, Interval<T>)> {
+fn octant<T: Endpoint>(
+    trig: Trig,
+    y: &Interval<T>,
+    x: &Interval<T>,
+) -> Attempt<(f64, Interval<T>)> {
     let (a, b) = (x.midpoint().abs(), y.midpoint().abs());
     let (k, ratio) = if b < 0.42 * a {
         if x.positive() {
@@ -135,17 +172,35 @@ fn octant<T: Endpoint>(y: &Interval<T>, x: &Interval<T>) -> Attempt<(f64, Interv
         };
         (k, v.sub(&u).div(&v.add(&u))?)
     };
-    Ok((k, atan(&ratio)?))
+    Ok((k, atan(trig, &ratio)?))
 }
 
 pub(crate) fn atan2<T: Endpoint>(y: &Interval<T>, x: &Interval<T>) -> Attempt<Interval<T>> {
-    let (k, delta) = octant(y, x)?;
-    Ok(Interval::pi().times(k * 0.25).add(&delta))
+    Trig::Interval.atan2(y, x)
 }
 
 pub(crate) fn atan2_degrees<T: Endpoint>(y: &Interval<T>, x: &Interval<T>) -> Attempt<Interval<T>> {
-    let (k, delta) = octant(y, x)?;
-    Ok(Interval::from(45.0 * k).add(&delta.times(180.0).div(&Interval::pi())?))
+    Trig::Interval.atan2_degrees(y, x)
+}
+
+impl Trig {
+    pub(crate) fn atan2<T: Endpoint>(
+        self,
+        y: &Interval<T>,
+        x: &Interval<T>,
+    ) -> Attempt<Interval<T>> {
+        let (k, delta) = octant(self, y, x)?;
+        Ok(Interval::pi().times(k * 0.25).add(&delta))
+    }
+
+    pub(crate) fn atan2_degrees<T: Endpoint>(
+        self,
+        y: &Interval<T>,
+        x: &Interval<T>,
+    ) -> Attempt<Interval<T>> {
+        let (k, delta) = octant(self, y, x)?;
+        Ok(Interval::from(45.0 * k).add(&delta.times(180.0).div(&Interval::pi())?))
+    }
 }
 
 // The first omitted cosine term bounds both tails. For |x| < 2^-k
@@ -174,12 +229,15 @@ fn reduction<T: Endpoint>(x: &Interval<T>, minimum: usize) -> usize {
     minimum
 }
 
-fn atan<T: Endpoint>(t: &Interval<T>) -> Attempt<Interval<T>> {
+fn atan<T: Endpoint>(trig: Trig, t: &Interval<T>) -> Attempt<Interval<T>> {
     if t.is_zero() {
         return Ok(Interval::from(0.0));
     }
     if !t.abs().below(&Interval::from(0.5)) {
         return Err(Failure::Retry("azimuth range reduction"));
+    }
+    if let Some(angle) = trig.compensated(|| rotation::atan(t)) {
+        return Ok(angle);
     }
     let one = Interval::from(1.0);
     let square = t.square();

@@ -13,7 +13,7 @@ use quadrature::Rule;
 use super::{Shortest, length::EDGE_TARGET};
 use crate::numeric::{
     Degrees, Double, Interval, Scale,
-    ball::{Ball, exact},
+    ball::{Ball, by_order, exact},
     lanes::Lanes,
     longitude_delta, rounded_angle, rounded_bearing,
 };
@@ -31,33 +31,6 @@ struct Rotation<T = f64, const C: bool = true> {
     cos: Ball<T, C>,
 }
 
-// Split only where lanes need different polynomial degrees or quadrature
-// rules. A lane always gets the same expression it would evaluate alone.
-#[cfg_attr(not(debug_assertions), inline(always))]
-fn by_order<T: Lanes, const C: bool, O: Copy + Eq>(
-    limit: T,
-    order: impl Fn(f64) -> O,
-    evaluate: impl Fn(O) -> Option<(Ball<T, C>, Ball<T, C>)>,
-) -> Option<(Ball<T, C>, Ball<T, C>)> {
-    let rule = |i| order(limit.lane(i));
-    let mut result = None;
-    for i in 0..T::WIDTH {
-        let n = rule(i);
-        if (0..i).any(|j| rule(j) == n) {
-            continue;
-        }
-        let (a, b) = evaluate(n)?;
-        let choose = |x: Ball<T, C>, y: Ball<T, C>| {
-            Ball::from_fn(|j| if rule(j) == n { x.lane(j) } else { y.lane(j) })
-        };
-        result = Some(match result {
-            None => (a, b),
-            Some((c, d)) => (choose(a, c), choose(b, d)),
-        });
-    }
-    result
-}
-
 #[cfg_attr(not(debug_assertions), inline(always))]
 fn radians<T: Lanes, const C: bool>(degrees: Ball<T, C>) -> Option<Ball<T, C>> {
     (degrees * Ball::splat(Ball::PI)).div(Ball::splat(exact(180.)))
@@ -73,25 +46,10 @@ fn rotation<const C: bool>(angle: Scalar<C>) -> Option<Rotation<f64, C>> {
 fn rotate<T: Lanes, const C: bool>(angle: Ball<T, C>) -> Option<Rotation<T, C>> {
     let k = T::from_fn(|i| (angle.value.lane(i) / std::f64::consts::FRAC_PI_2).round());
     let mut x = angle - Ball::exact(k * 0.5) * Ball::splat(Ball::PI);
-    let limit = x.upper();
     x.value = x
         .value
-        .checked(|i| (-7.0..7.0).contains(&angle.value.lane(i)) && limit.lane(i) < 0.8)?;
-    let degree = |x| {
-        if x < 0.001 {
-            3
-        } else if x < 0.13 {
-            7
-        } else {
-            11
-        }
-    };
-    let (sin, cos) = by_order(
-        limit,
-        degree,
-        #[cfg_attr(not(debug_assertions), inline(always))]
-        |n| Some(series(x, n)),
-    )?;
+        .checked(|i| (-7.0..7.0).contains(&angle.value.lane(i)))?;
+    let (sin, cos) = x.sin_cos()?;
     let component = |sin: Ball<T, C>, cos: Ball<T, C>| {
         Ball::from_fn(
             #[cfg_attr(not(debug_assertions), inline(always))]
@@ -232,49 +190,6 @@ impl Model {
         let v = e2 * b;
         guess + (v * sin * mean - guess) / (1. - v * (cos * mean + 0.5 * b * sin * sin * slope))
     }
-}
-
-// Factorials through 22! are exactly representable.
-#[cfg_attr(not(debug_assertions), inline(always))]
-fn series<T: Lanes, const C: bool>(x: Ball<T, C>, n: usize) -> (Ball<T, C>, Ball<T, C>) {
-    use std::sync::LazyLock;
-    static TERMS: LazyLock<[(Ball, Ball); 11]> = LazyLock::new(|| {
-        let mut factorial: f64 = 1.;
-        std::array::from_fn(|i| {
-            let j = 2. * (i + 1) as f64;
-            factorial *= -(j - 1.) * j;
-            let c = exact(factorial.signum())
-                .div(exact(factorial.abs()))
-                .unwrap();
-            (c.div(exact(j + 1.)).unwrap(), c)
-        })
-    });
-    let xx = x * x;
-    let terms = &TERMS[..n];
-    let full = if n == 11 {
-        4
-    } else if n == 7 {
-        2
-    } else {
-        1
-    };
-    // Bound the small high-order polynomial in binary64. Its leading
-    // cosine coefficient bounds both derivatives on |xx| ≤ 1.
-    let (mut u, mut v) = (T::splat(0.), T::splat(0.));
-    for &(a, b) in terms[full..].iter().rev() {
-        u = T::splat(a.value) + xx.value * u;
-        v = T::splat(b.value) + xx.value * v;
-    }
-    let magnitude = terms[full].1.upper();
-    let padding = (xx.radius() + 1e-14) * magnitude;
-    let (mut s, mut c) = (Ball::exact(u).widen(padding), Ball::exact(v).widen(padding));
-    for &(a, b) in terms[..full].iter().rev() {
-        s = Ball::splat(a) + xx * s;
-        c = Ball::splat(b) + xx * c;
-    }
-    let err = T::splat(1e-24);
-    let one = Ball::splat(ONE);
-    (x * (one + xx * s).widen(err), (one + xx * c).widen(err))
 }
 
 // At quadrature nodes |x| < 0.171. Walks use the tighter sine error

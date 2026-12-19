@@ -20,6 +20,33 @@ pub(crate) const fn exact(value: f64) -> Ball {
     }
 }
 
+// Split only where lanes need different polynomial degrees or quadrature
+// rules. A lane always gets the same expression it would evaluate alone.
+#[cfg_attr(not(debug_assertions), inline(always))]
+pub(crate) fn by_order<T: Lanes, const C: bool, O: Copy + Eq>(
+    limit: T,
+    order: impl Fn(f64) -> O,
+    evaluate: impl Fn(O) -> Option<(Ball<T, C>, Ball<T, C>)>,
+) -> Option<(Ball<T, C>, Ball<T, C>)> {
+    let rule = |i| order(limit.lane(i));
+    let mut result = None;
+    for i in 0..T::WIDTH {
+        let n = rule(i);
+        if (0..i).any(|j| rule(j) == n) {
+            continue;
+        }
+        let (a, b) = evaluate(n)?;
+        let choose = |x: Ball<T, C>, y: Ball<T, C>| {
+            Ball::from_fn(|j| if rule(j) == n { x.lane(j) } else { y.lane(j) })
+        };
+        result = Some(match result {
+            None => (a, b),
+            Some((c, d)) => (choose(a, c), choose(b, d)),
+        });
+    }
+    result
+}
+
 impl Ball {
     pub const PI: Self = Self {
         value: std::f64::consts::PI,
@@ -29,8 +56,25 @@ impl Ball {
 }
 
 impl<const C: bool> Ball<f64, C> {
+    fn finite(self) -> bool {
+        self.value.is_finite() && self.low.is_finite() && self.error.is_finite()
+    }
+
+    // Include the radius in the correction before adding it to the
+    // leading limb. Rounding the centre to binary64 first can cost an
+    // extra ulp at each endpoint, even for tiny nonzero radii.
+    pub(super) fn angle_interval<T: Endpoint>(self) -> Option<Interval<T>> {
+        if T::BITS != 53 {
+            return self.interval();
+        }
+        self.finite().then(|| {
+            let correction = Interval::from(self.low).widen(&Interval::from(self.error));
+            Interval::from(self.value).add(&correction)
+        })
+    }
+
     pub fn interval<T: Endpoint>(self) -> Option<Interval<T>> {
-        if !(self.value.is_finite() && self.low.is_finite() && self.error.is_finite()) {
+        if !self.finite() {
             return None;
         }
         Some(

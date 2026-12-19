@@ -286,6 +286,20 @@ impl<T: Endpoint> Interval<T> {
         }
     }
 
+    /// Centre a reduced angle on two binary64 values. Both midpoint
+    /// choices are proposals. Outward subtraction bounds the remainder.
+    pub(super) fn reduced_ball(&self) -> super::ball::Ball {
+        use super::ball::exact;
+        let high = self.midpoint();
+        let rest = self.sub(&Self::from(high));
+        if T::BITS == 53 {
+            return exact(high).widen(rest.abs().hi.estimate());
+        }
+        let low = rest.midpoint();
+        let error = rest.sub(&Self::from(low)).abs().binary64().hi;
+        (exact(high) + exact(low)).widen(error)
+    }
+
     /// Choose a working point without rounding a wide iterate to binary64.
     /// Only use this for a guess. Its residual must be checked independently.
     pub(crate) fn center(&self) -> Self {

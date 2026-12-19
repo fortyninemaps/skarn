@@ -247,6 +247,14 @@ of a quarter turn. The remaining angle determines the number of terms
 needed for sine and cosine. A shorter series requires a bound on the
 whole interval of possible angles, even when the midpoint rounds to zero.
 
+For point and length measurements, the first two precisions can use
+a [compensated centre and error radius](math.md#general-point-and-length-measurements)
+for the reduced angle. A proposed arctangent is checked by rotating
+back and bounding the residual. If the check fails, the interval series
+evaluates the same input at the same precision. General calculations
+that construct geometry retain the interval series to keep the rounding
+of sampled coordinates stable.
+
 For [short arcs](algorithms.md#short-arcs-and-path-lengths), numerical
 integration uses a weighted sum of samples. One bound covers input
 uncertainty and rounding during evaluation and summation. A second

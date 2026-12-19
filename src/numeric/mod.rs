@@ -8,9 +8,10 @@ pub(crate) mod ball;
 mod double;
 mod interval;
 pub(crate) mod lanes;
+mod rotation;
 
 use crate::{Error, Metres, Point, SquareMetres};
-pub(crate) use angle::{Angle, Degrees, atan2, atan2_degrees, longitude_delta};
+pub(crate) use angle::{Angle, Degrees, Trig, atan2, atan2_degrees, longitude_delta};
 pub(crate) use double::Double;
 pub(crate) use interval::{Endpoint, Fixed, Interval, Sum};
 

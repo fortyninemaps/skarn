@@ -672,6 +672,37 @@ fn precision_is_checked_independently_for_each_requested_output() {
 }
 
 #[test]
+fn general_point_queries_cross_quadrants_and_octants() {
+    // 256-bit elliptic integrals on the exact stored inputs. The inverse
+    // references use the rounded endpoints of the direct calculation.
+    let f = Spheroid::wgs84().flattening();
+    #[rustfmt::skip]
+    let cases = [
+        (f, point(-114.05024679887293, 31.189699514978415), 67.1676002258306,
+         1435140.0532450194, point(-99.45712052705443, 35.38800293790626), 1435140.0532450199),
+        (-0.02, point(179.8, 44.99999999999999), 135.,
+         14500000., point(-84.99644678695155, -55.694803660955586), 14500000.),
+        (0.02, point(45., 89.99999999999999), 315.,
+         8500000., point(-90., 13.257080465050619), 8500000.),
+        (f, point(-179.95, 7.45), 23.,
+         10900000., point(-56.47764404769788, 62.40383268291773), 10900000.),
+    ];
+    for (f, a, heading, walk, b, distance) in cases {
+        let s = Spheroid::new(6_378_137., f).unwrap();
+        let end = s.walk(a, heading, walk).unwrap();
+        assert_close(end.longitude(), b.longitude(), 8e-14);
+        assert_close(end.latitude(), b.latitude(), 8e-14);
+        let (d, az) = s.inverse(a, b).unwrap();
+        for length in [d, s.distance(a, b).unwrap()] {
+            assert_close(length, distance, 15. * f64::EPSILON * distance);
+        }
+        for bearing in [az, s.bearing(a, b).unwrap()] {
+            assert_close(bearing, heading, 7e-14);
+        }
+    }
+}
+
+#[test]
 fn multi_turn_walk_keeps_the_drift_of_complete_periods() {
     // GeographicLib 2.5 GeodSolve -E -e 6378137 f -p 10.
     for (f, lon, lat) in [
@@ -811,22 +842,29 @@ fn a_symmetric_distance_can_prove_underflow_without_retries() {
 fn a_loose_equatorial_projection_falls_back_to_the_original_pair() {
     let s = Spheroid::wgs84();
     let a = point(0., 0.);
-    // The first pair now resolves locally. Beyond the arc cap the 6 nm
-    // latitude allowance still exceeds the 4.2 nm distance budget.
+    // The first pair resolves locally. Beyond the arc cap the 6 nm
+    // latitude allowance exceeds the 4.2 nm distance budget. The full
+    // solve now certifies the original pair in binary64 as well.
     for (lon, expected) in [
         (7.5, 834_896.180_949_551_8),
         (10.5, 1_168_854.653_329_372_4),
     ] {
         let b = point(lon, 2_f64.powi(-44));
         #[cfg(feature = "bench-counters")]
-        skarn::bench_counters::take();
+        {
+            skarn::bench_counters::take();
+            skarn::bench_counters::take_local();
+        }
         assert_close(
             s.distance(a, b).unwrap(),
             expected,
             16. * f64::EPSILON * expected,
         );
         #[cfg(feature = "bench-counters")]
-        assert_eq!(skarn::bench_counters::take()[4], u64::from(lon == 10.5));
+        {
+            assert_eq!(skarn::bench_counters::take_local(), u64::from(lon == 7.5));
+            assert_eq!(skarn::bench_counters::take(), [1, 0, 0, 0, 0]);
+        }
     }
 }
 

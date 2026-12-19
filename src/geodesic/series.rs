@@ -77,7 +77,10 @@ impl<T: Endpoint> Model<T> {
     }
 
     pub fn reduced_latitude(&self, degrees: f64) -> Attempt<(Angle<T>, I<T>)> {
-        let phi = Angle::degrees(degrees)?;
+        self.reduce(Angle::degrees(degrees)?)
+    }
+
+    pub(super) fn reduce(&self, phi: Angle<T>) -> Attempt<(Angle<T>, I<T>)> {
         let y = phi.sin.mul(&self.b);
         let norm = y.square().add(&phi.cos.square()).sqrt()?;
         Ok((

@@ -10,7 +10,7 @@ mod short_walk;
 pub(crate) mod topology;
 
 use crate::numeric::{
-    self, Attempt, Budget, Double, Endpoint, Failure, Fixed, Interval as I, Scale, atan2_degrees,
+    self, Attempt, Budget, Double, Endpoint, Failure, Fixed, Interval as I, Scale, Trig,
     rounded_angle, rounded_bearing,
 };
 use crate::segment::Track;
@@ -122,7 +122,7 @@ pub(crate) enum Azimuth<T> {
 }
 
 impl<T: Endpoint> Azimuth<T> {
-    fn degrees(&self) -> Attempt<I<T>> {
+    fn degrees(&self, trig: Trig) -> Attempt<I<T>> {
         match self {
             Self::Known(value) => Ok(I::from(*value)),
             Self::Pole { delta, southbound } => {
@@ -136,7 +136,7 @@ impl<T: Endpoint> Azimuth<T> {
                     high.add(&low)
                 })
             }
-            Self::Components { east, north } => atan2_degrees(east, north),
+            Self::Components { east, north } => trig.atan2_degrees(east, north),
         }
     }
 }
@@ -174,7 +174,7 @@ impl<T: Endpoint> Inverse<T> {
             Self::Multiple { .. } => Err(Failure::Error(Error::AmbiguousGeodesic)),
             Self::Unique { initial, .. } => {
                 // Include rounding from the wrap in the final accuracy check.
-                let mut angle = initial.degrees()?;
+                let mut angle = initial.degrees(Trig::Compensated)?;
                 if angle.midpoint() < 0. {
                     angle = angle.add(&I::from(360.));
                 }
@@ -192,17 +192,26 @@ impl Shortest {
     }
 
     fn solve<T: Endpoint>(&self, model: &Model<T>) -> Attempt<Inverse<T>> {
+        self.solve_with(model, Trig::Interval)
+    }
+
+    fn solve_with<T: Endpoint>(&self, model: &Model<T>, trig: Trig) -> Attempt<Inverse<T>> {
         let Self { start, end } = *self;
         if start.same_position(end) {
             Ok(Inverse::Coincident)
         } else if model.flattening == 0. {
-            crate::sphere::inverse(start, end)
+            crate::sphere::inverse(start, end, trig)
         } else {
-            self.route(model)
+            self.route(model, trig)
         }
     }
 
-    fn directed<T: Endpoint>(&self, model: &Model<T>, ambiguity: Error) -> Attempt<Inverse<T>> {
+    fn directed<T: Endpoint>(
+        &self,
+        model: &Model<T>,
+        trig: Trig,
+        ambiguity: Error,
+    ) -> Attempt<Inverse<T>> {
         // Central symmetry proves a tie at antipodes on every spheroid.
         // This holds even if f is too small to resolve the cut numerically.
         if self.start.latitude == -self.end.latitude
@@ -211,7 +220,7 @@ impl Shortest {
         {
             return Err(Failure::Error(ambiguity));
         }
-        self.solve(model)
+        self.solve_with(model, trig)
     }
 }
 
@@ -308,7 +317,7 @@ impl Problem for Distance {
                 result => return result,
             }
         }
-        match self.0.solve(model) {
+        match self.0.solve_with(model, Trig::Compensated) {
             Ok(route) => route.distance(scale, self.1),
             // On the last retry move away from the symmetry and
             // bound the actual displacement after rounding.
@@ -340,7 +349,7 @@ impl Problem for Bearing {
 
     fn evaluate<T: Endpoint>(&self, model: &Model<T>, _: Scale) -> Attempt<f64> {
         self.0
-            .directed(model, Error::AmbiguousGeodesic)?
+            .directed(model, Trig::Compensated, Error::AmbiguousGeodesic)?
             .bearing(self.1)
     }
 }
@@ -358,7 +367,9 @@ impl Problem for DistanceAndBearing {
     }
 
     fn evaluate<T: Endpoint>(&self, model: &Model<T>, scale: Scale) -> Attempt<Self::Output> {
-        let route = self.path.directed(model, Error::AmbiguousGeodesic)?;
+        let route = self
+            .path
+            .directed(model, Trig::Compensated, Error::AmbiguousGeodesic)?;
         let bearing = route.bearing(self.bearing_error)?;
         Ok((route.distance(scale, self.linear_error)?, bearing))
     }
@@ -369,7 +380,10 @@ impl Problem for Edge {
     type Output = Track;
 
     fn evaluate<T: Endpoint>(&self, model: &Model<T>, scale: Scale) -> Attempt<Track> {
-        match self.0.directed(model, Error::AmbiguousSegment)? {
+        match self
+            .0
+            .directed(model, Trig::Interval, Error::AmbiguousSegment)?
+        {
             Inverse::Coincident => Err(Failure::Error(Error::CoincidentEndpoints)),
             Inverse::Multiple { .. } => Err(Failure::Error(Error::AmbiguousSegment)),
             Inverse::Unique {
@@ -380,8 +394,8 @@ impl Problem for Edge {
                 self.0.start,
                 self.0.end,
                 scale.length(&length, None)?,
-                rounded_angle(&initial.degrees()?)?,
-                rounded_angle(&terminal.degrees()?)?,
+                rounded_angle(&initial.degrees(Trig::Interval)?)?,
+                rounded_angle(&terminal.degrees(Trig::Interval)?)?,
             )),
         }
     }
@@ -444,6 +458,7 @@ impl Spheroid {
         self.0.models.solve(
             scale,
             line::Direct {
+                trig: Trig::Interval,
                 start,
                 bearing,
                 distance: arc,
@@ -461,9 +476,10 @@ impl Spheroid {
         output: O,
     ) -> Result<O::Output, Error> {
         if let Some(sphere) = self.spherical() {
-            return sphere.direct(start, bearing, distance, output);
+            return sphere.direct(start, bearing, distance, output, Trig::Compensated);
         }
         self.solve(line::Direct {
+            trig: Trig::Compensated,
             start,
             bearing,
             distance,
@@ -589,6 +605,24 @@ mod tests {
     use crate::LineString;
 
     #[test]
+    fn the_equatorial_projection_can_fail_while_the_original_pair_passes() {
+        let s = Spheroid::wgs84();
+        let model = &s.0.models.binary;
+        let scale = Scale::new(s.equatorial_radius());
+        let path = Shortest {
+            start: Point::new(0., 0.).unwrap(),
+            end: Point::new(10.5, 2_f64.powi(-44)).unwrap(),
+        };
+        let query = Distance(path, None);
+        let projected = query.symmetric_arc(model).unwrap();
+        assert!(matches!(
+            scale.length(&projected, None),
+            Err(Failure::Retry(_))
+        ));
+        assert!(query.evaluate(model, scale).is_ok());
+    }
+
+    #[test]
     fn both_polar_azimuths_enclose_the_exact_reference_angles() {
         fn check<T: Endpoint>(f: f64) {
             let model = Model::<T>::new(f);
@@ -614,7 +648,7 @@ mod tests {
                         [("initial", initial, first), ("terminal", terminal, last)]
                     {
                         assert!(
-                            heading.degrees().unwrap().encloses(expected),
+                            heading.degrees(Trig::Interval).unwrap().encloses(expected),
                             "{name} {start:?} to {end:?}, f={f}, {} bits",
                             T::BITS
                         );

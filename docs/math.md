@@ -265,9 +265,25 @@ the same absolute allowance for underflow.
 Write $\operatorname{sinc} x = \sin(x)/x$ with $\operatorname{sinc} 0 = 1$. Reduce rotations by a
 multiple of $\pi/2$. Retain the low limb of $\pi$ in a compensated centre
 or include its magnitude in the radius of a binary64 centre.
-For $|x| < 0.001, 0.13, 0.8$ retain respectively 3, 7, 11 nonconstant
-terms of the cosine and sinc series. The next term bounds each tail
-by $10^{-24}$. Evaluate the first 1, 2, 4 terms at the selected centre precision.
+The [shared polynomial](../src/numeric/rotation.rs) uses a bound on the
+whole reduced angle. The table gives the number of nonconstant terms
+of cosine and sinc, with the number evaluated at centre precision in
+parentheses. Select the first applicable row.
+
+| Upper bound on $\lvert x\rvert$ | Short arcs and binary64 intervals | Double-double intervals |
+| --- | ---: | ---: |
+| $< 0.001$ | 3 (1) | 4 (2) |
+| $< 0.13$ | 7 (2) | 8 (5) |
+| $< 0.8$ | 11 (4) | 13 (8) |
+
+After $n$ terms the first omitted cosine term $|x|^{2n+2}/(2n+2)!$
+bounds both alternating tails. The respective allowances are $10^{-24}$
+and $10^{-31}$. The first eleven signed reciprocal factorials for
+cosine use exact integer denominators through $22!$. Divide the last
+enclosure by $-23\cdot24$ and then $-25\cdot26$ for the final two.
+Dividing each cosine coefficient by the next odd integer gives the
+corresponding sinc coefficient.
+
 Evaluate the remaining polynomial in $y = x^2$ in binary64. If $A$ is the
 magnitude of the leading (lowest order) cosine coefficient, successive
 coefficients decrease by at least a factor of ten. The derivative of
@@ -281,6 +297,55 @@ Rotate back, require a positive dot product and divide the cross product
 by the dot product. For the resulting tangent $|t| \le 10^{-9}$, add $t$
 with error at most $|t|^3$. The result is an angle modulo a full turn.
 
+#### General point and length measurements
+
+After [range reduction](../src/numeric/angle.rs), the binary64 and
+double-double passes can evaluate a sine and cosine pair or a reduced
+arctangent with a compensated centre. Geometric constructions retain
+interval series throughout the general solve. A different rounding
+within the angular tolerance can move a sampled vertex and change an
+intersection. Fixed-point retries always use interval series.
+
+For a reduced interval $X$, take a binary64 midpoint $h$ and, for
+double-double endpoints, a second binary64 midpoint $l$ of $X-h$.
+Use $l=0$ for binary64 endpoints. Both subtractions in $X-h-l$ round
+outwards at working precision. Widen the compensated sum of $h$ and $l$
+by an upper bound on $|X-h-l|$. The bound for double-double endpoints
+includes one outward binary64 step after conversion. The enclosure
+holds for any finite choices of $h$ and $l$ in this range.
+
+For a resulting centre $a+b$ with radius $r$, form the binary64
+interval as $a+([b,b]+[-r,r])$ with outward rounding. This avoids
+rounding the centre to binary64 before adding the radius. At
+double-double precision the sum $a+b$ is exact before widening.
+
+The octant reduction for arctangent requires $|x| < 1/2$ throughout
+the input interval. For a finite platform proposal $a$ with $|a| < 1/2$,
+both $a$ and $\arctan x$ lie in $(-1/2,1/2)$. Hence their difference
+has magnitude less than $1 < \pi/2$. With a positive denominator,
+
+```math
+t = \frac{x\cos a-\sin a}{\cos a+x\sin a}
+  = \tan(\arctan x-a), \qquad
+\arctan x = a+\arctan t.
+```
+
+For a bound $R \ge |t|$ with $R \le 10^{-11}$, the alternating series
+gives $|\arctan t-t| \le R^3/3$. Widen the computed tangent by $R^3$
+before adding $a$. The factor of three covers rounding of the two
+products in the normal range. The absolute allowance in the radius
+covers underflow. The bound requires no accuracy assumption on the
+platform proposal.
+
+An inconclusive check returns to the interval series at the same
+precision. A midpoint below $2^{-16}$ in magnitude selects that series
+directly. This avoids the extra absolute allowance of $10^{-200}$ from
+ball arithmetic. Endpoint underflow can still limit relative accuracy.
+The midpoint selects the method only. Series orders and domain checks
+use the full enclosure.
+
+#### Small steps and interval series
+
 For small steps use the degree-five polynomials for $1-\operatorname{sinc} x$ and
 $1-\cos x$ in $y = x^2$. On $|x| \le 0.13$ each derivative in $y$ has
 magnitude below 0.51 and the absolute terms sum to less than $0.501 y$.
@@ -291,7 +356,7 @@ sine by multiplying $x$ by one minus the first polynomial at the selected
 centre precision. Use the second polynomial directly for the north component,
 where subtracting a rounded cosine from one would lose tiny steps.
 
-At general working precision, for a reduced argument with $|x| < 2^{-k}$, choose
+For the interval series, given a reduced argument with $|x| < 2^{-k}$, choose
 cosine and sinc order $n$ with $(2n+2)! 2^{k(2n+2)} \ge 2^{\mathrm{bits}+4}$.
 The first omitted cosine term bounds both alternating tails. After
 $n$ terms of $\arctan(t)/t$ the tail is at most $2^{-2kn}$ for
