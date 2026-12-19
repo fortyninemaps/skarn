@@ -160,6 +160,10 @@ mod tests {
             (p(179., -40.), p(-179., -38.)),
             // Short arc with a longitude step above 0.13 radians.
             (p(179., 83.), p(-148., 85.)),
+            // Steps above 0.13 radians in latitude and longitude,
+            // respectively, both using the longer arcsine series.
+            (p(179., 47.), p(-177., 55.)),
+            (p(179., -9.), p(-172.5, -5.5)),
         ];
         for f in [-0.02, 0.02] {
             let s = Spheroid::new(6_378_137., f).unwrap();

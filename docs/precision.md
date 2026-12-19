@@ -246,8 +246,10 @@ integration uses a weighted sum of samples. One bound covers input
 uncertainty and rounding during evaluation and summation. A second
 bounds the difference between the exact weighted sum and the integral.
 The [quadrature rule](../src/geodesic/local/quadrature.rs) uses an upper
-bound on the arc length to select one to five samples. Longer arcs
-can require more samples to account for variation between sample points.
+bound on the arc length to select one to five samples per step. When a
+walk takes [two steps](math.md#normalised-walks), the second step
+includes the uncertainty from the first. An inconclusive bound at
+either step sends the original request to the general solver.
 
 ### Checking a proposed solution
 

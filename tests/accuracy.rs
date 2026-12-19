@@ -178,6 +178,11 @@ fn short_arcs_cannot_bypass_tight_goals() {
     insufficient(m.bearing(a, b));
     insufficient(m.inverse(a, b));
     insufficient(m.walk(a, 85., 1.));
+    let regional = p(-120., 57.);
+    insufficient(m.distance(a, regional));
+    insufficient(m.bearing(a, regional));
+    insufficient(m.inverse(a, regional));
+    insufficient(m.walk(a, 85., 1_000_000.));
     assert_eq!(m.walk(a, 85., 0.), Ok(a));
     assert_eq!(m.inverse(a, a), Ok((0., 0.)));
     assert_eq!(s.measurements().walk(a, 85., 1.), s.walk(a, 85., 1.));

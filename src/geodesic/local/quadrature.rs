@@ -1,6 +1,6 @@
 //! Short auxiliary arcs. Integrate the two small corrections to the
 //! distance and longitude means and add the leading arc only once.
-use super::{Ball, Lanes, Model, ONE, by_order, exact, small_rotation};
+use super::{Ball, Lanes, Model, ONE, by_order, exact, rotation, small_rotation};
 
 // Gauss–Legendre rules on [0,1]. See DLMF §3.5(v), eqs. (3.5.19)–(3.5.21),
 // for the remainder in terms of the monic Legendre polynomial's norm.
@@ -82,9 +82,7 @@ impl Rule {
 }
 
 impl Model {
-    // Solve I₁(θ) = target and enclose both θ and I₃(θ). The latitude
-    // norm N satisfies N D(0) = 1. Integrating changes from the initial
-    // speeds makes the node errors shrink with the length of the walk.
+    // Solve I₁(θ) = target and enclose both θ and I₃(θ).
     pub(super) fn walk_arc(
         &self,
         z: Ball,
@@ -92,11 +90,34 @@ impl Model {
         norm: Ball,
         target: Ball,
     ) -> Option<(Ball, Ball)> {
-        const U: f64 = f64::EPSILON * 0.5;
-
         if self.f.value == 0. {
             return Some((target, target));
         }
+        // Choose the step count by approximate distance / a. Each step
+        // independently checks the trial arc and the input enclosures.
+        if target.value * self.b.value <= 0.12 {
+            return self.walk_step(z, rate, norm, target);
+        }
+
+        // Split the physical distance in half. Rotate the height and its
+        // derivative on the same auxiliary great circle (Karney 2013,
+        // equations (5)–(14)). The midpoint needs no geographic coordinates.
+        let half = target * exact(0.5);
+        let (first, i3) = self.walk_step(z, rate, norm, half)?;
+        let v = rotation(first)?;
+        let height = z * v.cos + rate * v.sin;
+        let slope = rate * v.cos - z * v.sin;
+        // The new normalisation is 1 / D(first).
+        let norm = ONE.div((ONE + self.ep2 * height * height).sqrt()?)?;
+        let (second, drift) = self.walk_step(height, slope, norm, half)?;
+        Some((first + second, i3 + drift))
+    }
+
+    // The latitude norm N satisfies N D(0) = 1. Integrating changes from
+    // the initial speeds makes the node errors shrink with the step.
+    fn walk_step(&self, z: Ball, rate: Ball, norm: Ball, target: Ball) -> Option<(Ball, Ball)> {
+        const U: f64 = f64::EPSILON * 0.5;
+
         let goal = target * norm;
         let e = self.ep2 * (norm * norm);
         let q = self.b.div(norm + self.b)?;
@@ -180,11 +201,13 @@ impl Model {
     ) -> Option<(Ball<T>, Ball<T>)> {
         let a = arc.upper();
         // Height error at a node. The coefficient of rate is sin(t θ),
-        // and the exact sinusoid has slope at most one.
-        let input = z.radius() + rate.radius() * 0.126 + arc.radius();
+        // and the exact sinusoid has slope at most one. Keep the
+        // original 0.126 bound on short arcs.
+        let rate_factor = T::from_fn(|i| a.lane(i).max(0.126));
+        let input = z.radius() + rate.radius() * rate_factor + arc.radius();
         arc.value = arc
             .value
-            .checked(|i| a.lane(i) <= 0.125 && input.lane(i) <= 1e-6)?;
+            .checked(|i| a.lane(i) <= 0.17 && input.lane(i) <= 1e-6)?;
         if self.f.value == 0. {
             return Some((arc, arc));
         }
@@ -230,7 +253,7 @@ mod tests {
     type Reference = Interval<Fixed<256>>;
 
     #[test]
-    fn normalised_walk_encloses_the_arc_and_drift_before_coordinate_rounding() {
+    fn short_integrals_enclose_the_moment_recurrence_in_both_directions() {
         // Run the general moment recurrence forwards at a known arc,
         // then invert its distance using the short-walk quadrature.
         for (f, latitude, bearing) in [
@@ -252,10 +275,21 @@ mod tests {
             let heading = rotation(radians(exact(bearing)).unwrap()).unwrap();
             let rate = p.cos * heading.cos;
 
-            // All five quadrature orders and both sides of the change
-            // from a midpoint proposal to the two-node proposal.
+            // All five orders, the walk proposal transition, single
+            // and split walks, and the upper limit for inverse trials.
             for t in [
-                1e-30, 2.39e-8, 0.000399, 0.000499, 0.000501, 0.01149, 0.06499, 0.117,
+                1e-30,
+                2.39e-8,
+                0.000399,
+                0.000499,
+                0.000501,
+                0.01149,
+                0.06499,
+                0.117,
+                0.124999,
+                0.125001,
+                0.1568,
+                0.169999999999,
             ] {
                 let arc = Reference::from(t);
                 let angle = Angle::radians(&arc).unwrap();
@@ -264,6 +298,16 @@ mod tests {
                 let low = integrals.i1.sub(&Reference::from(high)).midpoint();
                 let target = exact(high) + exact(low);
                 assert!(target.interval().unwrap().encloses(&integrals.i1));
+
+                let (i1, i3) = model.inverse_integrals(p.sin, rate, exact(t)).unwrap();
+                assert!(
+                    i1.interval().unwrap().encloses(&integrals.i1),
+                    "f={f} t={t}"
+                );
+                assert!(
+                    i3.interval().unwrap().encloses(&integrals.i3),
+                    "f={f} t={t}"
+                );
 
                 let (theta, i3) = model.walk_arc(p.sin, rate, norm, target).unwrap();
                 assert!(theta.interval().unwrap().encloses(&arc), "f={f} t={t}");
@@ -291,7 +335,7 @@ mod tests {
             (0.0004, 180.),
             (0.0115, 2800.),
             (0.065, 44100.),
-            (0.125, 698544.),
+            (0.17, 698544.),
         ] {
             let n = d.len();
             let h = k

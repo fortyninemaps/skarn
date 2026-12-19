@@ -214,7 +214,7 @@ auxiliary sphere gives a quick estimate of the longitude correction.
 Skarn checks the estimate on the curved path by evaluating the
 distance and longitude integrals with [Gauss–Legendre quadrature](../CITATIONS.md#numerical-methods),
 a weighted sum at one to five points chosen according to the arc length.
-The trial arc must be at most 0.125 radians, about 800 km on Earth.
+The trial arc must be at most 0.17 radians, about 1,080 km on Earth.
 Other checks can send even a very short edge to the general solver.
 
 Moving the endpoint east or west at fixed latitude changes the length
@@ -229,6 +229,11 @@ Skarn integrates changes in the distance and longitude rates relative
 to the starting values. These corrections get smaller with the length of
 the walk. The [quadrature rules](../src/geodesic/local/quadrature.rs)
 include allowances for both arithmetic error and variation between samples.
+On a nonspherical model, the compensated solver splits walks between
+about 0.12 and 0.17 equatorial radii into two equal distances.
+The second step continues on the same
+auxiliary great circle. Skarn carries the uncertainty in the midpoint
+through the calculation and rounds the coordinates only at the destination.
 
 `length` uses consecutive pairs of vertices. `perimeter` includes every
 closing edge and the rims of holes. Skarn can evaluate several short edges
