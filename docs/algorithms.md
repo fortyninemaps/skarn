@@ -224,6 +224,15 @@ therefore gives the corrected estimate $s/a - u F$. The remaining
 error is of second order in $F$. Skarn [bounds that remainder](math.md#accepting-an-inverse-solution)
 and separately bounds the change in bearing.
 
+For walks up to $0.00016a$ (about 1 km on Earth) starting between
+75° south and 75° north, Skarn first tries to compute the
+[changes in latitude and longitude](math.md#walks-by-coordinate-increments).
+Bounding the small changes keeps the arithmetic error proportional
+to the distance travelled. A compensated addition preserves the
+rounding error at the endpoint. Both coordinates must round uniquely.
+An uncertain result or a crossing of the antimeridian sends the original
+inputs to the next calculation.
+
 For a short walk, the starting point and direction are already known.
 Skarn integrates changes in the distance and longitude rates relative
 to the starting values. These corrections get smaller with the length of

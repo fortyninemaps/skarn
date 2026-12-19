@@ -962,6 +962,161 @@ by parts and the two surface equations give
 The last inequality follows by integrating $d'$ from zero and applying
 Cauchy–Schwarz. Hence the paths agree, including any shorter competitor.
 
+### Walks by coordinate increments
+
+The [increment calculation](../src/geodesic/short_walk.rs) applies when
+$|\varphi_1|\le75^\circ$ and the rounded ratio $L=\operatorname{distance}/a$ lies in
+$[10^{-30},0.00016]$. The target $L$ in the equations below is exact.
+The initial division costs at most $\mu$ relative even for subnormal
+operands since the accepted quotient is normal. The following bounds
+use $0.979<c<1.021$ and $|e^2|=|f(2-f)|<0.0405$.
+
+#### Distance and drift
+
+Put $z=\sin\beta_1$, $r=\cos\beta_1$, $E=\sin\alpha_1$, $P=\cos\alpha_1$ and
+$Z(v)=z\cos v+rP\sin v$. Absorb the factor $c$ into the
+[distance integrand](#short-integrals). Define two means over a trial arc $t$.
+
+```math
+\begin{aligned}
+D_*(v)&=cD(v)=\sqrt{c^2+e^2 Z(v)^2}\\
+M(t)&=\int_0^1 D_*(st)\,ds &
+B(t)&=\int_0^1 \frac{ds}{1+D_*(st)}\\
+F(t)&=L/M(t) &
+\theta&=F(\theta)\\
+G&=f r E\,\Delta I_3=e^2 r E\,\theta B(\theta).
+\end{aligned}
+```
+
+The amplitude of $Z$ is at most one. Thus $|Z Z'|\le1/2$,
+$0.979<D_*<1.021$ and $|D_*'|<0.0207$. Integration gives
+$|M'|\le0.01035$ and $|B'|<0.003$. Since $L<0.000161$,
+$|F'|<2\times10^{-6}$.
+
+A midpoint speed estimate supplies the trial $t$. Require
+$0\le t\le0.00017$ and use two Gauss nodes on $[0,t]$ to estimate
+both means. The [quadrature bound](#short-integrals) for the mean of
+$D$ scales by $c$ for $M$. The bound for the mean of $I_3'$ scales
+by $1/(1+c)$ for $B$. Both remainders are below
+$1.021\times0.042\times0.001\,t^4<0.001\mu$ for positive $t$.
+
+The following allowances include rounding to nearest in binary64.
+Additive underflow is negligible in the stated margins. After the initial
+division and quadrant reduction, fewer than 100 successive operations
+precede conversion to degrees. With denominators above 0.25 the maximum
+input error grows by a factor below 32 per operation, including the
+reciprocal. Even $100\times10^{-323}\times32^{100}\times58$ is below
+$10^{-160}$.
+
+1. Reduce the bearing modulo $360^\circ$ and both input directions to
+   the nearest quadrant in degrees. The residual in radians has magnitude
+   below 0.79. Subtraction, the stored $\pi$, division by 180 and
+   multiplication cost less than $3.17\mu$ absolute. Use sine through
+   degree 17 and cosine through degree 16. Each Taylor tail is below
+   $0.03\mu$. In the cosine and sinc polynomials in $x^2$, a term of
+   index $j\ge1$ incurs at most $3j+2$ roundings including the coefficient,
+   $j$ uses of the rounded square and the Horner operations.
+   The sum $\sum_{j\ge1}(3j+2)0.8^{2j}/(2j)!<1.75$ leaves room for
+   products of roundoffs. One rounding for the constant term and one
+   for the final sine product give errors below $7\mu$ per component.
+2. Form $(c\sin\varphi_1,\cos\varphi_1)$ with component errors below
+   $(10,7)\mu$. The Euclidean norm changes by at most the norm of the
+   errors. Squaring, adding and taking the root cost less than $3\mu$
+   more. Thus the norm error is below $16\mu$. Division by the norm,
+   above 0.979, gives errors in $z,r,rP$ below $(28,25,34)\mu$.
+3. For $0\le v\le0.00017$, use $v(1-v^2/6)$ and $1-v^2/2$. Including
+   the Taylor tails $v^5/120$ and $v^4/24$ and the final roundings,
+   the errors are at most $2.2\mu v$ and $1.4\mu$. At a quadrature node
+   the argument error is below $2\mu t$. Since $|Z'|\le1$, combining
+   these bounds with step 2 and $3\mu$ for the dot product gives a height
+   error below $34\mu$.
+4. The errors in $c^2$ and $e^2$ are below $3.2\mu$ and $0.082\mu$.
+   The error in $e^2 Z^2$ is below $(0.082+0.0405\times71)\mu<3\mu$.
+   Allow $1.05\mu$ for addition. Dividing by the sum of the roots and
+   rounding gives a speed error below $6\mu$. The reciprocal of one
+   plus the speed costs at most $[(6+2.03)/1.97^2+0.51]\mu$ including
+   the speed error. Averaging and quadrature give errors in $M(t),B(t)$
+   below $8\mu,4\mu$ respectively.
+
+Write $q$ for the computed ratio of the rounded $L$ to the estimated
+$M(t)$. Then $|q-F(t)|<11\mu q$, allowing $8\mu/0.979$ relative for
+the denominator and two rounded divisions. Require the computed
+$|q-t|\le2\times10^{-10} q$. The contraction bound gives
+
+```math
+|q-\theta|
+\le\frac{11\mu q+2\times10^{-6}|q-t|}{1-2\times10^{-6}}
+<15\mu q.
+```
+
+The last inequality allows rounding of the residual test. In particular,
+$9\times10^{-31}<q<0.00017$. Replacing $B(\theta)$ with the estimate
+at $t$ costs at most $4\mu+0.003(|t-q|+15\mu q)<5\mu$. In $G$ use
+$B<0.506$ and allow four product roundings. The resulting drift error
+is below $[0.082\times0.506+0.0405(52\times0.506+5)]\mu q<2\mu q$.
+
+#### Endpoint changes
+
+Use $S=\sin\theta$, $C=\cos\theta$, $n=P S$ and the auxiliary endpoint
+$(x,y,z_2)=(rC-zn, E S,zC+rn)$ in the starting meridian frame. Put
+$h=\sqrt{x^2+y^2}$. Since $r\ge\cos(75^\circ)/1.021$, $x>0.253$
+along the entire arc. Compute $w=h-x=y^2/(h+x)$ to preserve this
+small change in horizontal radius. The cross and dot products of
+$(cr,z)$ and $(ch,z_2)$ give the latitude change.
+
+```math
+\begin{aligned}
+V&=c(r z_2-z h)=c(n-z w)\\
+H&=c^2 r h+z z_2=C+r w-e^2 r h\\
+\Delta\varphi&=\arctan(V/H) &
+\Delta\lambda&=\arctan(y/x)-G.
+\end{aligned}
+```
+
+Here $0\le w<2q^2$, $H>0.95$, $|V|<1.022q$. Both arctangents lie
+on the principal branch. The following table bounds absolute errors,
+including the arc error. The last column gives the contributions before
+rounding up the bound.
+
+| Result | Error bound | Contributions |
+| --- | ---: | --- |
+| $S,C$ | $17.2\mu q,1.5\mu$ | Step polynomial and $15\mu q$ arc error, scaled by at most $0.00017$ for cosine |
+| $n,y$ | $26\mu q$ | $17.2+7$ and one product |
+| $x$ | $29\mu$ | $25+1.5+(28+26)q$ and three roundings costing below $2.1\mu$ |
+| $h$ | $33\mu$ | $29+26q$ and the norm calculation |
+| $w$ | $400\mu q^2$ | $(2\times26+2(33+29))/0.506$ and three roundings on a result below $2q^2$ |
+| $V$ | $31\mu q$ | $1.021[26+(400+2\times28)q]$ and below $4\mu q$ for $c$ and rounding |
+| $H$ | $7\mu$ | $1.5+(400+2\times25)q^2+0.0405(25+33+2.1)+0.082$ and below $2.1\mu$ for the remaining operations |
+
+Write $X$ for the stored $x$. Dividing $V$ by $H$ costs less than
+$(31/0.95+1.022\times7/0.95^2+1.08)\mu q<43\mu q$ including input
+errors. Multiplying $y$ by a rounded reciprocal gives an error below
+$(29+30/X)\mu q/X$, using $|y|\le(1+15\mu)q$ and allowing two roundings.
+Both stored ratios have magnitude below $0.0007$. Arctangent has slope
+at most one. At such a ratio $v$, the degree-five series has remainder
+at most $|v|^7/7$. Rounding and truncation together cost below
+$2.1\mu |v|$ since the nonconstant terms in $\arctan(v)/v$ sum in absolute
+value to less than $2\times10^{-7}$.
+
+The ratios are below $1.08q$ and $1.001q/X$ in magnitude respectively.
+The drift subtraction costs below $1.03\mu q/X$ in addition to the
+drift error. Allow $3.1\mu$ relative for conversion to degrees.
+With $U=180\mu q/\pi$, bounds of $56U$ for latitude and
+$(40+32/X)U/X$ for longitude cover these errors and rounding of the
+bounds.
+
+Add each increment to the stored coordinate with compensation.
+Apply [Ziv's test](../CITATIONS.md#numerical-methods) by requiring
+the absolute error about the rounded sum, including the residual, to
+be strictly less than half the smaller adjacent spacing. Reject zero,
+subnormal results and $|\lambda_2|\ge180^\circ$ before wrapping. The
+maximum errors in longitude and latitude are $2^{-46}$ and $2^{-47}$
+degrees respectively. The [position bound](#requested-accuracy-for-measurements)
+is therefore at most $1.05a(\pi/180)(2^{-46}+2^{-47})<3.91\times10^{-16}a$.
+A position goal requires a rounded limit divided by $a$ of at least
+$4\times10^{-16}$, leaving room for the division error. Any failed
+check passes the original inputs to the next solver.
+
 ### Normalised walks
 
 For a nonpolar start and $10^{-30} \le \operatorname{distance}/a \le 0.12$, let $N$ now denote
