@@ -1,11 +1,5 @@
 # How Skarn works
 
-Take two points on the equator, 179° east and 179° west. Drawing a line
-between their coordinates on a flat map can send you almost all the way
-around the world. On the surface, the shortest route goes just 2° east.
-Skarn builds paths, boundaries and intersections from these shortest routes
-on the chosen surface. It needs no map projection or special split at 180°.
-
 | Question | Where to start |
 | --- | --- |
 | Where will a given heading and distance take me? | [Following a geodesic](#following-a-geodesic) |
@@ -15,10 +9,6 @@ on the chosen surface. It needs no map projection or special split at 180°.
 | Which side is inside? | [Boundaries and membership](#boundaries-and-membership) |
 | How much surface does a boundary enclose? | [Directed area](#directed-area) |
 | How does Skarn create new boundaries? | [Combining regions](#combining-regions) and [Buffers](#buffers) |
-
-Python and Rust use the same geometry routines. See the [API guide](api.md)
-for examples in both languages and [Precision and error](precision.md)
-for how Skarn decides when an answer is accurate enough to return.
 
 ## The surface model
 

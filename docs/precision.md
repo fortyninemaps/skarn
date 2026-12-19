@@ -1,16 +1,10 @@
 # Precision and error
 
-Suppose you use two GPS readings to measure a walk. Skarn can put a
-tight bound on the error in the distance **between the stored points**.
-That bound says nothing about how close the GPS readings were to your
-actual positions, or how far you walked between readings.
-
-Skarn treats the stored coordinates, spheroid parameters and other
-numeric inputs as exact. It tracks uncertainty introduced by its own
-calculations, including the final rounding to a Python `float` or Rust
-`f64`. A successful measurement gives you a value that meets the
-applicable error limit. If Skarn cannot establish that limit, it can
-report [insufficient precision](#when-a-calculation-fails).
+Skarn treats input coordinates, spheroid parameters and other numeric inputs as
+exact. It tracks uncertainty introduced by its own calculations, including the
+final rounding to a Python `float` or Rust `f64`. A successful measurement gives
+a value that meets the applicable error limit. If Skarn cannot establish that
+limit, it will report [insufficient precision](#when-a-calculation-fails).
 
 - [Default limits](#default-limits) and [choosing an absolute limit](#choosing-an-absolute-limit)
 - [How Skarn checks an answer](#how-skarn-checks-an-answer)
@@ -19,15 +13,15 @@ report [insufficient precision](#when-a-calculation-fails).
 
 ## Default limits
 
-Skarn uses two kinds of error limit. An **absolute** limit allows a
-fixed difference in the result's units. A **relative** limit scales with
-the magnitude of the exact answer. Skarn returns measurements in binary64,
-the standard double-precision format. The symbol $\varepsilon$ stands for the gap
-between 1 and the next larger binary64 number, $2^{-52} \approx 2.22 \times 10^{-16}$.
+Skarn uses two kinds of error limit. An **absolute** limit allows a fixed
+difference in the result's units. A **relative** limit scales with the magnitude
+of the exact answer. Skarn returns measurements in binary64, the standard
+double-precision format. The symbol $\varepsilon$ stands for the gap between 1
+and the next larger binary64 number, $2^{-52} \approx 2.22 \times 10^{-16}$.
 
-The length unit is the unit of the equatorial radius. If you give the
-radius in miles, linear limits use miles and area limits use square miles.
-WGS84 uses metres and square metres.
+The length unit is the unit of the equatorial radius. If the radius is specified
+in miles, linear limits use miles and area limits use square miles. WGS84 uses
+metres and square metres.
 
 | Result | Default maximum numerical error | What an explicit limit controls |
 | --- | --- | --- |
@@ -43,26 +37,25 @@ For an area of one square kilometre it allows about 3.6 billionths of
 a square metre. Exact zeros such as the distance from a point to itself
 and the perimeter of a full region stay zero.
 
-Bearings and longitudes wrap. A bearing just below 360° can round to 0°
-with a tiny error. Skarn compares angles on a continuous scale across
-the wrap.
-
 ## Choosing an absolute limit
 
-Use the [Python keywords or Rust measurement view](api.md#accuracy-goals)
-to set a positive, finite maximum error. It replaces the default for that
-output. For example, a ten-centimetre goal on `length` applies once to the
-whole path. It can allow Skarn to finish with less work. A stricter goal
-can require more work or fail, even if the default succeeds.
+Use the [Python keywords or Rust measurement view](api.md#accuracy-goals) to set
+a positive, finite maximum error. It replaces the default for that output. For
+example, a ten-centimetre goal on `length` applies once to the whole path. In
+some cases, relaxing error tolerances can allow Skarn to finish calculations
+with less work. Stricter goals may require more work or fail, even if the
+default succeeds.
 
-`inverse` checks distance and bearing separately and returns the pair only
-if both pass. Ask for `distance` alone if you only need the length. Calls
-that request different outputs can finish at different working precisions
-and return slightly different last digits.
+`inverse` checks distance and bearing separately and returns the pair only if
+both pass. Calls that request different outputs can finish at different working
+precisions and return slightly different last digits.
 
-**Final rounding matters.** On a sphere with a radius of one metre, a
-quarter turn along the equator is exactly $\pi/2$ metres. The nearest
-binary64 number is about $6.12 \times 10^{-17}$ metres away from that value.
+### Example
+
+To illustrate how sufficient precision may not be possible, consider a sphere
+with a radius of one metre. A quarter turn along the equator is exactly $\pi/2$
+metres. The nearest binary64 number is about $6.12 \times 10^{-17}$ metres away
+from that value.
 
 ```python
 from skarn import InsufficientPrecisionError, Point, Spheroid
@@ -76,20 +69,17 @@ except InsufficientPrecisionError:
     print("No float is close enough.")
 ```
 
-Even unlimited internal precision could not make the returned number
-meet the second limit. The [accuracy tests](../tests/accuracy.rs) use
-this example to check distances, path totals and areas.
+Even unlimited internal precision could not make the returned number meet the
+second limit. The [accuracy tests](../tests/accuracy.rs) use this example to
+check distances, path totals and areas.
 
 ## How Skarn checks an answer
 
 ### Enclosing the result
 
-An **enclosure** is a range $[\mathrm{lo}, \mathrm{hi}]$ known to contain the mathematical
-answer. A fast estimate can suggest where to look. The range around the
-estimate determines what Skarn can conclude.
-
-For a proposed rounded result $v$, the largest possible error over the
-enclosure is the distance to the farther endpoint.
+An **enclosure** is a range $[\mathrm{lo}, \mathrm{hi}]$ known to contain the
+mathematical answer. For a proposed rounded result $v$, the largest possible
+error over the enclosure is the distance to the farther endpoint.
 
 ```math
 \text{error} = \max\bigl(\lvert v - \mathrm{lo}\rvert, \lvert\mathrm{hi} - v\rvert\bigr)
@@ -101,11 +91,12 @@ interval. For example, if $0 < \mathrm{lo} \le \mathrm{hi}$, the default distanc
 requires $\text{error} \le 16 \varepsilon \times \mathrm{lo}$. The [interval calculation](../src/numeric/interval.rs)
 rounds the possible error upwards and the available allowance downwards.
 
-Some questions require a decision. To establish that one crossing comes
-before another, the two ranges of distances along the edge must be
-strictly ordered, or another geometric argument must settle the order.
-A loose measurement goal never authorises a guess about which side,
-direction or crossing to use.
+While numerical error tolerance can be used to relax the precision of
+measurements, it does not permit geometrical re-orderings. For example, if a
+segment is crossed by two other segments at some point along its span, the
+requested precision may make the order of the crossings ambiguous. When the
+correct geometric relationships are required, Skarn will attempt to refine the
+precision rather than permit ambiguity.
 
 ### Bounding an approximation
 
