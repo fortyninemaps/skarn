@@ -1,15 +1,13 @@
 # Mathematical foundations of Skarn
 
-Given two points on a spheroid, a numerical solver can find a geodesic
-between them. That leaves two questions. Is the path shortest, and how
-much could the reported distance change if we solved the equations
-exactly? The first question needs a geometric argument about all possible
-paths. The second needs a bound on the error in this particular solve.
-Skarn uses both kinds of argument for distances, areas and intersections.
+A numerical solution of the geodesic equations raises two questions.
+Does the path minimise distance between the endpoints? How far can
+the reported distance lie from the exact minimum? The first question
+requires a geometric argument about all possible paths. The second
+requires a bound on numerical error.
 
-This chapter assumes calculus, vector algebra and some familiarity with
-floating-point arithmetic. It develops the surface model and notation
-first. The later sections cover the following questions.
+This chapter assumes calculus, vector algebra and familiarity with
+floating-point arithmetic.
 
 - [How do rounding and truncation affect a decision?](#numerical-bounds)
 - [How does a geodesic on a spheroid reduce to integrals on a sphere?](#geodesic-kernel)
@@ -22,7 +20,7 @@ first. The later sections cover the following questions.
 ## Surface model and notation
 
 Rotate an ellipse with equatorial radius $a > 0$ and polar radius $b$
-about its polar axis. The flattening $f = 1 - b/a$ lies in
+about the polar axis. The flattening $f = 1 - b/a$ lies in
 $[-0.02, 0.02]$. Positive flattening gives an oblate spheroid, negative
 flattening a prolate spheroid, and zero a sphere. Write
 
@@ -34,8 +32,8 @@ e^2 &= 1-c^2 = f(2-f) \\
 \end{aligned}
 ```
 
-Both squared eccentricities are signed parameters. On a prolate body
-they are negative. Unless a factor of $a$ is shown, lengths and areas
+Both squared eccentricities are negative on a prolate body.
+Unless a factor of $a$ is shown, lengths and areas
 are in units of $a$ and $a^2$ respectively. The geodesic formulas use
 $s$ for physical distance and $\ell = s/a$ for normalised distance.
 Angles in equations are in radians unless marked in degrees.
@@ -52,7 +50,7 @@ In Cartesian coordinates the position divided by $a$ is
 p = (\cos\beta \cos\lambda, \cos\beta \sin\lambda, c\sin\beta).
 ```
 
-The normal is parallel to $(p_x, p_y, p_z/c^2)$. Comparing its vertical and
+The normal is parallel to $(p_x, p_y, p_z/c^2)$. Comparing the vertical and
 horizontal components gives $\beta = \operatorname{atan2}(c \sin \varphi, \cos \varphi)$. The azimuth
 $\alpha$ is the angle of the forward tangent clockwise from local north. At
 a pole the supplied longitude fixes this frame.
@@ -82,7 +80,7 @@ Both principal radii in these units lie strictly between 0.96 and 1.05.
 Indeed, the extrema of $M$ are $c^2$ and $1/c$, and those of $N$ are 1
 and $1/c$. In particular the Gaussian curvature $1/(a^2 M N)$ is positive.
 These bounds will control endpoint errors, how early two geodesics can
-meet again, and the error of approximating an arc by its tangent.
+meet again, and the error of the tangent approximation to an arc.
 
 ## Numerical bounds
 
@@ -93,7 +91,7 @@ the mathematical problem. An enclosure $[l,h]$ must contain the result
 for those inputs. A trial value can suggest where to search. Only a
 bound on the whole enclosure, or an exact identity, settles a decision.
 
-For example, a gap is within a tolerance $\tau$ if $h \le \tau$ and exceeds it
+For example, a gap is within a tolerance $\tau$ if $h \le \tau$ and exceeds the tolerance
 if $l > \tau$. A straddling interval leaves the question open. For a
 measurement returned as the binary64 number $v$, put
 
@@ -119,7 +117,7 @@ absolute allowance replaces the default for that output. Neither kind
 of allowance resolves an uncertain sign, branch or ordering.
 
 Skarn uses outward rounding for interval operations. If uncertainty
-prevents a decision, it can narrow a root bracket, include more series
+prevents a decision, Skarn can narrow a root bracket, include more series
 terms or recompute from the inputs at higher precision. The general
 geodesic calculation uses binary64, two binary64 components, then
 fixed-point endpoints on grids with 128 and 256 fractional bits. Fixed
@@ -145,10 +143,10 @@ down one float if rounding enlarged the allowance.
 For an absolute position limit, compare the exact endpoint with the
 rounded one on the surface. Let $\delta\varphi$ and $\delta\lambda$ bound the absolute latitude
 error and wrapped longitude error in radians. Travel on a meridian to
-the returned latitude $\varphi$ and then along its parallel. The shortest
+the returned latitude $\varphi$ and then along that parallel. The shortest
 distance cannot exceed the length of this route. By the
 [principal radius bounds](#metric-and-curvature) and
-$\cos \varphi \le \min(1, \pi/2 - |\varphi|)$, it is at most
+$\cos \varphi \le \min(1, \pi/2 - |\varphi|)$, the distance is at most
 
 ```math
 1.05\,a\left(\delta\varphi + \delta\lambda
@@ -156,15 +154,15 @@ $\cos \varphi \le \min(1, \pi/2 - |\varphi|)$, it is at most
 ```
 
 The longitude term vanishes at a pole. The bounds on the individual
-coordinates must include their conversion back to stored degrees.
+coordinates must include conversion back to stored degrees.
 
 ### Rounding the double-double correction
 
 Assume round-to-nearest binary64 with gradual underflow. In the
 arithmetic estimates below, $\mu = \varepsilon/2 = 2^{-53}$ is the unit roundoff.
 A double-double number represents the sum of two binary64 values, a
-leading part and a correction. TwoSum decomposes a sum into its rounded
-value and exact residual. For instance, given $h = \operatorname{round}(x+y)$ and
+leading part and a correction. TwoSum returns a rounded sum
+and the exact residual. For instance, given $h = \operatorname{round}(x+y)$ and
 $v = \operatorname{round}(h-x)$, the residual is $(x-(h-v)) + (y-v)$ with each
 operation rounded. FastTwoSum uses $y-(h-x)$ when $|x| \ge |y|$.
 The bounds here exclude overflow. See
@@ -183,17 +181,17 @@ in the estimate of $M$. This bound also applies when the heads cancel.
 
 For the other operations let $h$ be the rounded leading result. Each
 correction has magnitude below $5\mu |h|$. The following bounds include
-the error of computing the correction before rounding it outwards.
+the error of computing the correction before outward rounding.
 
 * For multiplication a fused multiply-add gives $ab - h$ exactly.
   The cross products each have magnitude at most $\mu |ab|$. Rounding
-  them, their sum and its addition to the residual costs at most
+  both products, the sum and the addition to the residual costs at most
   $(2 + 2 + 3)(1+\mu)^3 \mu^2 |ab|$. The omitted $\alpha\beta$ costs at most
   another $\mu^2 |ab|$.
 * For division the exact correction is
   $(a - hb + \alpha - h\beta)/(b + \beta)$. Each of the three numerator terms
   has magnitude at most $(1+\mu)\mu |a|$. Fuse the residual, round the
-  product, two additions and division by $b$. Their error contributes
+  product, two additions and division by $b$. These operations contribute
   at most $(1 + 1 + 2 + 3 + 3)(1+\mu)^6 \mu^2 |a/b|$. Replacing the
   denominator contributes less than $4\mu^2 |a/b|$.
 * For square root the numerator $a - h^2 + \alpha$ is bounded by
@@ -203,7 +201,7 @@ the error of computing the correction before rounding it outwards.
   less than $12\mu^2 |h|$.
 
 Use a signed allowance of $24\mu^2 |h|$. The largest bound above is less
-than $15\mu^2 |h|$. Rounding the allowance and its addition costs less
+than $15\mu^2 |h|$. Rounding the allowance and the final sum costs less
 than another $6\mu^2 |h|$. FastTwoSum then normalises without loss.
 Below $2^{-900}$ in the product, quotient,
 dividend, radicand or addition magnitude, use directed residual operations
@@ -235,16 +233,16 @@ rounding are
 \end{array}
 ```
 
-For example, perturbing the quotient by $\delta A$ and $\delta B$ changes it by
-$(\delta A - (A/B) \delta B)/(B + \delta B)$. Bounding its numerator from above and its
+For example, perturbing $A$ and $B$ by $\delta A$ and $\delta B$ changes the quotient by
+$(\delta A - (A/B) \delta B)/(B + \delta B)$. Bounding the numerator from above and the
 positive denominator from below gives the third row. Rationalising the
 difference of square roots gives the fourth.
 
-Require the leading denominator or radicand to exceed twice its radius
+Require the leading denominator or radicand to exceed twice the corresponding radius
 plus $10^{-60}$. This also keeps subtraction in the quotient bound well
 conditioned. Use leading limbs in these estimates and inflate the
 result by $1 + 32 \varepsilon$, where $\varepsilon = 2\mu$. Each leading limb differs from
-its centre by at most one unit roundoff relative to that limb. Even in
+the exact centre by at most one unit roundoff relative to that limb. Even in
 the quotient the denominator loses at most twice that, and the formula
 uses fewer than ten rounded operations on nonnegative terms. Include
 an absolute $10^{-200}$ before inflation to cover subnormal rounding, even
@@ -259,7 +257,7 @@ For $|x| < 0.001, 0.13, 0.8$ retain respectively 3, 7, 11 nonconstant
 terms of the cosine and sinc series. The next term bounds each tail
 by $10^{-24}$. Retain the first 1, 2, 4 terms in compensated arithmetic.
 Evaluate the remaining polynomial in $y = x^2$ in binary64. If $A$ is the
-magnitude of its leading (lowest order) cosine coefficient, successive
+magnitude of the leading (lowest order) cosine coefficient, successive
 coefficients decrease by at least a factor of ten. The derivative of
 either polynomial on $|y| \le 1$ is bounded by
 $A \sum j 0.1^j < A$. Allow $A$ times the uncertainty in the leading limb
@@ -298,7 +296,7 @@ the entire residual interval to lie strictly inside $(-0.8, 0.8)$.
 ## Geodesic kernel
 
 A geodesic has zero tangential acceleration when traversed at constant
-speed. It minimises length locally. The **direct problem** follows such
+speed. Geodesics minimise length locally. The **direct problem** follows such
 a curve from a point and an initial azimuth for a specified distance.
 The **inverse problem** finds the shortest path between two points.
 Several initial azimuths can give the same minimum length.
@@ -419,7 +417,7 @@ the error after degree $N$ in any integral is at most
 ```
 
 Indeed, $|x| \le q$ everywhere on the arc. To verify the coefficient
-bound for $D$ and $x/D$, expand the square root and its reciprocal by
+bound for $D$ and $x/D$, expand the square root and reciprocal square root by
 the binomial theorem. For $I_3$ put $y = -x$ and $d = (1-f)/(2-f)$.
 The series of $1/(1-d(1-\sqrt{1-y}))$ has nonnegative coefficients
 bounded term by term by those at $d = 1$, which gives $1/\sqrt{1-y}$.
@@ -468,13 +466,13 @@ For instance, if $F(x) > 0$ and the lower derivative bound is $d > 0$,
 the left endpoint of $W$ lies at or to the left of $x - F(x)/d$.
 Integrating the slope shows that the residual there is nonpositive.
 The other sign is symmetric. A zero exists, strict monotonicity gives
-uniqueness within $W$, and the mean value theorem places it in the
+uniqueness within $W$, and the mean value theorem places the zero in the
 Newton interval. Evaluate the outputs over that interval.
 
 ### Why the inverse root is shortest
 
-Interval Newton certifies a root in a small window. How do we know
-there is no shorter path outside it? A minimiser exists because the
+Interval Newton certifies a root locally. Global minimality requires
+excluding shorter paths outside the window. A minimiser exists because the
 spheroid is compact and connected
 ([Lang, Theorem 1.23](https://people.math.ethz.ch/~lang/RG.pdf#page=18)).
 Once the symmetry and cut tests exclude the limiting paths, every
@@ -483,7 +481,7 @@ That equation has at most one root.
 
 #### Limits on a shortest path
 
-The cut point along a geodesic is the last point up to which it
+The cut point is the last point along a geodesic up to which the path
 minimises distance from the start. The cut locus is the set of such
 points over all initial directions. A path can stop minimising when
 two distinct shortest routes meet, or when neighbouring geodesics
@@ -497,7 +495,7 @@ how far a minimising path can continue.
 
 * **Opposite meridian.** Reflection in the starting meridian gives a
   second path of equal length to the same point with the opposite east
-  component. Following it by the original continuation would leave a
+  component. Joining the reflected path to the original continuation leaves a
   corner that could be shortened.
 * **Auxiliary half-turn.** At $\theta = \sigma_2 - \sigma_1 = \pi$ the auxiliary endpoint
   is antipodal, so $\beta_2 = -\beta_1$ and $\omega = \pi$. Reversing the initial north
@@ -509,12 +507,12 @@ how far a minimising path can continue.
   $m_{12} = b \cos^2\sigma_1 \Delta J$ at the half-turn vanishes. Varying the initial
   heading at fixed distance gives a normal Jacobi field with scalar
   component $m_{12}$ ([Karney, section 3](https://arxiv.org/pdf/1109.4448#page=4)).
-  It starts at zero with unit derivative and vanishes again here.
+  The scalar starts at zero with unit derivative and vanishes at the half-turn.
   A minimiser cannot extend past this conjugate point
   ([Lang, Theorem 3.16](https://people.math.ethz.ch/~lang/RG.pdf#page=45)).
 
 Before the half-turn the auxiliary path is the unique shorter great-circle
-arc for some $0 < \omega < \pi$. With $B = \cos \beta_1 \cos \beta_2 > 0$ it satisfies
+arc for some $0 < \omega < \pi$. With $B = \cos \beta_1 \cos \beta_2 > 0$ the arc satisfies
 
 ```math
 \begin{gathered}
@@ -525,14 +523,14 @@ u = \frac{B\sin\omega}{\sin\theta} \\
 ```
 
 Any minimiser must have $\lambda \le \pi$. For $0 < L < \pi$ the wrapped difference
-determines whether it goes east or west. At $L = \pi$ a nonmeridional
-solution and its westgoing reflection have equal length.
+determines the direction of travel. At $L = \pi$ a nonmeridional
+solution has the same length as the westgoing reflection.
 
 #### Uniqueness of the interior root
 
 The [inverse solver](../src/geodesic/inverse.rs) uses the far side when
 the leading part of the absolute longitude difference exceeds 90°.
-It retains the low part in the target. Working with gaps to $\pi$ on the
+The target retains the low part. Working with gaps to $\pi$ on the
 far side preserves differences too small to survive a subtraction
 of rounded angles.
 
@@ -547,7 +545,7 @@ Since $|C| < 0.021 \pi \times 2.021/(1 + 0.979 \times 0.97) < 0.07$, every inter
 root lies in the solver's $0 < t < 2$.
 
 Divide [Karney's equation (46)](https://arxiv.org/pdf/1109.4448#page=6)
-for $d\lambda/d\alpha_1$ by its spherical counterpart for $d\omega/d\alpha_1$. The common
+for $d\lambda/d\alpha_1$ by the spherical counterpart for $d\omega/d\alpha_1$. The common
 factor $1/(\cos \alpha_2 \cos \beta_2)$ cancels, with the result extending by
 continuity through a due east or west terminal heading. Write $c = 1-f$.
 
@@ -559,12 +557,12 @@ F' &= \frac{m_{12}}{a\sin\theta} \\
 \end{aligned}
 ```
 
-For $|f| \le 0.02$ we have $c > 0.979$, $|k^2| < 0.042$ and $D > 0.97$.
+For $|f| \le 0.02$, $c > 0.979$, $|k^2| < 0.042$ and $D > 0.97$.
 Since $\sin^2\sigma_2 - \sin^2\sigma_1 = \sin(\sigma_1 + \sigma_2) \sin \theta$, rationalising $D_2-D_1$
 gives $|D_2-D_1|/\sin \theta \le 0.042/(2 \times 0.97)$. Also $|\Delta J| \le 0.042 \theta/0.97$.
 For $\theta \le \pi/2$, $\theta/\sin \theta \le \pi/2$, so $F' > 0.8$ for either sign of $f$.
 
-**Oblate spheroids.** For $\pi/2 \le \theta < \pi$ we have $\Delta J \ge 0$ and
+**Oblate spheroids.** For $\pi/2 \le \theta < \pi$, $\Delta J \ge 0$ and
 
 ```math
 \begin{gathered}
@@ -580,9 +578,9 @@ Hence $\lambda$ increases strictly throughout the interior.
 **Prolate spheroids.** Put $E = f(2-f) < 0$ and $g = \sin^2(\theta/2)$.
 
 Parametrise the auxiliary arc by normalising the straight chord
-$p(v) = (1-v)p_1 + v p_2$, $0 \le v \le 1$, between its two unit vectors.
-Its squared norm is $H = 1-4g v(1-v)$. Since $p \times p' = p_1 \times p_2$, its
-angular speed is $d\sigma/dv = \sin \theta/H$. This cancels the factor $1/\sin \theta$
+$p(v) = (1-v)p_1 + v p_2$, $0 \le v \le 1$, between the endpoint unit vectors.
+The squared chord norm is $H = 1-4g v(1-v)$. Since $p \times p' = p_1 \times p_2$,
+the angular speed is $d\sigma/dv = \sin \theta/H$. This cancels the factor $1/\sin \theta$
 in $u$. Substituting in $C = f u \Delta I_3$ gives the following exact
 formula. Here $Z$ denotes the **squared** vertical coordinate.
 
@@ -601,7 +599,7 @@ normalised chord lies in $[0,1]$, so $c^2 + E Z \ge 1$. The integrand is
 smooth locally in $g$ over the whole chord. Since $h$ and $h'$ are
 positive, $A > 0$ and $A' = \int_0^1 U (h + Z h')/H^2 dv > 0$. Thus
 $d\lambda/d\omega \ge 1$ for $\omega \le \pi/2$. For $\omega > \pi/2$ put $q = \pi-\omega$. Wherever
-$\lambda \le \pi$, we have $|E| B A \le q/\sin q$ and therefore
+$\lambda \le \pi$, $|E| B A \le q/\sin q$ and therefore
 
 ```math
 \frac{d\lambda}{d\omega} \ge 1 - |E| B A \cos q \ge 1 - q \cot q > 0.
@@ -611,12 +609,12 @@ The last inequality uses $\tan q > q$. The prolate slope can change
 sign beyond $\lambda = \pi$. For either shape every interior zero for $L \le \pi$
 has positive slope. A second zero would require the continuous residual
 to return to zero from above, which that slope excludes. This justifies
-the sign updates in the bracketed solve. Either its [short-arc bound](#shortening-the-solves)
+the sign updates in the bracketed solve. Either the [short-arc bound](#shortening-the-solves)
 or interval Newton inclusion suffices to certify the unique interior root.
 
 #### Symmetries and cut tests
 
-Use the sign of the original flattening even when its fixed-point
+Use the sign of the original flattening even when the fixed-point
 enclosure contains zero. For distinct positions a pole or $L = 0$
 requires a meridian. Opposite poles admit every meridian. For exact
 antipodes, central inversion followed by reversal gives a second shortest
@@ -625,7 +623,7 @@ path. The paths differ because inversion fixes no midpoint.
 **Oblate spheroids.** As $\omega \to \pi$, $u \to 0$ and $\lambda \to \pi$ unless
 $\beta_2 = -\beta_1$. For opposite latitudes $\cos \theta = -1 + B(1 + \cos \omega)$,
 so $u \to u_m = \cos \beta_1$. Write $K(u) = f u \Delta I_3$ for the half-turn
-correction. It increases strictly on $[0,u_m]$ because increasing $u$
+correction. The function increases strictly on $[0,u_m]$ because increasing $u$
 decreases $k^2$ and increases $\Delta I_3$. Thus the interior branch ends at
 $L = \pi - K(u_m)$. For opposite latitudes and $0 < L < \pi$ the solver
 compares the remaining longitude with this maximum correction.
@@ -633,7 +631,7 @@ compares the remaining longitude with this maximum correction.
 * For $\pi-L > K(u_m)$ the solution is interior.
 * Equality gives a single half-turn with zero initial north component.
   On the equator the solver accepts [exact equality](../tests/geodesics.rs)
-  at $L = (1-f)\pi$ by comparing in degrees. Away from the equator it
+  at $L = (1-f)\pi$ by comparing in degrees. Away from the equator the solver
   requires strict separation or retries.
 * For $0 < \pi-L < K(u_m)$, solve $K(u) = \pi-L$. The two
   signs of the initial north component give equal shortest lengths.
@@ -645,14 +643,14 @@ at opposite latitudes.
 **Prolate spheroids.** A nonmeridional half-turn would give $\lambda > \pi$.
 On the equator $\lambda = c \omega$ directly, with a tie only at $L = \pi$.
 At $L = \pi$ consider the shorter meridian through a pole. For
-$\beta_2 \ne -\beta_1$ its arc $\theta_m = \pi - |\beta_1+\beta_2|$ is below $\pi$, so $\lambda(\pi) = \pi$
+$\beta_2 \ne -\beta_1$ the meridian arc $\theta_m = \pi - |\beta_1+\beta_2|$ is below $\pi$, so $\lambda(\pi) = \pi$
 by continuity and the limiting slope is $m_{12}/(a \sin \theta_m)$.
 
 * If $m_{12} > 0$, then $\lambda < \pi$ just inside the endpoint. An earlier
   interior crossing is impossible, so this meridian is shortest.
 * If $m_{12} < 0$, the reduced length, initially positive, has already
   vanished. The meridian has passed a conjugate point. The interior
-  solution and its reflection must minimise. This also covers opposite
+  solution and the reflected solution must both minimise. This also covers opposite
   latitudes, where both meridians have $\theta = \pi$ and $b \cos^2\sigma_1 \Delta J < 0$.
 
 Retry if the cut comparison is unresolved or the prolate meridian's
@@ -678,7 +676,7 @@ displacements by outward rounding in radians and units of $a$.
 
 If $|\varphi_1| + |\varphi_2|$ is also within that threshold, move both endpoints to
 the equator. Otherwise keep the endpoint nearer the equator and move
-the other to its opposite latitude. The total meridian displacement
+the other to the opposite latitude. The total meridian displacement
 is bounded by $r = 1.05 (|\varphi_1| + |\varphi_2|)$ or $r = 1.05 |\varphi_1 + \varphi_2|$,
 respectively. For an equatorial pair on a prolate body, or on an oblate
 body with $\pi-L > \pi f$, the shortest length is simply $L$. Widen by $r$.
@@ -691,8 +689,8 @@ and the reduced latitude formula give
 $t \le \sin(\pi t/2) = \cos \varphi \le \cos \beta \le \pi t/(2(1-f)) \le 2t$. Only proposals
 between those bounds need the full reduced latitude calculation.
 
-An admissible half-turn is shortest to its own endpoint at longitude
-separation $\pi-K(u)$. The case $u = 0$ is a meridian. The parallel has
+An admissible half-turn minimises distance for the corresponding
+endpoints at longitude separation $\pi-K(u)$. The case $u = 0$ is a meridian. The parallel has
 radius $a \cos \beta \le a$, so the triangle inequality bounds the error in
 the requested distance.
 
@@ -738,7 +736,7 @@ and $\cos \theta(x) > r$. The latter keeps the arc below a quarter turn
 throughout the window since the derivative of $\cos \theta$ has magnitude
 at most one. The slope bound then brackets a unique zero in the window.
 
-Both paths are shorter than the cut distance. Their endpoints differ
+Both paths are shorter than the cut distance. The endpoints differ
 only in longitude, so the parallel gives a distance error bound of
 $1.05 a |F(x)| \le a r$. The unnormalised east components change by
 at most $r$. The north components depend on $1-\cos t$ with coefficients
@@ -783,7 +781,7 @@ k = I_3'-1 = -\frac{c d}{1+cD} = -\frac{m d}{1+m d}.
 For $\theta \le 1/8$, [Gauss–Legendre quadrature](../src/geodesic/local/quadrature.rs)
 integrates the two corrections $d, k$ for the inverse. Add one to each
 mean and multiply by $\theta$. [Walks](#normalised-walks) first divide each
-integrand by its initial value. Spheres need neither correction.
+integrand by the corresponding initial value. Spheres need neither correction.
 For an $n$-node rule, Hermite interpolation at the nodes, each used
 twice, bounds the mean error of a function $g$ by
 
@@ -815,7 +813,7 @@ B(y) &= \frac{m A(y)}{1-m A(y)}.
 \end{aligned}
 ```
 
-Both series converge around zero and their coefficients divided by $K$
+Both series converge around zero. The coefficients divided by $K$
 are nondecreasing in positive $K, m$. At $K = 0.042$, $m = 0.51$,
 bound the larger coefficient of $y^{2n}$ divided by $K N_n$ by $C_n$.
 
@@ -850,7 +848,7 @@ inverse. For walks retain the dependence of the sine error on the arc.
 ### Rounding the inverse integrals
 
 Inverses evaluate both correction means in binary64. Write $\delta v$ for the
-absolute error about the leading limb of an input $v$, including its
+absolute error about the leading limb of an input $v$, including the
 low limb. Use an upper bound for $K$ throughout. Require
 $R = \delta z_0 + 0.126 \delta r_0 + \delta\theta \le 10^{-6}$. Add the quadrature remainder and the
 following common radius to each computed mean before combining with
@@ -874,8 +872,8 @@ K (32\mu + 2R + \delta c) + \delta({e'}^2)
   With positive denominators above 1.9, forming $1+x$, the root, the
   sum and the quotient costs below $4\mu |d|$ in the rational expression
   for $d$. Allow $8\mu |k|$ for the extra products, sums and division in
-  $k$. The positive exact weights sum to one. Their combined absolute
-  error is at most $5 \times 10^{-16}$. A rounded weight product and at most
+  $k$. The positive exact weights sum to one. The combined absolute
+  error in the stored weights is at most $5 \times 10^{-16}$. A rounded weight product and at most
   four additions bring the weight and summation cost below $6\mu K$.
   The common radius covers these contributions with room for rounding
   the bound. The ball's absolute allowance covers subnormal errors.
@@ -885,7 +883,7 @@ K (32\mu + 2R + \delta c) + \delta({e'}^2)
 For an inverse, exclude poles and differences above 7° latitude or
 40° longitude. Put $W_i = 1 - e^2 \sin^2\varphi_i$. The reduced-latitude formula
 gives $\sin(\beta_2-\beta_1) = c \sin(\varphi_2-\varphi_1)/\sqrt{W_1 W_2}$. This preserves the exact
-geodetic latitude difference before taking its sine. Reuse the rotation
+geodetic latitude difference before evaluating the sine. Reuse the rotation
 for that difference to recover the second latitude by angle addition.
 
 The [normalised chord](#uniqueness-of-the-interior-root) gives a
@@ -921,7 +919,7 @@ The integral check still requires $\theta \le 0.125$.
 
 The trial ends at longitude difference $\Delta\lambda + F$, where
 $F = g - f p \Delta I_3$. This expression retains the low part of the target
-even for a tiny residual. Write $M = \max |F|$ from its enclosure.
+even for a tiny residual. Let $M = \max |F|$ over the residual interval.
 Apply the [near-side derivative bound](#shortening-the-solves) after
 reflecting westward paths. Require $2M \le 0.01$ and a window of radius
 $2M$ around the trial that excludes zero, except for an exact meridian
@@ -932,7 +930,7 @@ by $2M$ for the bearing calculation.
 
 For length use the [first variation of arc length](https://people.math.ethz.ch/~lang/RG.pdf#page=14).
 Write $L = c \Delta I_1$ for length divided by the equatorial radius. Moving
-the endpoint along its parallel gives $dL/d\lambda_{\mathrm{end}} = \cos \beta_2 \sin \alpha_2 = p$.
+the endpoint at constant latitude gives $dL/d\lambda_{\mathrm{end}} = \cos \beta_2 \sin \alpha_2 = p$.
 Differentiating the spherical cosine rule gives
 
 ```math
@@ -969,8 +967,8 @@ Cauchy–Schwarz. Hence the paths agree, including any shorter competitor.
 For a nonpolar start and $10^{-30} \le \operatorname{distance}/a \le 0.12$, let $N$ now denote
 the norm used to convert the starting latitude to reduced latitude.
 Then $N^2 = \cos^2 \varphi_1 + c^2 \sin^2 \varphi_1$. Since
-$z_0 = c \sin \varphi_1/N$, we have $N D(0) = 1$ for either sign of flattening.
-Divide each integrand by its value at the start. Both corrections now
+$z_0 = c \sin \varphi_1/N$, $N D(0) = 1$ for either sign of flattening.
+Normalise both integrands by the respective initial values. Both corrections now
 vanish there, so the error of the binary64 node calculations shrinks
 with the arc. Factoring the height difference avoids cancellation.
 
@@ -992,7 +990,7 @@ binary64 number. Require $0 \le t < 0.125$ and choose the quadrature order
 at $t$. Only the residual controls the error of the proposal. On a
 sphere both the arc and $\Delta I_3$ equal $\operatorname{distance}/a$ directly.
 
-Use hats for leading limbs and $\delta$ for their absolute error bounds.
+Hats denote leading limbs and $\delta$ denotes absolute error bounds.
 Require $\delta z_0 + \delta r_0 \le 4\mu$, $\delta E \le \mu$, $\delta q \le 2\mu$ and an upper bound
 $L \le 0.043$ on $|E|$. Widen each mean by
 
@@ -1007,7 +1005,7 @@ M &= (|\hat r_0| + t)\,\delta z_0 + (|\hat z_0| + t)\,\delta r_0 \\
 Retain the squared amplitude $\rho^2 = z_0^2 + r_0^2 \le 1$, which can be small
 near an equatorial track. Since $|A| \le \rho^2$, forming $A$ from the leading
 inputs costs at most $2.01\mu (\hat{z}_0^2 + \hat{r}_0^2)$. The error in either $\rho^2$ or
-$B$ from replacing the inputs by their leading limbs is below $9\mu$.
+$B$ from using only the leading input limbs is below $9\mu$.
 The floor in $P$ covers these differences and the rounded products,
 so $|F(v)| \le v P$ and $|F'(v)| \le 2P$ throughout the trial.
 
@@ -1018,8 +1016,8 @@ cosine sums are below 0.00261 and 0.00783 respectively. Apply the
 
 To see how these bounds enter the mean, write the quadrature nodes as
 $v_i = t s_i$ with weights $w_i$. Exactness for linear functions gives
-$\sum w_i s_i = 1/2$. The weights are positive, so we can average absolute
-errors. Symmetry also gives $\sum s_i = n/2$ without weights.
+$\sum w_i s_i = 1/2$. Positive weights allow averaging absolute errors.
+Symmetry also gives $\sum s_i = n/2$ without weights.
 
 1. Node rounding and multiplication cost at most $(.91 + s_i) \mu t$ in
    $v_i$. The bound on $F'$ gives mean error at most $2.82 \mu P t$.
@@ -1051,7 +1049,7 @@ of the bound and additive underflow.
 With bars denoting means over the trial, form the compensated residual
 $R = (t - G) + t \bar d$ and set $h = R/(1+d(t))$. At the endpoint the
 error in either correction is at most $t (24\mu L + \delta E) < 0.26\mu$.
-Since $|F(t)| \le t \sqrt{A^2+B^2} \le t$, we have $1+d(t) > 0.997$. Allow
+Since $|F(t)| \le t \sqrt{A^2+B^2} \le t$, $1+d(t) > 0.997$. Allow
 $1.02 \delta R + 6\mu \operatorname{upper}(|R|)$ for the binary64 step, including the rounded
 sum and quotient.
 
@@ -1068,7 +1066,7 @@ this allowance by 1.03 and add $0.013 R^2/(2 \times 0.97^2)$. Thus enclose
 \end{aligned}
 ```
 
-When the destination lies across a pole, measure its longitude from
+For a destination across a pole, measure longitude from
 the opposite meridian. Wrap before rounding. For the default local
 shortcut, require both ends of each coordinate enclosure to round to the
 same binary64 value. This protects small offsets from Greenwich that could
@@ -1079,10 +1077,10 @@ test the rounded endpoint against the full coordinate enclosures.
 ### Several edges at once
 
 The same estimates apply independently to each edge in a vectorised
-calculation. Each lane retains its own angle reduction, series degree,
+calculation. Each lane has a separate angle reduction, series degree,
 quadrature order, residual and rounding budget. Converting a ball to
 an interval requires finite leading limb, correction and radius. An
-inconclusive lane can be recomputed from its original endpoints.
+inconclusive lane can be recomputed from the original endpoints.
 
 ### Total length and perimeter
 
@@ -1105,12 +1103,12 @@ edges with both endpoints of each interval in the working precision
 throughout the sum. A single edge uses the scalar solver directly.
 
 Squaring the tangent components of a tiny edge can lose some or all of
-their significant bits on the fixed-point grid. If the final inverse
+the significant bits on the fixed-point grid. If the final inverse
 fails or yields a loose interval, recompute that edge with the first
 pass solver and round the bounds outwards onto the grid. Keep the
 tighter enclosure. If no inverse succeeds, a meridian and a parallel
 give an upper bound $1.05 (|\Delta\varphi| + |\Delta\lambda|)$ for angles in radians.
-If it is below 2.9, [uniqueness follows](#validating-and-excluding-short-edges)
+If the bound is below 2.9, [uniqueness follows](#validating-and-excluding-short-edges)
 and the interval from zero to this bound can stand in for the unresolved
 length. The same aggregate test must still pass. Even with a lower
 bound of zero, distinct endpoints prove a positive length, so an upper
@@ -1123,9 +1121,9 @@ can still grow.
 
 ## Directed area
 
-A simple directed ring selects the surface to the left of its boundary.
+A simple directed ring selects the surface to the left along the boundary.
 Reversing the ring exchanges the two sides. Write $S$ for the total
-surface area. A line integral around the boundary determines its area
+surface area. A line integral around the boundary determines the selected area
 modulo $S$. A reliable sign is essential because a tiny negative value
 can select nearly the whole surface.
 
@@ -1144,8 +1142,8 @@ R^2 = a^2 H(1), \qquad S = 4\pi R^2.
 
 Keep longitude fixed and map the point to a sphere of radius $R$ at
 height $H(z)/H(1)$ in units of $R$. Differentiating this height shows
-that the map preserves area. It need not map a geodesic to a great
-circle. Integrate along the actual image. With $u$ now the unit
+that the map preserves area. The image of a geodesic need not be a
+great circle. Integrate along the actual image. With $u$ now the unit
 position on this sphere and $h$ a unit anchor whose antipode avoids the
 boundary, the [solid angle formula of Binysh and Alexander](https://arxiv.org/pdf/1805.10358#page=4)
 gives the directed sum
@@ -1169,7 +1167,7 @@ polar anchor replaces $H(1)$ in the strip integrand by $-H(1)$, changing
 the sum by $-n S$. At a polar vertex take a common reference meridian for
 both incident edges and include the longitude jump. Use the same anchor
 for every ring. For example, an eastward circuit of the equator has
-$H(z) = 0$ along every edge. Its one longitude turn supplies the entire
+$H(z) = 0$ along every edge. The single longitude turn supplies the entire
 northern hemisphere area $S/2$.
 
 For $f = 0$ a triangle fan gives an alternative. For unit vectors
@@ -1200,8 +1198,8 @@ The last equation removes the apparent pole singularity. A longitude
 jump on a meridian contributes $-H(\pm1) \Delta\lambda$ at the pole.
 
 Both forward headings of a non-meridional shortest arc lie in the same
-east or west half-plane. Reflect them east and write their unrounded
-tangent components at a common scale as $(E_i,N_i)$. The half-angle identity
+east or west half-plane. Reflect both headings east and write the
+unrounded tangent components at a common scale as $(E_i,N_i)$. The half-angle identity
 
 ```math
 \tan\left(\frac{\alpha_1-\alpha_2}{2}\right)
@@ -1209,8 +1207,9 @@ tangent components at a common scale as $(E_i,N_i)$. The half-angle identity
 ```
 
 lets one arctangent resolve a small heading change directly. The
-first denominator is positive. Use the second form only when its
-denominator is proven larger in magnitude, normalising its sign.
+first denominator is positive. Use the second form only when the
+second denominator has provably larger magnitude. Normalise the sign
+of the denominator before division.
 Restore the longitude sign after doubling the angle.
 
 Differentiate $G$ to obtain $G + 2x(1 + p x) G' = c^2(1 + p x)^2$.
@@ -1277,7 +1276,7 @@ A ring whose vertices satisfy $|\varphi| \le 60^\circ$ and whose spans in latitu
 and unwrapped longitude are each at most 0.0004° has zero winding.
 Subtract the value of $H$ at the southernmost vertex throughout that
 ring. This changes the integral by a constant times $\sum \Delta\lambda = 0$.
-Each ring can have its own origin.
+The origin may differ between rings.
 
 In this section let $u = \sin \varphi$. Express the same primitive in the
 geodetic coordinate as $H(\sin \beta(\varphi))$, abbreviated to $H$ below.
@@ -1359,7 +1358,7 @@ uses $|\sin((\varphi_1+\varphi_2)/2) - m| \le X^2/8$. Therefore
 
 The total error in the mean is below $(650/480 + 21/12) r^4 < 4r^4$.
 
-For a centred primitive, let $\varphi_0$ be the latitude of its origin and
+For a centred primitive, let $\varphi_0$ be the latitude of the origin and
 $\Delta\varphi = \varphi - \varphi_0$. Compute the difference in latitude sines as
 $du = \sin(\Delta\varphi) [\cos \varphi_0 - \sin \varphi_0 \sin(\Delta\varphi)/(1 + \cos(\Delta\varphi))]$.
 The density $g(u) = c^2/W^2$ has fourth derivative
@@ -1369,7 +1368,7 @@ g^{(4)}(u) = c^2\left[\frac{72(e^2)^2}{W^4}
   + \frac{1152(e^2)^3 u^2}{W^5} + \frac{1920(e^2)^4 u^4}{W^6}\right].
 ```
 
-Its magnitude is below 0.27. Simpson's rule for the mean density
+The fourth derivative has magnitude below 0.27. Simpson's rule for the mean density
 therefore costs at most $0.27 |du|^4 / 2880 < |du|^4 / 1000$. Multiply
 by $du$ and propagate the complete interval through the directed sum.
 
@@ -1435,7 +1434,7 @@ even moments and the regular area correction the odd moments.
 #### Shared moment recurrence
 
 Write $P = z_1$, $Q = z_2$, $n = (Q-P)/2$, $l = 1-g$. At the midpoint
-of the arc the height and its derivative in $\sigma$ are $m/\sqrt{l}$ and $n/\sqrt{g}$.
+of the arc the height and the derivative with respect to $\sigma$ are $m/\sqrt{l}$ and $n/\sqrt{g}$.
 Since $z'' = -z$, the squared amplitude $C = z^2 + {z'}^2 = m^2/l + n^2/g$
 is constant. Integrate $(z^{j-1} z')' = (j-1) C z^{j-2} - j z^j$ using the
 endpoint derivatives $(Q-P \cos \theta)/\sin \theta$ and $(Q \cos \theta-P)/\sin \theta$.
@@ -1473,7 +1472,7 @@ bound is then below $2 \times 10^{-24}$.
 
 Require $|t| \le 0.075$, $g \le 0.004$ and $|x| \le 0.04$. The series of
 $\theta/\sin \theta$ in $g$ starts at one with coefficient ratio $2j/(2j+1)$.
-Its tail after degree 10 is below $0.004^{11}/(1-0.004) < 5 \times 10^{-27}$.
+The tail after degree 10 is below $0.004^{11}/(1-0.004) < 5 \times 10^{-27}$.
 For $\arctan(x)/x$ through degree seven in $x^2$ the alternating tail
 is at most $0.04^{16}/17 < 3 \times 10^{-24}$.
 
@@ -1512,8 +1511,8 @@ C'(g) = \left\langle\frac{U}{D^2(1+w)}
 Consequently $|C| < .52$, $|C'| < .54$, and
 $|F'(t)-1| \le .041(.52 + .08^2 \times .54/2) < .022$. For a residual
 bound $|F| \le r \le 10^{-6}$ the exact root $t^*$ lies within $r/.978$ of
-$t$, inside the interval just analysed. Its length is below
-$1.021 \times 2 \arcsin \sqrt{.003} < .12$, so it is [uniquely shortest](#validating-and-excluding-short-edges).
+$t$, inside the interval just analysed. The corresponding arc length is below
+$1.021 \times 2 \arcsin \sqrt{.003} < .12$, so the arc is [uniquely shortest](#validating-and-excluding-short-edges).
 
 Let $\nu$ be the probability measure proportional to $w/P$ on the chord.
 Differentiating the quotient for $R$ gives
@@ -1530,7 +1529,7 @@ Differentiating the quotient for $R$ gives
 The first integrand has magnitude below .449. The logarithmic
 derivative lies in $[0,4.25]$. Since $|z-Z| < .00176$ and
 $|n| < .03575$, the range of $H$ is below .077. A variable's standard
-deviation is at most half its range, by centring at the midpoint.
+deviation is at most half the range, by centring at the midpoint.
 Cauchy–Schwarz therefore bounds the covariance by $.077 \times 4.25/4$,
 giving $|dR/dg| < .532$. Finally $dg/dt = B \sin t/2$, so
 
@@ -1585,7 +1584,7 @@ shortest arc with opposite endpoint latitudes a half-turn about the
 equatorial midpoint exchanges the endpoints and the integral is zero.
 Reflection across the equator and reversing traversal each negate an
 edge integral. Swapping the latitudes at fixed longitude difference
-preserves it by reflection in the middle meridian followed by reversal.
+preserves the integral by reflection in the middle meridian followed by reversal.
 Group equivalent edges using the exact latitudes and both parts of the
 longitude difference. Cancel opposite contributions before evaluating
 the remaining terms.
@@ -1623,8 +1622,8 @@ G(x) = F(x) \int_0^x F(v)\,dv
 \end{gathered}
 ```
 
-Apply the longitude sign at the North Pole, reverse it at the South
-Pole and assign zero to a meridian through the pole. Integrate the
+Use the longitude sign at the North Pole and the opposite sign at the
+South Pole. Assign zero to a meridian through the pole. Integrate the
 series through degree $N$ with moments $M_j = \int_0^T x(t)^j\,dt$.
 Integration by parts for even powers of the secant gives
 
@@ -1639,7 +1638,7 @@ Coefficient bounds $|F_j| \le 2$ and $|G_j| \le 4j$ follow by expanding
 $F = (1 - e^2 x)(1 - e^2 x)^{-1/2}(1 - x)^{-1/2}$ and multiplying series.
 Add tails $2T Z^{N+1}/(1 - Z)$ and $4T (N+1) Z^{N+1}/(1 - Z)^2$
 respectively before scaling. Bound the error in $T$ by the angular
-residual including its tail divided by $1 - 4Z/(1 - Z)^2$. This lower
+residual including the series tail, divided by $1 - 4Z/(1 - Z)^2$. This lower
 slope bound follows from $M_j' = Z^j - 2j \tan(T) M_j$ and
 $\tan(T) M_j \le Z^{j-1} \tan(T) M_1 \le Z^j$ for $j \ge 1$. Evaluate the area
 over the resulting interval for $T$.
@@ -1648,7 +1647,7 @@ over the resulting interval for $T$.
 
 A segment is the finite, unique shortest path between distinct
 endpoints. A predicate can decide whether two arcs meet without
-constructing their intersection. This distinction matters when the
+constructing the intersection. This distinction matters when the
 intersection is extremely close to an endpoint or when a length in
 the output unit would overflow.
 
@@ -1661,13 +1660,13 @@ On this compact, even-dimensional, positively curved surface,
 [Klingenberg's estimate, Abresch and Meyer, theorem 1.5](https://library.slmath.org/books/Book30/files/abresch.pdf#page=5)
 gives an injectivity radius of at least $0.96\pi > 2.9$. Thus any path
 of length below $2.9$ proves uniqueness of the shortest route between
-its endpoints. The path used for the upper bound can be much simpler
+the endpoints. The path used for the upper bound can be much simpler
 than the geodesic.
 
 Interpolate geodetic latitude and unwrapped longitude linearly. An upper
 bound on the shortest length is $0.019 \operatorname{hypot}(\Delta\varphi, h \Delta\lambda)$ for angles in
 degrees, since $1.05 \pi/180 < 0.019$. Use $h = 1$ across the equator.
-In one hemisphere cap it by $0.018 (90 - \min |\varphi|)$, which bounds the
+In one hemisphere cap $h$ by $0.018 (90 - \min |\varphi|)$, which bounds the
 largest cosine. The implementation adds 16 binary64 epsilons. If this
 bound reaches 2.9, solve the inverse and check for ambiguity as usual.
 
@@ -1696,17 +1695,17 @@ over unwrapped longitude. A unique shortest such arc spans less than
 Keep both parts of the longitude difference to detect equality with
 180°. For a meridian use latitude intervals, split at a pole if needed.
 
-Compare two graphs at the ends of their common longitude interval.
-At each limit one graph supplies a stored endpoint. To compare it to
-the second arc, start at the nearer end of that arc in longitude.
+Compare two graphs at the ends of the common longitude interval.
+At each limit one graph supplies a stored endpoint. To compare this
+endpoint to the second arc, start at the nearer end in longitude.
 The query meridian lies at most 90° away. On this side of the cut
 locus the initial heading varies monotonically with target latitude.
 Two distinct targets could share a heading only if one geodesic
 visited that longitude twice. Thus the sign of the determinant of the
 two initial tangent vectors gives the ordering.
 
-Two distinct common points force the portion between them to be the
-same unique shortest path. The geodesic equation then forces the same
+Between two distinct common points both arcs must follow the same
+unique shortest path. The geodesic equation then forces the same
 continuation. Hence a change in strict order gives one crossing and
 the same strict order excludes a crossing. Equality at one limit only
 gives a touch, and equality at both ends of a positive span gives a
@@ -1728,8 +1727,8 @@ an unresolved determinant requires refinement or a precision error.
 ### Comparing short graphs and headings
 
 For adjacent geodetic longitude spans $L, R$ around a query and
-corresponding auxiliary spans $l, r$, we have
-$d\lambda/d\omega = \sqrt{1 - e^2 \cos^2\beta}$ between 0.9799 and 1.0201. On the auxiliary
+corresponding auxiliary spans $l, r$, the derivative
+$d\lambda/d\omega = \sqrt{1 - e^2 \cos^2\beta}$ lies between 0.9799 and 1.0201. On the auxiliary
 great circle, $\tan \beta$ interpolates with sine weights. Since
 $\tan \beta = (1-f) \tan \varphi$, the same holds for geodetic latitude. Let
 $p$ be the query latitude, $a, b$ the west and east endpoint latitudes.
@@ -1756,7 +1755,7 @@ magnitude at most $\pi L R (L+R)/(720 \cdot 0.9799^3)$.
 Use the wider factors 0.92 and 1.03, and 0.005 for the last coefficient.
 The slack exceeds 0.8% of each nonzero term's bound. Rounding in the
 products, differences, ratio and final additions costs less than 32
-binary64 epsilons times the sum of their magnitudes for normal results.
+binary64 epsilons times the sum of the magnitudes for normal results.
 No nonpolar stored latitude is within $2^{-46}$ degrees of a pole, so even
 amplified subnormal errors are below the additional $10^{-200}$ guard.
 Only strict separation decides the sign. All other cases use the
@@ -1778,13 +1777,13 @@ membership. Proximity does not identify graph vertices. Two points
 closer than $\tau$ can still delimit a positive-length shared interval.
 
 Suppose a shortest connector between two disjoint closed arcs meets
-the interior of each. It is perpendicular to both. A parallel unit
-normal field along the connector is tangent to both arcs at its ends.
+both interiors. The connector is perpendicular to both arcs. A parallel
+unit normal field along the connector is tangent to the arcs at the endpoints.
 Move the ends along those arcs. The geodesic boundary terms in the
 second variation vanish, as does the derivative of the parallel field.
 What remains is the negative integral of Gaussian curvature, strictly
-negative here. This contradicts minimality. Thus it suffices to check
-each endpoint against the opposite arc. See
+negative here. This contradicts minimality. Checking
+each endpoint against the opposite arc therefore suffices. See
 [Petersen and Wilhelm, theorem 2](https://doi.org/10.4153/CMB-2003-013-4).
 
 For a point $Q$ and an arc of length $L$ starting at $A$, set
@@ -1813,8 +1812,8 @@ allow the exact equatorial identities to succeed on the first pass.
 The required coordinate accuracy is the same in both cases.
 
 For a proven crossing of an equal-latitude arc and the meridian
-bisecting its longitude span, reflection swaps the endpoints. The
-unique shortest arc therefore meets the meridian at its vertex. Check
+bisecting the longitude span, reflection swaps the endpoints. The
+unique shortest arc therefore meets the meridian at the arc vertex. Check
 equality of both parts of the longitude differences and require each
 half to be at most 89°. Clairaut gives
 $\cos \beta_v = \cos \beta_1 |\sin \alpha_1|$ and
@@ -1834,7 +1833,7 @@ crossings and intersections close to an endpoint can converge from
 only one of the two sequences of trials.
 
 Evaluate Cartesian positions and unit tangents by rotating the auxiliary
-great circle, subtracting the longitude drift and multiplying its vertical
+great circle, subtracting the longitude drift and multiplying the vertical
 coordinate by $1 - f$. This works at the poles. As in
 [Karney's geodesic intersections](https://arxiv.org/pdf/2308.00495),
 a great-circle approximation helps generate candidates on long arcs.
@@ -1856,34 +1855,34 @@ vertex with the tangent remainder and check coordinate rounding.
 
 ### Regions, overlay and buffers
 
-A simple directed ring has its interior on the left. For a point off
+The interior of a simple directed ring lies on the left. For a point off
 the boundary, each transverse crossing toggles membership. To determine
 the starting side, suppose there are no polar vertices and the unwrapped
-longitude span is below 179.999°. Every edge lies in this strip since
-it is a graph or meridian. The complement of the strip is connected
+longitude span is below 179.999°. Each edge is a graph or meridian and
+lies within the strip. The complement of the strip is connected
 and occupies more than half the surface, so the side confined to the
 strip must be smaller.
 
 Unroll longitudes relative to the first vertex. At a westernmost vertex
 compare the outgoing direction with the reverse incoming direction.
 The smaller side lies to the left if the outgoing ray comes later
-clockwise in the eastern half-plane, including its bounding meridians.
+clockwise in the eastern half-plane, including the bounding meridians.
 The South Pole is selected exactly for clockwise rings. The
 [normal bounds](#validating-and-excluding-short-edges) can place an
 edge above or below the query before a direct graph comparison.
 
 From that pole count crossings along the query meridian. Taking a
-limit from the east includes each edge's western end, excludes its
-eastern end and ignores meridian edges. Outside this case one can
-start at a vertex. The sector clockwise from the reverse incoming
+limit from the east includes each edge's western end, excludes the
+eastern end and ignores meridian edges. Outside this case, start
+at a vertex. The sector clockwise from the reverse incoming
 tangent to the outgoing tangent is inside. A ray hitting another
 vertex or following an edge needs a different start or a waypoint.
 
 For several rings, reject crossings and shared arcs. At isolated
 contacts both rays of one ring must remain on the same side of the
-other. On each boundary away from contacts, count how many other
-directed interiors contain it. A consistent region requires a common
-count $k$. Crossing any edge into its left side increases coverage
+other. Choose a point on each boundary away from contacts and count
+the other directed interiors containing the point. A consistent region requires a common
+count $k$. Crossing any edge from right to left increases coverage
 from $k$ to $k+1$. Since every face meets a boundary, these two levels
 classify every face when there are edges.
 

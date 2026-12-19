@@ -513,8 +513,8 @@ impl Spheroid {
         }
     }
 
-    /// Finite segments meet if they cross, overlap, or come within the
-    /// same tolerance used by [Self::point_on_segment].
+    /// Tests for a crossing, overlap or gap within the contact tolerance
+    /// used by [Self::point_on_segment].
     pub fn segments_intersect(
         &self,
         a: Point,

@@ -1,19 +1,18 @@
 # Accurate and fast geometry on a spheroid
 
-Skarn is a Rust library (with Python bindings) for measuring paths and areas on
-curved surfaces. It aims to rigorously and quickly compute results within
-configurable error tolerances.
+Skarn measures paths and areas on curved surfaces in Rust and Python.
+Measurements include configurable limits on numerical error.
 
 ![A globe with two points on the same northern parallel. The shorter arc bends towards the North Pole.](geodesic.svg)
 
-1. [API](api.md)
-   API documentation in Python and Rust
-2. [Skarn's alpgorithms](algorithms.md)
-   Description of the algorithms implemented in Skarn
+1. [Python and Rust API](api.md)
+   Types, operations and examples
+2. [Algorithms](algorithms.md)
+   Geodesics, intersections and area calculations
 3. [Precision and error](precision.md)
-   How Skarn tracks numerical precision
-4. [Foundations](math.md)
-   Underlying geodesic equations Skarn is based on
+   Error bounds and numerical refinement
+4. [Mathematical foundations](math.md)
+   Derivations and proofs of the numerical guarantees
 
 For installation instructions, see the [Python](../README.md#python)
 and [Rust](../README.md#rust) sections of the README.

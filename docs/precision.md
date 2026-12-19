@@ -1,15 +1,19 @@
 # Precision and error
 
-Skarn treats input coordinates, spheroid parameters and other numeric inputs as
-exact. It tracks uncertainty introduced by its own calculations, including the
-final rounding to a Python `float` or Rust `f64`. A successful measurement gives
-a value that meets the applicable error limit. If Skarn cannot establish that
-limit, it will report [insufficient precision](#when-a-calculation-fails).
+Skarn treats stored coordinates, spheroid parameters and other numeric
+inputs as exact. The error bounds cover the calculation through the final
+rounding to a Python `float` or Rust `f64`. Every successful measurement
+meets the applicable limit. An unresolved accuracy check results in
+[insufficient precision](#when-a-calculation-fails).
 
-- [Default limits](#default-limits) and [choosing an absolute limit](#choosing-an-absolute-limit)
+- [Default limits](#default-limits) and [absolute limits](#choosing-an-absolute-limit)
 - [How Skarn checks an answer](#how-skarn-checks-an-answer)
+- [Rounding](#tracking-rounding-errors), [corrections](#carrying-corrections-through-a-calculation) and [cancellation](#preserving-small-differences)
+- [Approximation errors](#bounding-an-approximation) and [equation solving](#checking-a-proposed-solution)
+- [Refinement](#refining-a-calculation) and [a worked example](#a-quarter-turn-at-three-error-limits)
 - [Distances and bearings](#distance-without-a-bearing), [walks](#walk-endpoints), [lengths](#lengths-and-perimeters) and [areas](#areas-and-nearly-equal-halves)
 - [Contact and boundaries](#contact-and-boundaries) and [constructed geometries](#constructed-geometries)
+- [When a calculation fails](#when-a-calculation-fails)
 
 ## Default limits
 
@@ -19,8 +23,8 @@ of the exact answer. Skarn returns measurements in binary64, the standard
 double-precision format. The symbol $\varepsilon$ stands for the gap between 1
 and the next larger binary64 number, $2^{-52} \approx 2.22 \times 10^{-16}$.
 
-The length unit is the unit of the equatorial radius. If the radius is specified
-in miles, linear limits use miles and area limits use square miles. WGS84 uses
+The equatorial radius sets the length unit. A radius in miles gives
+linear limits in miles and area limits in square miles. WGS84 uses
 metres and square metres.
 
 | Result | Default maximum numerical error | What an explicit limit controls |
@@ -32,19 +36,17 @@ metres and square metres.
 | `bearing`, bearing from `inverse` | $10^{-13}$ degrees | Degrees around the compass |
 | `walk` | $10^{-13}$ degrees in each coordinate | Surface distance to the exact endpoint in the chosen length unit |
 
-For a 1,000 km path, $16 \varepsilon$ allows about 3.6 nanometres of error.
-For an area of one square kilometre it allows about 3.6 billionths of
-a square metre. Exact zeros such as the distance from a point to itself
-and the perimeter of a full region stay zero.
+The default limit allows about 3.6 nanometres of error over 1,000 km,
+or 3.6 billionths of a square metre over one square kilometre.
+Coincident points have zero distance. A full region has zero perimeter.
 
 ## Choosing an absolute limit
 
 Use the [Python keywords or Rust measurement view](api.md#accuracy-goals) to set
-a positive, finite maximum error. It replaces the default for that output. For
-example, a ten-centimetre goal on `length` applies once to the whole path. In
-some cases, relaxing error tolerances can allow Skarn to finish calculations
-with less work. Stricter goals may require more work or fail, even if the
-default succeeds.
+a positive, finite maximum error in place of the default for a given
+output. A ten-centimetre limit on `length` applies once to the entire
+path. A looser limit can reduce the work required. A stricter limit
+can require further calculation or fail even when the default succeeds.
 
 `inverse` checks distance and bearing separately and returns the pair only if
 both pass. Calls that request different outputs can finish at different working
@@ -52,8 +54,7 @@ precisions and return slightly different last digits.
 
 ### Example
 
-To illustrate how sufficient precision may not be possible, consider a sphere
-with a radius of one metre. A quarter turn along the equator is exactly $\pi/2$
+On a sphere of radius one metre, a quarter turn along the equator measures $\pi/2$
 metres. The nearest binary64 number is about $6.12 \times 10^{-17}$ metres away
 from that value.
 
@@ -69,9 +70,9 @@ except InsufficientPrecisionError:
     print("No float is close enough.")
 ```
 
-Even unlimited internal precision could not make the returned number meet the
-second limit. The [accuracy tests](../tests/accuracy.rs) use this example to
-check distances, path totals and areas.
+No binary64 value meets the second limit. The [refinement example](#a-quarter-turn-at-three-error-limits)
+traces both calls. The [accuracy tests](../tests/accuracy.rs) cover the
+same rounding constraint for distances, path totals and areas.
 
 ## How Skarn checks an answer
 
@@ -91,85 +92,279 @@ interval. For example, if $0 < \mathrm{lo} \le \mathrm{hi}$, the default distanc
 requires $\text{error} \le 16 \varepsilon \times \mathrm{lo}$. The [interval calculation](../src/numeric/interval.rs)
 rounds the possible error upwards and the available allowance downwards.
 
-While numerical error tolerance can be used to relax the precision of
-measurements, it does not permit geometrical re-orderings. For example, if a
-segment is crossed by two other segments at some point along its span, the
-requested precision may make the order of the crossings ambiguous. When the
-correct geometric relationships are required, Skarn will attempt to refine the
-precision rather than permit ambiguity.
+### Measurements and geometric decisions
+
+A measurement limit controls the error in a reported number. Geometric
+decisions such as the order of crossings require a definite answer.
+
+Suppose two crossings, $X$ and $Y$, lie on the same edge. Distances
+from the start of the edge could have the following bounds in metres.
+
+| Calculation | Distance to $X$ | Distance to $Y$ | Order |
+| --- | --- | --- | --- |
+| Initial | 9.99–10.01 | 10.00–10.02 | Unresolved |
+| Refined | 9.998–10.001 | 10.006–10.010 | $X$ before $Y$ |
+
+Each initial midpoint lies within one centimetre of every value in
+the corresponding interval. The intervals overlap, so either crossing
+could come first. After refinement, the upper bound for $X$ lies below
+the lower bound for $Y$.
+
+When rounded coordinates leave the order ambiguous during a Boolean
+operation, Skarn [compares distances along the original edge](../src/geodesic/topology.rs).
+An unresolved comparison triggers a retry at higher precision. Changing
+a measurement limit cannot settle the order.
+
+### Tracking rounding errors
+
+Skarn rounds lower bounds down and upper bounds up. This **outward
+rounding** keeps the exact result inside the interval, even between
+representable numbers.
+
+For example, the exact sum $1 + 2^{-54}$ lies between two consecutive
+binary64 numbers, $1$ and $1 + 2^{-52}$. Ordinary addition rounds the
+sum to $1$. The [TwoSum algorithm](../CITATIONS.md#numerical-methods)
+recovers the exact remainder whenever the sum of two finite operands
+does not overflow.
+
+```math
+\begin{aligned}
+s &= 1, \qquad r = 2^{-54} \\
+s + r &= 1 + 2^{-54}.
+\end{aligned}
+```
+
+The positive remainder places the exact sum above the rounded sum.
+Skarn retains $1$ as the lower bound and uses the next binary64 number,
+$1 + 2^{-52}$, as the upper bound. A negative remainder would require
+moving the lower bound down. A zero remainder proves the addition exact.
+
+For a rounded product $p$ of two numbers $a$ and $b$, a **fused
+multiply-add** evaluates $ab-p$ with a single final rounding. The sign
+of this residual determines which bound to adjust. Similar checks use
+$a-qb$ for a quotient $q$ with positive divisor $b$, and $a-h^2$ for a
+square root $h$. An extremely small residual can round to zero. When such
+underflow is possible, the [interval operations](../src/numeric/interval.rs)
+widen the bounds even for a zero residual.
+
+### Carrying corrections through a calculation
+
+Rounding both endpoints after every operation can widen an interval
+considerably. Short-arc calculations also use [ball arithmetic](../src/numeric/ball.rs).
+A ball represents an interval with three binary64 numbers.
+
+| Component | Meaning |
+| --- | --- |
+| Leading value $v$ | The main approximation |
+| Correction $c$ | Low-order digits recovered during arithmetic |
+| Radius $r$ | An upper bound on the remaining absolute error |
+
+The centre is $v+c$. The exact value lies in
+
+```math
+[v+c-r,\;v+c+r].
+```
+
+The correction can be positive or negative. Discarding the correction
+and using $v$ alone would require an error allowance of at least
+$|c|+r$ to cover the same interval.
+
+For two balls with centres $A$ and $B$ and radii $r$ and $s$, the
+uncertainty inherited from the operands depends on the operation.
+Let $|\delta A| \le r$ and $|\delta B| \le s$ bound the two errors.
+The error in the sum is at most $r+s$. For multiplication, each
+error also scales with the other operand. Expanding the product gives
+
+```math
+\begin{aligned}
+(A+\delta A)(B+\delta B)-AB
+  &= A\,\delta B + B\,\delta A + \delta A\,\delta B, \\
+\lvert (A+\delta A)(B+\delta B)-AB\rvert
+  &\le |A|s + |B|r + rs.
+\end{aligned}
+```
+
+Skarn adds an allowance for rounding the correction and computing the
+radius. Division can amplify uncertainty sharply near zero. The short-arc
+calculation requires a positive denominator sufficiently far from zero.
+A failed check triggers a fallback to the general solver. The
+[arithmetic bounds](math.md#arithmetic-and-angles) give the allowances
+for each operation.
+
+### Preserving small differences
+
+Subtracting two nearly equal quantities can leave a difference smaller
+than the rounding errors in the operands. This loss of significant
+digits is called **cancellation**. Retaining small terms or changing
+the form of an expression can preserve the difference.
+
+For example, consider a longitude change from $10^{-20}$ degrees east
+to 180° west. Ordinary binary64 subtraction gives $-180^\circ$.
+The exact difference of the stored values is slightly more negative,
+so the shorter span runs eastwards. Skarn [retains the subtraction
+remainder](../src/numeric/angle.rs) and wraps the difference to
+$180^\circ$ with a correction of $-10^{-20}$ degrees. Only a zero
+correction at $180^\circ$ or $-180^\circ$ indicates an exact half turn.
+
+For small angles $x$, the rounded value of $\cos x$ can equal 1 even
+when $x$ is nonzero. The [spherical solver](../src/sphere.rs) uses
+the following identity near zero to preserve the small difference.
+
+```math
+1-\cos x = \frac{\sin^2 x}{1+\cos x}.
+```
 
 ### Bounding an approximation
 
-Skarn tracks several sources of error together.
+Replacing an infinite series with a finite sum can introduce
+**approximation error** even in exact arithmetic. Skarn encloses the sum of the retained
+terms, then widens the interval by a bound on the omitted terms.
 
-- In **floating-point arithmetic**, [interval operations](../src/numeric/interval.rs)
-  round lower bounds down and upper bounds up. Where possible, they
-  recover the part lost in a floating-point sum or product. Short-arc
-  calculations use a [value, correction and error radius](../src/numeric/ball.rs)
-  to carry an enclosure through many operations.
-- For **angles**, Skarn retains the small remainder of a longitude
-  subtraction and reduces angles by quadrants. The [angle routines](../src/numeric/angle.rs)
-  use series for sine, cosine and arctangent with a bound on the terms
-  left out. This preserves small differences near 0°, 180° and the poles.
-- When **integrating a series**, Skarn bounds the terms beyond the
-  last power it uses. For example, the
-  [geodesic integrals](algorithms.md#on-a-spheroid) share a variable $x$
-  with $|x| \le q < 1$. Their power coefficients have magnitude at most one.
-  After degree $N$, summing the remaining geometric series bounds the
-  omitted integral by $|\Delta\sigma| q^{N+1} / (1 - q)$, where $\Delta\sigma$ is the angle
-  travelled on the auxiliary sphere in radians. Short-arc quadrature has
-  separate bounds on variation between samples and arithmetic at the
-  samples.
-- When **solving an equation**, Skarn accounts for how fast the function
-  changes. A small mismatch can still mean a large error if the function
-  is nearly flat. The solver uses bounds on the slope to turn a mismatch
-  into a range of possible solutions. It then
-  carries the remaining uncertainty into the outputs.
+The [geodesic integrals](algorithms.md#on-a-spheroid) share an expansion
+variable $x=k^2\sin^2\sigma$. A bound $|k^2|\le q<1$ guarantees
+$|x|\le q$ over the entire arc. Each coefficient has magnitude at most
+one. For an arc spanning $\Delta\sigma$ radians on the auxiliary sphere,
+the [bound after degree $N$](math.md#power-moments-and-truncation) is
 
-### Retrying at higher precision
+```math
+|\Delta\sigma|\,\frac{q^{N+1}}{1-q}.
+```
 
-Skarn uses exact identities where possible and tries inexpensive bounded
-calculations first. If a short-arc calculation cannot establish the result,
-the general solver can start again from the original inputs. Its
-[precision levels](../src/geodesic/mod.rs) are as follows.
+Each additional power multiplies this bound by $q$. The [general
+solver](../src/geodesic/series.rs) uses a shorter series when the
+upper bound on $|k^2|$ lies below $1/128$. At higher precision,
+retaining more terms reduces the approximation error as rounding
+errors decrease.
 
-| Arithmetic | How it represents a bound |
+The [angle routines](../src/numeric/angle.rs) first subtract a multiple
+of a quarter turn. The remaining angle determines the number of terms
+needed for sine and cosine. A shorter series requires a bound on the
+whole interval of possible angles, even when the midpoint rounds to zero.
+
+For [short arcs](algorithms.md#short-arcs-and-path-lengths), numerical
+integration uses a weighted sum of samples. One bound covers input
+uncertainty and rounding during evaluation and summation. A second
+bounds the difference between the exact weighted sum and the integral.
+The [quadrature rule](../src/geodesic/local/quadrature.rs) uses an upper
+bound on the arc length to select one to five samples. Longer arcs
+can require more samples to account for variation between sample points.
+
+### Checking a proposed solution
+
+For an equation $F(x)=0$, the **residual** $F(x_0)$ measures the mismatch
+at a proposed solution $x_0$. A small residual can correspond to a large
+error in $x_0$ where the function changes slowly.
+
+Suppose an interval contains both $x_0$ and the solution $x_*$.
+If $|F(x_0)| \le R$ and the slope satisfies $|F'(x)| \ge m > 0$
+throughout the interval, the mean value theorem gives
+
+```math
+|x_0-x_*| \le \frac{R}{m}.
+```
+
+For a residual bounded by $10^{-12}$, a minimum slope of $0.5$ limits
+the error to $2\times10^{-12}$. A minimum slope of $0.001$ gives a
+much larger bound of $10^{-9}$.
+
+The [longitude solver](../src/geodesic/inverse.rs) can narrow the
+search interval when the residual has a definite sign. When the
+residual interval contains zero, the sign gives no basis for
+discarding either side. The solver can instead bound the slope over a
+neighbourhood of the trial value and [verify that the solution lies
+inside](algorithms.md#solving-for-longitude). An inconclusive check
+can require higher precision. The remaining uncertainty propagates
+separately into distance and bearing.
+
+## Refining a calculation
+
+### Sources of uncertainty
+
+| Source | Refinement |
 | --- | --- |
-| Binary64 | An ordinary double-precision number with 53 significant binary digits |
-| [Double-double](../src/numeric/double.rs) | Two binary64 numbers holding a leading value and a small correction, with rounding of the correction accounted for |
-| [Fixed point](../src/numeric/interval.rs) | An integer on a grid with 128 fractional bits, then 256 fractional bits |
+| Rounding during arithmetic | Recompute with more precise interval endpoints |
+| Omitted terms in a series | Retain more powers |
+| Variation between integration samples | Select a rule with more samples for a longer arc |
+| Uncertainty in a solution | Narrow the interval containing the root |
+| Cancellation | Evaluate an equivalent expression that preserves small differences |
+| An inconclusive short-arc calculation | Recompute with the general solver |
 
-Skarn recomputes the affected expressions. Simply storing an earlier
-rounded result in a wider number would preserve its error. Each spheroid
-caches coefficients for the arithmetic it needs. Iteration counts and
-working precision are bounded, so the process can stop without an answer.
-Fixed point has an absolute spacing. Even the finest grid can lose a
-sufficiently small difference.
+Some choices, such as the number of integration samples, precede the
+calculation. Other refinements follow a failed check. For example,
+a [path length](#lengths-and-perimeters) can require a more precise
+calculation for just one edge.
 
-More than one binary64 number can meet a measurement's error limit.
-Some operations need a stronger test. For example, when constructing
-a crossing, Skarn can require both ends of a coordinate's enclosure
-to round to the same binary64 number. The
-[numerical references](../CITATIONS.md#numerical-methods) describe these
-rounding and verification techniques.
+### Increasing working precision
+
+The [general geodesic solver](../src/geodesic/mod.rs) starts with
+binary64 interval endpoints. An unresolved accuracy or geometric check
+can trigger a retry at the next precision. Each retry evaluates the
+affected expressions from the original inputs. Converting a previously
+rounded result to a wider representation would preserve the earlier error.
+
+| Arithmetic | Representation of each endpoint | Maximum degree of the geodesic series |
+| --- | --- | ---: |
+| Binary64 | 53 significant binary digits | 12 |
+| [Double-double](../src/numeric/double.rs) | Two binary64 components, with 100 working bits | 21 |
+| [Fixed point](../src/numeric/interval.rs) | Integer multiples of $2^{-128}$ | 25 |
+| Fixed point | Integer multiples of $2^{-256}$ | 50 |
+
+Double-double arithmetic keeps a leading value and a correction for
+**each endpoint**. Outward rounding of the corrections preserves the
+enclosure. Skarn caches series coefficients by spheroid and precision.
+
+Fixed-point addition is exact on a common grid. Multiplication, division
+and square roots generally require outward rounding to grid points.
+The grid spacing is constant. Binary64 spacing decreases towards zero
+until the smallest normal number. A tiny difference can therefore
+remain distinct from zero in binary64 but fall below a single step
+on the finest fixed-point grid.
+
+Iteration counts and working precision are bounded. An unresolved
+check after the last available retry gives an
+[insufficient precision error](#when-a-calculation-fails).
+Invalid inputs and proven ambiguities require no precision retry.
+
+### A quarter turn at three error limits
+
+For the [unit sphere example](#example), the two adjacent binary64
+numbers bracketing $\pi/2$ are approximately 1.5707963267948966 and
+1.5707963267948968. The gap is about $2.22\times10^{-16}$ metres.
+The first number lies about $6.12\times10^{-17}$ metres below the
+exact distance.
+
+The initial enclosure suffices for the default limit. With a tighter
+limit, the gap between binary64 endpoints can exceed the entire error
+allowance. A dash indicates a precision level that Skarn skips.
+
+| Error limit | Binary64 | Double-double | 128 fractional bits | 256 fractional bits |
+| --- | --- | --- | --- | --- |
+| Default (relative) | Accepted | — | — | — |
+| $7\times10^{-17}$ m | Retry | Accepted | — | — |
+| $6\times10^{-17}$ m | Retry | Retry | Retry | Insufficient precision |
+
+Both successful calls return `1.5707963267948966`. The second call
+requires a narrower enclosure to establish the accuracy of the same
+rounded value. The third limit falls below the error of the nearest
+representable output.
 
 ### Converting to output units
 
-Skarn keeps the equatorial radius as a multiplier and a power of two,
-$a = m \times 2^e$ with $0.5 \le m < 1$. It multiplies a length interval by $m$
-or an area interval by $m^2$, applying the power of two at the end. This
-avoids overflowing an intermediate $a^2$ when the area itself might fit.
+Skarn splits the equatorial radius into a multiplier and a power of two,
+$a = m \times 2^e$ with $0.5 \le m < 1$. A length interval is multiplied
+by $m$ and an area interval by $m^2$. Applying the power of two last
+avoids overflow when $a^2$ exceeds the binary64 range but the area fits.
 
-The [conversion](../src/numeric/mod.rs) brings the rounded output back to
-the scale of the interval for the error check. It scales an absolute
-limit down conservatively too. Very small numbers near zero can have
-fewer significant digits than usual. A result can therefore fit in a
-float and still fail a relative accuracy check.
+The [conversion](../src/numeric/mod.rs) brings the rounded output back
+to the scale of the interval for the error check. Scaling an absolute
+limit back to the same units requires rounding down to avoid relaxing
+the limit. Very small numbers near zero can have fewer significant
+digits than usual. A representable result can still fail a relative
+accuracy check.
 
 ## Distance without a bearing
 
-On WGS84, start at (0°, 0°) and move a destination on the far side of
-Earth a tiny distance north of the equator.
+Consider two destinations on WGS84 measured from (0°, 0°).
 
 | Destination | `distance` to the nearest metre | `bearing` |
 | --- | ---: | --- |
@@ -179,16 +374,16 @@ Earth a tiny distance north of the equator.
 The [distance solver](../src/geodesic/mod.rs) can use a nearby pair of
 points whose shortest distance is easier to establish. The triangle
 inequality bounds the change in distance by the sum of the distances
-the endpoints moved. Skarn widens the interval by that amount and checks
-it against the original goal. The displacement gives no comparable bound
+the endpoints moved. Skarn checks the widened interval
+against the original goal. The displacement gives no comparable bound
 on the bearing. A segment still needs a unique shortest route.
 
 ## Walk endpoints
 
 An explicit position goal changes the check from two angular limits to
 one surface distance. Skarn bounds a route from the exact endpoint to the
-returned point. It follows a meridian to the returned latitude, then
-travels east or west along that latitude. The shortest distance can be
+returned point. The route follows a meridian to the returned latitude,
+then runs east or west along that latitude. The shortest distance can be
 no longer than this route.
 
 Let $\delta\varphi$ and $\delta\lambda$ bound the latitude and wrapped longitude differences in
@@ -202,10 +397,10 @@ in the same unit as the equatorial radius $a$ is
 ```
 
 The longitude term shrinks towards either pole, where all longitudes
-meet. This check includes rounding the returned coordinates. Each call
-starts with its own inputs. If you feed a rounded bearing and distance
-from `inverse` into `walk`, their errors can add to the difference from
-the original destination.
+meet. The bound includes rounding the returned coordinates. Each call
+treats the supplied values as exact. Passing a rounded bearing and
+distance from `inverse` to `walk` can introduce additional error in
+the final position.
 
 ## Lengths and perimeters
 
@@ -213,23 +408,34 @@ For `length` and `perimeter` the target is the sum of the exact shortest
 distances between the stored vertices. A perimeter includes the closing
 edge of every ring, including holes.
 
-The [length accumulator](../src/geodesic/length.rs) sums the lower and
-upper bounds separately in units of the equatorial radius. It keeps a
-correction for digits lost in addition. If the total is too uncertain,
-Skarn can recompute every edge and the sum at higher precision. Only
-the final total has to be representable in the chosen unit and meet the goal.
+On a path with a thousand edges, a single difficult edge can require
+higher precision. The [first pass](../src/geodesic/length.rs) can refine
+that edge independently. A relative target of $12\varepsilon$ per edge
+leaves room for rounding during summation and scaling. This target
+guides refinement. Only the final total must meet the requested limit.
 
-This is why adding the results of many calls to `distance` can give
-a different answer. Each call rounds an individual length to binary64
-in the chosen unit. A tiny edge that would round to zero on its
-own can still contribute to `length`.
+The [accumulator](../src/numeric/interval.rs) sums lower and upper bounds
+separately, in units of the equatorial radius. Each binary64 sum keeps
+a running correction for the digits lost during addition. The lower
+correction rounds down and the upper correction rounds up.
+
+If the total remains too uncertain, Skarn can recompute every edge
+and retain the higher precision throughout summation. On the finest
+fixed-point grid, a tiny edge can still have a tighter bound from the
+first pass. Skarn can [recover that bound](math.md#total-length-and-perimeter)
+and round the endpoints outwards onto the grid.
+
+Adding separate `distance` results rounds each edge to binary64 in
+the chosen unit. The `length` calculation converts the total once.
+Even an edge too small to represent individually can contribute to
+the total.
 
 ## Areas and nearly equal halves
 
-To measure a narrow band between two boundaries, measure their
-`difference`. Subtracting the two reported areas loses digits when the
-areas are nearly equal. For example, inset all four limits of a large
-rectangle by a tiny amount.
+For a narrow band between two boundaries, measure the `difference`
+directly. Subtracting two nearly equal rounded areas can lose most
+of the significant digits. For example, consider a large rectangle
+with a small inset on all four sides.
 
 ```python
 from skarn import Point, Ring, WGS84
@@ -249,8 +455,8 @@ print(WGS84.area(outer) - WGS84.area(inner))  # 2.562744140625
 print(WGS84.area(band))                       # 2.5627612791989334
 ```
 
-Each rectangle covers about 684 billion square metres. Their difference
-is less than three square metres. Skarn adds the [directed contributions](algorithms.md#directed-area)
+Each rectangle covers about 684 billion square metres. The band covers
+less than three square metres. Skarn adds the [directed contributions](algorithms.md#directed-area)
 from both boundaries before rounding the band's area. The second result
 agrees with the [independent integration](../tests/area.rs#L226-L249)
 for these vertices.
@@ -258,12 +464,12 @@ for these vertices.
 An error in the sign of a tiny directed sum could select almost the
 whole surface instead of a narrow band. Skarn checks the sign before
 selecting a side and checks the accuracy of the excluded area as well.
-When the magnitude can reach half the surface, it also requires the
-scaled interval endpoints to round to the same number.
+When the magnitude can reach half the surface, both scaled interval
+endpoints must round to the same number.
 
-Near half the total surface area $S$, three queries have different jobs.
+Near half the total surface area $S$, the required decisions differ.
 
-- `area` measures the selected side, whether it is smaller or larger.
+- `area` measures the selected side, including areas larger than $S/2$.
 - `orientation` reports `"hemisphere"` in a band of $8 \varepsilon \times (S/2)$ on either
   side of half, about 0.45 m² on WGS84.
 - `signed_area` must determine the smaller side even within that band.
@@ -276,13 +482,13 @@ Near half the total surface area $S$, three queries have different jobs.
 
 The **contact tolerance** defines which points count as touching. For an
 equatorial radius $a$, the tolerance is $\tau = 64 \varepsilon a$, about 91 nanometres
-on WGS84. It applies to `point_on_segment`, `segments_intersect`, and the
+on WGS84. The tolerance applies to `point_on_segment`, `segments_intersect`, and the
 boundary check in `contains` and `covers`. A point within this distance of
 a boundary is covered and fails the strict interior test.
 
 For example, take a segment along the equator from 0° to 80° east. A
 second segment runs north along 60° east. The [segment tests](../tests/topology.rs)
-illustrate the effect of moving its southern endpoint.
+show the effect of moving the southern endpoint of the second segment.
 
 | Southern endpoint latitude | Gap on WGS84 | `segments_intersect` |
 | --- | ---: | --- |
@@ -300,15 +506,16 @@ than $\tau$ still counts for `overlaps`.
 
 ## Constructed geometries
 
-Skarn measures the shape described by the stored vertices. Two earlier
-steps can affect the result.
+The measurement limits apply to the geometry defined by the stored vertices.
 
 - A [Boolean operation](algorithms.md#combining-regions) can create new
-  vertices. Skarn checks that **rounding their coordinates** preserves the
-  necessary distinctions, including the order of crossings. It can fail
-  if two crossings collapse onto one point. The area limit on the result
-  covers the polygon with the rounded vertices. It excludes the change
-  in shape caused by moving those vertices.
+  vertices. **Rounding the coordinates** must preserve the order
+  of crossings and keep distinct intersections separate. For some
+  [crossings](math.md#constructing-crossings), both endpoints of each
+  coordinate interval must round to the same binary64 value. Skarn
+  can reject a construction if two crossings collapse onto one point.
+  The area limit covers the polygon with rounded vertices and excludes
+  the change in shape caused by rounding.
 - A [buffer](algorithms.md#buffers) joins sampled points by geodesic edges.
   The **number of samples** changes the shape. A disc of radius 100 m
   around (−123°, 49°) on WGS84 measures about 20,000 m² with 4 segments,
@@ -321,11 +528,10 @@ Python raises `skarn.InsufficientPrecisionError` when Rust returns
 `Error::InsufficientPrecision { operation, decision }`. The message
 identifies the operation and the unresolved check.
 
-- If only one output matters, request it directly. An unresolved bearing
-  need not prevent a distance measurement.
-- If a requested limit is tighter than necessary, relax it or try the
-  default. This can help with a numerical bound. It cannot resolve a
-  genuine tie or choose which side of a boundary you intended.
+- Request only the required outputs. An unresolved bearing need not
+  prevent a distance measurement.
+- A looser measurement limit may resolve an accuracy failure. No
+  measurement limit resolves a genuine tie or selects a side of a boundary.
 - If a segment has multiple shortest routes, insert a waypoint along
   the intended path. Skarn reports a proven ambiguity separately.
 - A nonzero length or area that rounds to zero or infinity gives

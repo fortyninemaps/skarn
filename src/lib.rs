@@ -172,10 +172,10 @@ impl Point {
     }
 }
 
-/// A spheroid with precomputed geodesic coefficients. Reuse it across points.
+/// A reusable spheroid with precomputed geodesic coefficients.
 ///
 /// The equatorial radius sets the unit for distances, buffer radii and
-/// linear error limits. Areas and their limits use the square of that unit.
+/// linear error limits. Areas and area limits use the square of that unit.
 /// For example, with a radius in miles, areas are in square miles.
 /// Angles are always in degrees.
 #[derive(Clone)]
@@ -197,7 +197,7 @@ impl fmt::Debug for Spheroid {
 }
 
 impl Spheroid {
-    /// Takes an equatorial radius in your chosen unit and flattening (a − b) / a.
+    /// Takes an equatorial radius in the chosen unit and flattening (a − b) / a.
     /// The radius must be positive with a finite equatorial circumference.
     /// Negative flattening gives a prolate spheroid. The series solution is
     /// restricted to |flattening| ≤ 0.02 to retain full accuracy.

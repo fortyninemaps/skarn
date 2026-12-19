@@ -4,7 +4,7 @@ The [algorithms guide](docs/algorithms.md) explains how Skarn uses these
 methods. [Precision and error](docs/precision.md) describes the numerical
 checks. [Mathematical foundations](docs/math.md) gives the derivations
 and proofs. [ALGO.md](ALGO.md) records experiments and reference calculations.
-Each entry below links the relevant step to its Rust implementation.
+Each entry below links the relevant step to the Rust implementation.
 Rust comments cite sources by author and year where available.
 GeographicLib serves as a test reference.
 
@@ -21,10 +21,10 @@ and [author's addenda](https://geographiclib.sourceforge.io/geod-addenda.html).
 - The [inverse solver](src/geodesic/inverse.rs) uses the derivative in
   equation (46), the near-antipodal astroid in §5 and the bracket
   safeguard in addendum 6. Skarn solves for auxiliary longitude.
-  Dividing the ellipsoidal derivative by its spherical counterpart
+  Dividing the ellipsoidal derivative by the corresponding spherical derivative
   gives the slope in this variable.
 - Section 6 supplies the area decomposition and pole correction discussed
-  below. Skarn uses its own series and truncation bounds.
+  below. Skarn uses a separate series expansion and truncation bounds.
 
 **Karney (2024a).** Charles F. F. Karney, [Geodesics on an arbitrary
 ellipsoid of revolution](https://doi.org/10.1007/s00190-023-01813-2),
@@ -37,7 +37,7 @@ integral solver is outside the production implementation.
 
 **Lang.** Urs Lang, [Riemannian and Metric Geometry](https://people.math.ethz.ch/~lang/RG.pdf#page=14),
 ETH Zürich lecture notes. The first variation of arc length (Theorem 1.15)
-gives the [short inverse](src/geodesic/local.rs) its distance correction
+gives the distance correction for the [short inverse](src/geodesic/local.rs)
 when the trial endpoint moves along a parallel. [Theorem 1.23](https://people.math.ethz.ch/~lang/RG.pdf#page=18)
 guarantees a shortest path on a compact connected spheroid.
 [Theorem 3.16](https://people.math.ethz.ch/~lang/RG.pdf#page=45) excludes
@@ -64,7 +64,7 @@ azimuth difference directly from reduced latitudes and auxiliary longitude.
 **Karney (2024b).** Charles F. F. Karney, [On auxiliary latitudes](https://doi.org/10.1080/00396265.2023.2217604),
 *Survey Review* 56, 165–180. [Equations (13)–(14)](https://arxiv.org/pdf/2212.05818#page=3)
 define the equal-area latitude. In [Skarn's notation](src/geodesic/area.rs)
-its sine is the ratio `H(z)/H(1)`.
+the sine of this latitude is `H(z)/H(1)`.
 
 **Binysh and Alexander (2018).** Jack Binysh and Gareth P. Alexander,
 [Maxwell's theory of solid angle and the construction of knotted fields](https://doi.org/10.1088/1751-8121/aad8c6),
@@ -94,7 +94,7 @@ and [buffer offsets](src/geodesic/line.rs) inside that radius.
 **Petersen and Wilhelm (2003).** Peter Petersen and Frederick Wilhelm,
 [On Frankel's theorem](https://doi.org/10.4153/CMB-2003-013-4),
 *Canadian Mathematical Bulletin* 46, 130–139. Theorem 2 gives Synge's
-second variation formula. Its application to a shortest connector
+second variation formula. Application to a shortest connector
 on a positively curved surface justifies checking [endpoint distances](src/segment.rs)
 for disjoint segments.
 
@@ -125,7 +125,7 @@ Skarn uses the residuals in [interval arithmetic](src/numeric/interval.rs),
 **Rump (2010).** Siegfried M. Rump, [Verification methods: Rigorous
 results using floating-point arithmetic](https://doi.org/10.1017/S096249291000005X),
 *Acta Numerica* 19, 287–449. Algorithm 3.3 gives Dekker's FastTwoSum.
-It renormalises the [double-double result](src/numeric/double.rs)
+FastTwoSum renormalises the [double-double result](src/numeric/double.rs)
 when the leading term dominates the correction.
 
 **Shewchuk (1997).** Jonathan Richard Shewchuk, [Adaptive precision
@@ -146,7 +146,7 @@ functions with correctly rounded last bit](https://doi.org/10.1145/114697.116813
 *ACM Transactions on Mathematical Software* 17, 410–423.
 [Short walks](src/geodesic/local.rs) and [constructed crossings](src/geodesic/topology.rs)
 test whether both ends of an enclosure round to the same coordinate.
-Other outputs have their own accuracy criteria.
+Accuracy criteria vary by output.
 
 **DLMF.** NIST, [Digital Library of Mathematical Functions, §3.5(v)](https://dlmf.nist.gov/3.5#v),
 equations (3.5.19)–(3.5.21). The [short-arc quadrature](src/geodesic/local/quadrature.rs)

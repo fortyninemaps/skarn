@@ -423,7 +423,7 @@ impl Spheroid {
 }
 
 impl Measurements<'_> {
-    /// Signed area of the smaller side. Its sign must still be established.
+    /// Signed area of the smaller side. An unresolved sign gives a precision error.
     pub fn signed_area(&self, ring: &Ring) -> Result<f64, Error> {
         self.spheroid.validate(ring)?;
         self.spheroid.solve(Area::Signed(ring, self.area_error))

@@ -8,7 +8,7 @@ the square of that unit. WGS84 uses metres and square metres.
 - [Choose a surface and enter points](#spheroids-and-points)
 - [Find a distance, direction or destination](#distances-and-directions)
 - [Measure a route or compare paths](#line-strings-and-segments)
-- [Mark out an area and test which points it includes](#rings-and-regions)
+- [Define boundaries and test membership](#rings-and-regions)
 - [Draw a buffer](#buffers) or [combine areas](#combining-areas)
 - [Set accuracy goals](#accuracy-goals) or [handle errors](#errors)
 
@@ -19,30 +19,30 @@ return `bool` in both languages.
 
 The tables show calls with default accuracy and describe the value on
 success. In Rust, `?` gets that value from `Result<T, skarn::Error>` or
-passes the error back to the caller. You can pass a `Point` by value
-because Rust copies it. Use `&` to borrow paths and boundaries.
+passes the error back to the caller. Rust copies `Point` values.
+Use `&` to borrow paths and boundaries.
 
 ## Spheroids and points
 
-The **spheroid** is the model of the surface for calculation. Skarn includes
-predefined spheroids as well as allowing custom spheroids to be defined.
+A **spheroid** models the curved surface. Skarn supports the WGS84 Earth
+model, spheres and custom spheroids.
 
 | Python | Rust | Description |
 | --- | --- | --- |
 | `WGS84` | `Spheroid::wgs84()` | The WGS84 Earth model |
-| `Spheroid.sphere(radius)` | `Spheroid::sphere(radius)?` | A perfectly round surface with the radius in your chosen unit |
+| `Spheroid.sphere(radius)` | `Spheroid::sphere(radius)?` | A perfectly round surface with the radius in the chosen unit |
 | `Spheroid(equatorial_radius, flattening)` | `Spheroid::new(equatorial_radius, flattening)?` | A custom surface |
 | `s.equatorial_radius` | `s.equatorial_radius()` | Distance from the centre to the equator |
 | `s.flattening` | `s.flattening()` | How much shorter the polar radius is, as a fraction of the equatorial radius |
 | `s.surface_area` | `s.surface_area()?` | Area of the entire surface in square units |
 
-For example, flattening `0.01` makes the polar radius 1% shorter (and oblate
-spheroid), `0` makes a sphere and `-0.01` makes the polar radius 1% longer (a
-prolate spheroid). Skarn accepts values from −0.02 to 0.02 inclusive. The radius
-must be positive and the distance around the equator must fit in a finite
-number.
+A flattening of `0.01` makes the polar radius 1% shorter than the
+equatorial radius (an oblate spheroid). A flattening of `-0.01` makes
+the polar radius 1% longer (a prolate spheroid). Zero gives a sphere.
+Skarn accepts flattenings from −0.02 to 0.02 inclusive. The equatorial
+radius must be positive and the distance around the equator must be finite.
 
-Spheroids should be reused to share precomputed values.
+Reuse a spheroid across calls to share precomputed values.
 
 | Python | Rust | Description |
 | --- | --- | --- |
@@ -57,7 +57,7 @@ example, `Point(181, 0)` stores the same coordinates as `Point(-179, 0)`.
 Point equality compares both stored coordinates. At either pole, different
 longitudes refer to the same place but give different reference directions for
 bearings. For example, `Point(0, 90)` and `Point(30, 90)` compare unequal,
-but the distance between them is zero.
+but the distance between the two points is zero.
 
 ## Distances and directions
 
@@ -74,15 +74,12 @@ The compass reading can change along the way.
 | `s.walk(start, bearing, distance)` | `s.walk(start, bearing, distance)?` | The `Point` reached after travelling the given distance |
 
 `walk` accepts any finite bearing, so −90° also means west. The distance must be
-finite and non-negative. See [How Skarn
-works](algorithms.md#following-a-geodesic) for the details of how these
-calculations work.
+finite and non-negative. See [Following a geodesic](algorithms.md#following-a-geodesic).
 
 ### Example
 
 From 179° east to 179° west on the equator, the shortest route heads east across
-the 180° line. Travelling 250 km in that direction takes a traveller a little
-past the destination.
+the 180° line. A walk of 250 km east continues past the destination.
 
 ```python
 from skarn import Point, WGS84
@@ -112,19 +109,17 @@ fn main() -> Result<(), skarn::Error> {
 If the two points name the same place, both distance and bearing are zero. Check
 the distance to distinguish this case from a route heading north.
 
-Two different places can have several equally short routes. For example, on
-WGS84 there are two from (0°, 0°) to (179.8°, 0°): one passing near the north
-pole and one passing near the south pole. `distance` can return their common
-length. `bearing` and `inverse` report `AmbiguousGeodesicError` in Python or
-`Error::AmbiguousGeodesic` in Rust.
+On WGS84, two equally short routes connect (0°, 0°) and (179.8°, 0°).
+One passes near the North Pole and the other near the South Pole.
+`distance` can return the common length. `bearing` and `inverse` report
+`AmbiguousGeodesicError` in Python or `Error::AmbiguousGeodesic` in Rust.
 
 ## Line strings and segments
 
-A **segment** joins two distinct places by the shortest route. A **line string**
-is a path made of consecutive segments. Each point in the sequence is called a
-vertex. On each segment there must be just one shortest route. If the segment
-would otherwise be ambiguous, the ambiguity must be resolved by adding
-intermediate points along the intended path.
+A **segment** joins two distinct places by a unique shortest route.
+A **line string** consists of consecutive segments. Each point in the
+sequence is a vertex. If several routes tie for shortest, add intermediate
+vertices along the intended path.
 
 | Python | Rust | Result |
 | --- | --- | --- |
@@ -135,12 +130,12 @@ intermediate points along the intended path.
 | `s.overlaps(a, b)` | `s.overlaps(&a, &b)?` | Whether two line strings share a stretch of positive length |
 | `s.overlap(a, b)` | `s.overlap(&a, &b)?` | Those stretches in the order and direction of `a`, as `list[LineString]` or `Vec<LineString>` |
 
-Consecutive points must be in different places. A path may cross itself or
-revisit a place. Skarn checks that each segment has a unique route when you use
-it on a spheroid.
+Consecutive vertices must occupy distinct positions. Paths can have
+crossings and repeated visits to a point. Skarn checks for a unique
+shortest route on each segment during operations on a spheroid.
 
-A crossing counts for `segments_intersect`. For `overlaps` the paths must
-travel together for some distance, even if they go in opposite directions.
+A single crossing counts for `segments_intersect`. The `overlaps` test
+requires a shared stretch of positive length, in either direction.
 
 ```python
 from skarn import LineString, Point, WGS84
@@ -170,14 +165,14 @@ These rules apply to both `LineString` and `Ring`.
 - Rust accepts arrays or vectors of `Point`. The constructor takes `impl
   Into<Box<[Point]>>` for a line string and `impl Into<Vec<Point>>` for a ring.
   Both behave like read-only slices. Iterate over `&path` to borrow points or
-  `path` to take ownership of them.
+  `path` to take ownership of the points.
 - Equality compares the stored points in order. Two rings can enclose the same
-  area and compare unequal if they start at different vertices.
+  area and compare unequal because of different starting vertices.
 
 ## Rings and regions
 
-A **ring** is a closed boundary. The inside is defined by the side to the left
-when traversing the vertices.
+A **ring** is a closed boundary. The interior lies to the left in the
+direction of travel through the vertices.
 
 | Python | Rust | Result |
 | --- | --- | --- |
@@ -187,23 +182,21 @@ when traversing the vertices.
 | `s.orientation(ring)` | `s.orientation(&ring)?` | The direction around the smaller side, or an indication of equal or nearly equal halves |
 | `s.signed_area(ring)` | `s.signed_area(&ring)?` | Area of the smaller side, with a sign for direction |
 
-Skarn accepts rings with or without a closing vertex and treats them the same.
+Repeating the first vertex at the end is optional. Each edge must
+follow a unique shortest route. Neighbouring edges may meet only at
+the shared vertex. All other pairs must be disjoint. Spheroid operations
+check these rules automatically.
 
-A ring's edges must each have one shortest route. They may meet only where
-neighbouring edges join. Crossings, doubling back and touching another part of
-the ring are invalid. Spheroid operations check these rules automatically.
-
-A **region** can have holes, separate parts, or both. There is no publish Python
-constructor for `Region` objects, but Python returns `Region` objects from
-operations that [combine areas](#combining-areas) and from some
-[buffers](#buffers). Rust allows a ring to be turned into a region with
-`Region::from(ring)`.
+A **region** can have holes, separate parts, or both. Python provides
+no public `Region` constructor. Operations that [combine areas](#combining-areas)
+and some [buffers](#buffers) return a `Region`. Rust also supports
+conversion from a ring with `Region::from(ring)`.
 
 | Python | Rust | Result |
 | --- | --- | --- |
 | `region.rings` | `region.rings()` | All boundaries, including holes, as a tuple of rings or a borrowed `&[Ring]` |
 | `region.is_empty` | `region.is_empty()` | Whether the region covers nothing |
-| `region.is_full` | `region.is_full()` | Whether it covers the entire spheroid |
+| `region.is_full` | `region.is_full()` | Whether the region covers the entire spheroid |
 
 Both an empty region and a full region have zero rings and zero perimeter. In
 Python, `bool(region)` is false only for an empty region.
@@ -213,7 +206,7 @@ Python, `bool(region)` is false only for an empty region.
 Here `geometry` can be a `Ring` or a `Region`. In Rust these methods accept
 `impl Into<Surface<'a>>`. A `Surface<'a>` borrows a ring or region. Pass `&ring`
 or `&region` directly, or use `Surface::from(&ring)` or `Surface::from(&region)`
-when you need a common type.
+for a common type.
 
 | Python | Rust | Result |
 | --- | --- | --- |
@@ -267,9 +260,8 @@ fn main() -> Result<(), skarn::Error> {
 
 ### Interpreting orientation
 
-Use the `area` method for the amount of surface enclosed, even if it exceeds
-half the world. Use `signed_area` to measure the smaller side and keep track of
-direction.
+`area` measures the selected side, even for more than half the surface.
+`signed_area` measures the smaller side and records direction with a sign.
 
 | Python `orientation` | Rust `Orientation` | Meaning |
 | --- | --- | --- |
@@ -277,8 +269,8 @@ direction.
 | `"clockwise"` | `Orientation::Clockwise` | The smaller side is on the right. Signed area is negative. |
 | `"hemisphere"` | `Orientation::Hemisphere` | The two sides are equal or [very close in area](precision.md#areas-and-nearly-equal-halves). |
 
-Even for `"hemisphere"`, `signed_area` uses the smaller side if it can tell them
-apart. For proven equal halves, Skarn uses a fixed convention based on the
+Even for `"hemisphere"`, `signed_area` requires a comparison of the two
+areas. For proven equal halves, Skarn uses a fixed convention based on the
 poles. Reversing the ring reverses the sign. If Skarn cannot decide whether the
 halves are equal or which is smaller, `signed_area` can fail while `area`,
 `orientation` and the point tests still work.
@@ -295,19 +287,18 @@ about 500 units to each side of the route.
 | `s.buffer(line, radius, segments=64)` | `s.buffer_line(&line, radius, segments)?` | Python returns a `Ring` for a single boundary and a `Region` otherwise. Rust always returns a `Region`. |
 
 Python calls the first argument `geometry`. The radius must be positive and
-finite. Each offset must still be a shortest route from its starting point. Very
-large radii can exceed that range. Very small ones can make distinct vertices
+finite. Each offset must follow a shortest route from the starting point.
+Large radii can exceed that range. Small radii can make distinct vertices
 round to the same point.
 
-`segments` is the number of samples per circle, an integer of at least 4. It
-defaults to 64 in Python. In Rust, supply it explicitly as a `usize`. More
-samples follow the curves more closely and cost more time and memory. A tighter
+`segments` sets the number of samples per circle. The minimum is 4.
+Python defaults to 64. Rust requires an explicit `usize`. More samples
+follow the curves more closely and cost more time and memory. A tighter
 error limit on `area` measures the same sampled shape.
 
 ## Combining areas
 
-Areas in the form of rings or regions can be composed in any combination. Every
-call returns a `Region`.
+Each operation accepts any combination of rings and regions and returns a `Region`.
 
 | Python | Rust | Area kept |
 | --- | --- | --- |
@@ -316,13 +307,13 @@ call returns a `Region`.
 | `s.difference(a, b)` | `s.difference(&a, &b)?` | The part of `a` outside `b` |
 | `s.symmetric_difference(a, b)` | `s.symmetric_difference(&a, &b)?` | The parts in exactly one input |
 
-If the inputs meet only along an edge or at a point, their intersection is
-empty.
+An intersection consisting only of shared edges or points has no area
+and gives an empty region.
 
 ### Example
 
-Consider a corridor along a route and cut out a disc of radius 500 around its
-starting point. The result has an outer boundary and a hole.
+Removing a disc of radius 500 m around the start of a route leaves a
+corridor with an outer boundary and a hole.
 
 ```python
 from skarn import LineString, Point, WGS84
@@ -360,13 +351,9 @@ fn main() -> Result<(), skarn::Error> {
 
 ## Accuracy goals
 
-
-When working with global geodesics, millimeter accuracy is not required, but for
-some surveying applications, it might be. therefore, the maximum numerical error
-for a result is configurable in skarn. Limits must be finite and greater than
-zero, and are specified in the same units as the measurement.
-
-For example, `WGS84.length(route, max_error=0.10)` allows ten centimetres of
+A maximum numerical error must be positive and finite. Limits use
+the same units as the measurement. For example,
+`WGS84.length(route, max_error=0.10)` allows ten centimetres of
 error over the whole route.
 
 In Python, pass limits by keyword. Omit a keyword or pass `None` to keep
@@ -386,9 +373,9 @@ original unchanged.
 The Rust view supports the eight measurement methods in the table with the same
 arguments and return types as on `Spheroid`. Create limits with
 `Metres::new(value)?`, `Degrees::new(value)?` or `SquareMetres::new(value)?`.
-All three take an `f64` and expose it through `.get()`. The names `Metres` and
+All three accept an `f64` value, accessible through `.get()`. The names `Metres` and
 `SquareMetres` reflect WGS84's units. For a custom spheroid, pass values in the
-unit of its radius and the square of that unit respectively.
+unit of the equatorial radius and the square of that unit respectively.
 
 ### Examples
 
@@ -423,7 +410,7 @@ fn main() -> Result<(), skarn::Error> {
 Here `walk` checks the destination for the **supplied** bearing and
 distance. Those numbers have already been rounded, so `end` could be more
 than ten centimetres from `b`. See [Precision and error](precision.md)
-for the defaults, how Skarn checks a limit and which errors it covers.
+for default limits, error checks and the scope of each guarantee.
 
 ## Errors
 
@@ -434,14 +421,14 @@ types can raise `TypeError` and an out-of-range vertex index raises
 
 | Python | Rust | What happened and what to try |
 | --- | --- | --- |
-| `AmbiguousGeodesicError` | `Error::AmbiguousGeodesic` | Several shortest routes have different bearings. Ask for `distance` alone if that is all you need. |
+| `AmbiguousGeodesicError` | `Error::AmbiguousGeodesic` | Several shortest routes have different bearings. Request `distance` for the common length. |
 | `ValueError` | `Error::AmbiguousSegment` | An edge has several shortest routes. Add a waypoint to choose one. |
-| `InsufficientPrecisionError` | `Error::InsufficientPrecision { operation, decision }` | Skarn could not establish the answer. The message names the operation and the check that failed. For a measurement, consider a less demanding limit or request just the output you need. |
+| `InsufficientPrecisionError` | `Error::InsufficientPrecision { operation, decision }` | Skarn could not establish the answer. The message names the operation and the check that failed. For a measurement, consider a looser limit or request only the required output. |
 | `ValueError` | `Error::IndeterminateTopology` | Skarn could not assemble a consistent boundary. Check for very close crossings or edges. |
 
 The remaining Rust errors also map to Python `ValueError`. The
-`skarn::Error` enum is non-exhaustive, so include a fallback arm when
-matching it in Rust.
+`skarn::Error` enum is non-exhaustive, so Rust matches require a
+fallback arm.
 
 | Rust `Error` variant | Meaning |
 | --- | --- |
@@ -451,7 +438,7 @@ matching it in Rust.
 | `InvalidTolerance` | A requested maximum error must be positive and finite. |
 | `TooFewPoints`, `CoincidentEndpoints` | A line needs at least two vertices. Each segment must join different places. |
 | `TooFewRingPoints`, `RepeatedVertex` | A ring needs at least three distinct positions. Only the optional closing copy is allowed. |
-| `SelfIntersection` | A ring crosses itself, touches itself or doubles back. |
+| `SelfIntersection` | A ring has a crossing, a self-contact or a retraced edge. |
 | `InvalidRegion` | Boundaries cross, share a stretch or have inconsistent nesting on this spheroid. |
 | `InvalidBufferRadius`, `InvalidResolution` | Check the offset distance and the number of samples in the [buffer](#buffers). |
 | `LengthOverflow`, `AreaOverflow` | A nonzero measurement would round to zero or infinity. |

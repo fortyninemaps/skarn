@@ -396,7 +396,7 @@ impl Spheroid {
     }
 
     /// Shortest distance in the unit of the equatorial radius.
-    /// This is unique even when several geodesics attain it.
+    /// A tie between shortest routes still permits a distance measurement.
     pub fn distance(&self, start: Point, end: Point) -> Result<f64, Error> {
         self.measurements().distance(start, end)
     }

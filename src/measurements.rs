@@ -38,7 +38,7 @@ tolerance!(Degrees, "degrees");
 /// An immutable view of a spheroid with per-output numerical error limits.
 /// Each limit applies to the final rounded result for the supplied inputs.
 /// Linear and position limits use the same unit as the spheroid's radius.
-/// Area limits use its square. No unit conversion takes place.
+/// Area limits use the square of that unit. No unit conversion takes place.
 /// An omitted limit keeps the corresponding [`Spheroid`] default.
 /// An unprovable limit can produce [`Error::InsufficientPrecision`].
 ///

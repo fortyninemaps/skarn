@@ -1,7 +1,7 @@
 # Skarn
 
 Skarn is a Rust library with Python bindings for working with longitude
-and latitude directly on a curved surface. It finds shortest routes,
+and latitude on a curved surface. Skarn finds shortest routes,
 measures paths and areas, tests whether points lie inside boundaries,
 builds buffers and combines regions.
 
@@ -55,8 +55,8 @@ sphere = Spheroid.sphere(6_371_000)
 print(round(sphere.distance(start, end), 3))  # 222389.853
 ```
 
-Use `inverse` when you need both distance and bearing. Reuse the same
-spheroid across calls to share its precomputed coefficients.
+Use `inverse` for both distance and bearing. Reuse a spheroid across
+calls to share precomputed coefficients.
 
 ## Rust
 
@@ -93,7 +93,7 @@ of the spheroid. Longitudes wrap to `[-180, 180)`. Latitudes run from
 initial direction clockwise from true north.
 
 Coincident positions give zero distance and zero bearing. When several
-routes tie for shortest, `distance` can still give their common length.
+routes tie for shortest, `distance` can still give the common length.
 `bearing` and `inverse` report `skarn.AmbiguousGeodesicError` in Python
 or `Error::AmbiguousGeodesic` in Rust.
 
@@ -140,9 +140,10 @@ assert WGS84.covers(ring, ring[0])
 print(WGS84.perimeter(ring), WGS84.area(ring))
 ```
 
-A [ring](docs/api.md#rings-and-regions) closes automatically. Its interior
-is on your left as you follow the vertices. Reversing the ring selects
-the other side. `contains` excludes the boundary and `covers` includes it.
+A [ring](docs/api.md#rings-and-regions) closes automatically. The interior
+lies to the left in the direction of travel through the vertices. Reversing
+the ring selects the other side. Boundary points satisfy `covers` and
+fail `contains`.
 
 ## Buffers and Boolean operations
 
@@ -175,10 +176,10 @@ the stored inputs and retries with wider arithmetic when necessary.
 GeographicLib is a test-only dependency.
 
 The [default limits](docs/precision.md#default-limits) allow about
-3.6 nanometres of error on a 1,000 km path, however many edges it has.
-If Skarn cannot establish an answer, it can report
-`skarn.InsufficientPrecisionError` in Python or
-`Error::InsufficientPrecision` in Rust.
+3.6 nanometres of error on a 1,000 km path, regardless of edge count.
+For an unresolved accuracy check, Python raises
+`skarn.InsufficientPrecisionError` and Rust returns
+`Error::InsufficientPrecision`.
 
 ### Optional accuracy goals
 
@@ -209,7 +210,7 @@ npm ci --prefix docs
 Run `python3 docs/build.py` after editing the Markdown, stylesheet or
 illustration in `docs/`. Write inline equations as `$a^2$` and display
 equations in fenced code blocks labelled `math`. The generator renders
-them with KaTeX and copies its fonts and stylesheet into `docs/site/`.
+equations with KaTeX and copies the fonts and stylesheet into `docs/site/`.
 Open `docs/site/index.html` directly or serve the directory as a static
 site. Both work offline.
 

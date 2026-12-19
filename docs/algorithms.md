@@ -2,7 +2,7 @@
 
 | Question | Where to start |
 | --- | --- |
-| Where will a given heading and distance take me? | [Following a geodesic](#following-a-geodesic) |
+| Which endpoint follows from a heading and distance? | [Following a geodesic](#following-a-geodesic) |
 | Which way is shortest? | [Finding the shortest route](#finding-the-shortest-route) |
 | How does Skarn measure a route with many stops? | [Short arcs and path lengths](#short-arcs-and-path-lengths) |
 | Do two paths meet or run together? | [Finite segments](#finite-segments) |
@@ -12,17 +12,17 @@
 
 ## The surface model
 
-Rotating an ellipse about its polar axis gives a spheroid. Its equatorial
-radius is $a$, its polar radius is $b$ and its flattening is $f = (a - b)/a$.
+A spheroid results from rotating an ellipse about the polar axis.
+The equatorial radius $a$ and polar radius $b$ determine the flattening
+$f = (a - b)/a$.
 Earth's WGS84 model is **oblate**, with a shorter polar radius. Negative
 flattening gives a **prolate** model with a longer polar radius. Skarn
 supports $-0.02 \le f \le 0.02$, including the sphere at $f = 0$.
 
-At a fixed flattening, changing $a$ scales all lengths by the same factor
-and all areas by its square. The shape of a path in longitude and latitude
-stays the same. Skarn therefore works with lengths in units of $a$ and areas
-in units of $a^2$. Scaling the result by $a$ or $a^2$ gives the answer in
-the chosen length unit or its square.
+At fixed flattening, changing $a$ preserves the shape of a path in
+longitude and latitude. Lengths scale with $a$ and areas with $a^2$.
+Skarn calculates in units of $a$ and $a^2$, then converts the result
+to the chosen length or area unit.
 
 Three angles describe travel on the surface.
 
@@ -38,7 +38,7 @@ The formulas below use radians. The API uses degrees.
 ## Following a geodesic
 
 A geodesic is a curve that runs straight ahead on the surface. Each
-sufficiently short piece minimises distance between its ends. Extend the
+sufficiently short piece minimises distance between the endpoints. Extend the
 same curve far enough and another route can be shorter. `walk` follows the
 curve for the full distance. This is the **direct problem**.
 
@@ -60,14 +60,14 @@ Given both positions, the shorter arc has angle
 $\operatorname{atan2}(|p \times q|, p \cdot q)$. The two arguments give the sine and cosine of
 the angle, so the formula distinguishes points very close together from
 points almost opposite each other. The [sphere calculation](../src/sphere.rs)
-works in the starting point's east and north directions. It uses small
-latitude and longitude differences directly to preserve the direction
+uses the east and north directions at the start. Small
+latitude and longitude differences preserve the direction
 when the vectors are almost parallel or opposite.
 
 ### On a spheroid
 
 The [auxiliary sphere construction](../CITATIONS.md#geodesics) represents
-the geodesic by a great circle. To use it, Skarn replaces geodetic latitude
+the geodesic by a great circle. Skarn replaces geodetic latitude
 by **reduced latitude** $\beta$. The bearing at a point is the same on both
 curves. Distance and longitude need corrections along the curve.
 
@@ -79,13 +79,13 @@ u &= \cos\beta \sin\alpha
 ```
 
 The second equation is Clairaut's relation. The value $u$ stays constant
-along a geodesic. When $u$ is positive, for example, the path continues
-to make eastward progress even as its bearing changes.
+along a geodesic. Positive $u$ indicates eastward travel even as
+the bearing changes.
 
-Let $\sigma$ measure angle along the great circle from its northbound equator
-crossing, and let $\omega$ denote longitude on the auxiliary sphere. Write
-$\Delta$ for the change between two points. The following integrals run between
-their values of $\sigma$.
+The angle $\sigma$ measures travel along the great circle from the
+northbound equator crossing. Let $\omega$ denote longitude on the
+auxiliary sphere and $\Delta$ the change between two points. The
+integration limits are the values of $\sigma$ at the two points.
 
 ```math
 \begin{aligned}
@@ -105,9 +105,8 @@ the starting bearing changes, which is useful for finding a route to a
 given endpoint.
 
 The [general calculation](../src/geodesic/series.rs) expands the three
-integrands in powers of the same small quantity $x$. It can therefore
-integrate each power once and reuse it in all three sums. These integrals
-of powers are called **moments**. Integration by parts gives each moment
+integrands in powers of the same small quantity $x$. Integrating each
+power once gives the **moments** shared by all three sums. Integration by parts gives each moment
 from the previous one and the endpoints. Skarn caches the coefficients
 on the spheroid and includes a [bound on the omitted terms](precision.md#bounding-an-approximation).
 
@@ -117,20 +116,20 @@ Given $s$, Skarn needs the arc angle that makes $I_1 = s/b$. The derivative
 of $I_1$ is $D$, which stays positive and close to one. That gives an initial
 range for the answer. A Newton step corrects a trial angle by dividing the
 distance mismatch by the derivative. If a step leaves the range, Skarn
-bisects it. The remaining mismatch bounds the error in the arc angle.
+bisects the range. The remaining mismatch bounds the error in the arc angle.
 
 The [direct solver](../src/geodesic/line.rs) then rotates along the great
 circle, applies the longitude correction and converts reduced latitude
-back to geodetic latitude. For long walks it takes whole turns out of the
-distance calculation and keeps their accumulated longitude drift. A full
+back to geodetic latitude. For long walks, Skarn removes whole turns
+from the distance calculation but retains the accumulated longitude drift. A full
 turn on the auxiliary sphere can finish at a different longitude on the
 spheroid.
 
 ## Finding the shortest route
 
 Given two points, `distance`, `bearing` and `inverse` solve the **inverse
-problem**. They need the length, the initial direction or both. A segment
-also requires a unique path between distinct places.
+problem** for length, initial direction or both. A segment also
+requires a unique path between distinct places.
 
 The two endpoint latitudes fix the reduced latitudes. The missing quantity
 is the longitude separation on the auxiliary sphere. For each trial
@@ -140,19 +139,18 @@ the target.
 
 ### Which paths can be shortest?
 
-A solution of the longitude equation could describe a long way round.
-Skarn uses geometry to narrow the search first. Two events limit how
-far a non-meridional path can stay shortest. It can reach the meridian
-opposite the start, or complete half a turn on the auxiliary sphere.
-At such a limit there can be two routes of the same length. Continuing
-one past the meeting point would let us switch routes and cut the corner.
-In a limiting case the two directions merge, and the spread of nearby
-geodesics tells us where the path stops minimising distance.
+The longitude equation admits solutions beyond the shortest route.
+Two events limit the length of a shortest non-meridional path.
+The path can reach the meridian opposite the start or complete half
+a turn on the auxiliary sphere. At either limit, two routes of equal
+length can meet. Beyond the meeting point, switching routes and
+cutting the corner gives a shorter path. When the two directions
+merge, the behaviour of nearby geodesics determines the limit.
 
 The [inverse solver](../src/geodesic/inverse.rs) checks poles, meridians
 and equatorial travel separately. Points exactly opposite each other
-through the centre are called **antipodes**. They always have several
-shortest routes. Other ties depend on the shape.
+through the centre are called **antipodes**. Antipodes always admit
+multiple shortest routes. Other ties depend on the shape.
 
 - On a **sphere**, antipodes have infinitely many shortest great-circle
   arcs. Every other distinct pair has one.
@@ -161,8 +159,9 @@ shortest routes. Other ties depend on the shape.
   latitudes are equal and opposite and the longitudes are nearly 180°
   apart. Skarn compares the longitude still to go before 180° with
   the maximum half-turn correction. On the equator the transition occurs
-  at $180^\circ \times (1 - f)$. On WGS84 a separation of 179.8° is beyond it. Two
-  equally short routes leave the equator, one north and one south.
+  at $180^\circ \times (1 - f)$. On WGS84, a separation of 179.8°
+  exceeds this threshold. Two equally short routes leave the equator,
+  one north and one south.
 - On a **prolate spheroid**, a pair of routes reflected east and west
   can reach the opposite meridian sooner than a route through a pole.
   Skarn tests the **reduced length**, the sideways displacement per
@@ -192,11 +191,11 @@ reverses the sign of the residual. This keeps small offsets visible.
 A spherical estimate or [Karney's near-antipodal approximation](../CITATIONS.md#geodesics)
 supplies a starting point. The slope for a Newton step is
 $m / (a \sin \Delta\sigma)$, where $m$ is the reduced length. As in a walk, the
-solver keeps a bracket and can bisect it.
+solver can bisect the interval bracketing the solution.
 
 To verify the result, Skarn uses an [interval Newton test](../CITATIONS.md#numerical-methods).
-It bounds the slope over a small interval around the trial and checks that
-the implied range of corrected values lies inside that interval.
+The test bounds the slope over an interval around the trial value and
+checks that the range of corrected values lies inside that interval.
 On short arcs a lower bound on the slope gives a simpler check.
 After excluding the limiting cases above, every possible
 shortest route must solve this equation and every root in the allowed
@@ -206,14 +205,13 @@ the argument for both signs of flattening.
 
 ## Short arcs and path lengths
 
-A route with thousands of nearby vertices would be expensive to measure
-with a full longitude solve at every step. Skarn first tries a
-[short-arc calculation](../src/geodesic/local.rs) for eligible point
-queries and edge lengths. It uses the same surface equations.
+Skarn first tries a [short-arc calculation](../src/geodesic/local.rs)
+for eligible point queries and edge lengths. The same surface equations
+apply, but a full longitude solve is often unnecessary.
 
 For an inverse query, a straight chord between trial points on the
 auxiliary sphere gives a quick estimate of the longitude correction.
-Skarn then checks the estimate on the curved path. It evaluates the
+Skarn checks the estimate on the curved path by evaluating the
 distance and longitude integrals with [Gauss–Legendre quadrature](../CITATIONS.md#numerical-methods),
 a weighted sum at one to five points chosen according to the arc length.
 The trial arc must be at most 0.125 radians, about 800 km on Earth.
@@ -227,22 +225,22 @@ error is of second order in $F$. Skarn [bounds that remainder](math.md#accepting
 and separately bounds the change in bearing.
 
 For a short walk, the starting point and direction are already known.
-Skarn integrates how much the distance and longitude rates change from
-their starting values. These corrections get smaller with the length of
+Skarn integrates changes in the distance and longitude rates relative
+to the starting values. These corrections get smaller with the length of
 the walk. The [quadrature rules](../src/geodesic/local/quadrature.rs)
 include allowances for both arithmetic error and variation between samples.
 
 `length` uses consecutive pairs of vertices. `perimeter` includes every
 closing edge and the rims of holes. Skarn can evaluate several short edges
-together on supported processors. Each gets its own error check and can be
-recomputed separately. The [accumulator](../src/geodesic/length.rs) sums
+together on supported processors. Error checks and retries remain
+independent for each edge. The [accumulator](../src/geodesic/length.rs) sums
 the lengths in units of $a$ and converts the [total](precision.md#lengths-and-perimeters)
 to the chosen length unit once.
 
 ## Finite segments
 
 To decide whether two routes meet, Skarn must distinguish a crossing, a
-touch, a shared stretch and a gap. Extending the routes past their ends
+touch, a shared stretch and a gap. Extending the routes beyond the endpoints
 could create an extra intersection. The [segment tests](../src/segment.rs)
 use only the finite arcs.
 
@@ -268,15 +266,15 @@ the square of the number of edges.
 On a unique shortest arc away from a meridian, longitude moves in one
 direction. Unwrap the longitude so that a trip from 179° to −179° eastward
 runs from 179° to 181°. Each arc now gives one latitude for every longitude
-in its span. Skarn compares the two latitudes at each end of the span
-they have in common.
+along the arc. Skarn compares the latitudes at both ends of the shared
+longitude span.
 
 | Relative positions over a shared longitude span | Relation |
 | --- | --- |
 | One arc stays strictly above the other at both ends | Disjoint |
 | The order changes | One interior crossing |
-| They coincide at one end only | Touch |
-| They coincide at two distinct positions | Shared stretch |
+| Equal latitudes at one end only | Touch |
+| Equal latitudes at two distinct positions | Shared stretch |
 
 This works because the portion between any two shared positions must be
 the same unique shortest path on each arc. Distinct routes cannot cross
@@ -285,14 +283,14 @@ there matter. A meridian uses latitude intervals, split at the pole if
 necessary.
 
 One of the positions in each comparison is already an endpoint. Skarn
-can often determine its side from bounds on the curve. Closer cases use
-the order of the outgoing tangents from a common point. This avoids
-rounding two almost equal bearings before comparing them. On a sphere
+can often determine the side of the endpoint from bounds on the curve.
+Closer cases use the order of the outgoing tangents from a common
+point, avoiding premature rounding of nearly equal bearings. On a sphere
 an [exact plane test](../CITATIONS.md#finite-geodesic-segments) can also
 prove that three positions lie on one great circle.
 
-`overlap` collects the shared intervals on each edge, sorts them in the
-first path's direction, and joins contiguous pieces in traversal order.
+`overlap` sorts shared intervals along each edge in the first path's
+direction and joins contiguous pieces in traversal order.
 `overlaps` can stop at the first positive-length interval. Neither needs
 to construct a new crossing point.
 
@@ -300,23 +298,23 @@ to construct a new crossing point.
 
 `point_on_segment` also accepts a gap within the
 [contact tolerance](precision.md#contact-and-boundaries) $\tau$.
-Suppose a point is distance $d$ from the start of an edge. If it is within
-$\tau$ of a place on that edge, the distance along the edge to that place must
-lie between $d - \tau$ and $d + \tau$. Skarn restricts the search to this short
-window, projects onto the tangent there and bounds how far the curve can
-depart from it.
+For a point at distance $d$ from the start of an edge, any position
+on the edge within $\tau$ of the point must lie between distances
+$d-\tau$ and $d+\tau$ along the edge. Skarn restricts the search to
+this window, projects the point onto the tangent and bounds the
+deviation of the curve from the tangent.
 
 For two disjoint geodesic segments on these positively curved surfaces,
 a closest pair must include an endpoint. An interior connector perpendicular
-to both arcs could be shortened by sliding its ends along the arcs.
+to both arcs could be shortened by sliding both ends along the arcs.
 This [geometric result](../CITATIONS.md#finite-geodesic-segments) lets
 `segments_intersect` check the four endpoints against the opposite arcs.
 
 ## Boundaries and membership
 
-The inside of a ring lies on the left as you follow its edges. To
+The interior of a ring lies to the left along the directed boundary. To
 [validate the ring](../src/ring.rs), Skarn checks the closing edge as well
-as the consecutive pairs. Neighbours must meet only at their shared vertex.
+as the consecutive pairs. Neighbours must meet only at the shared vertex.
 All other pairs must be disjoint. This excludes crossings, self-touches
 and retracing.
 
@@ -327,12 +325,11 @@ starting point whose side is known.
 
 - Skarn first looks for a **narrow longitude strip**. If the unwrapped
   span is below 179.999° and no vertex is a pole, the strip occupies
-  less than half the surface. The smaller side fits inside it. The order
-  of the two directions at a westernmost vertex tells which way the ring goes
-  around that side. This also gives the status of the South Pole,
-  outside the strip. Skarn counts crossings from there to the query
-  along its meridian. To handle vertices consistently, each edge includes
-  its western end and excludes its eastern end. Edges along meridians
+  less than half the surface. The smaller side lies within the strip.
+  The order of the two directions at a westernmost vertex determines
+  the orientation and hence the status of the South Pole, outside the
+  strip. Skarn counts crossings from the South Pole along the query
+  meridian. Each edge includes the western end and excludes the eastern end. Edges along meridians
   contribute no crossings to this count.
 - Otherwise Skarn **starts at a vertex**. The incoming and outgoing
   directions tell whether a ray towards the query starts inside.
@@ -344,13 +341,11 @@ When the strip test cannot establish orientation, `orientation` uses
 the [directed area](#directed-area). Membership is independent of that
 area calculation.
 
-For a region with several rings, Skarn checks how they fit together.
-They may touch at a point if neither passes through the other. They
-cannot cross or share a stretch. For each ring, Skarn counts how many
-other directed interiors contain its boundary away from contacts. These
-counts must all agree on a value $k$. A query point off every boundary
-is outside if it belongs to $k$ interiors and inside if it belongs to
-$k + 1$.
+Rings in a region may touch at a point but cannot cross or share a
+stretch. For each ring, Skarn counts how many other directed interiors
+contain a boundary point away from contacts. All rings must give the
+same count $k$. A query point off every boundary lies outside the region
+when covered by $k$ interiors and inside when covered by $k + 1$.
 
 For example, in a park with a pond cut out, the pond's ring selects
 everything outside the pond. A point in the park on dry land belongs to
@@ -360,19 +355,17 @@ order of rings.
 
 ## Directed area
 
-Imagine following the equator eastward all the way around. The North Pole
-is on your left, so the selected area is half the surface. A calculation
-that only added the area *between each edge and the equator* would give
-zero. A correct sum also has to count whole turns in longitude.
+An eastward circuit of the equator places the North Pole on the left
+and selects half the surface. The area between each edge and the equator
+is zero. The total must therefore account for whole turns in longitude.
 
 ### From the surface to a boundary integral
 
 Skarn uses an **authalic sphere**, a sphere with the same surface area
-and a change of latitude that preserves areas. It serves a different
-purpose from the auxiliary sphere used to follow geodesics. The image
-of a geodesic on the authalic sphere generally curves away from the great
-circle between its endpoints. Skarn integrates along the image of the
-actual edge.
+and a change of latitude that preserves areas. The image of a geodesic
+on the authalic sphere generally differs from the great-circle arc
+joining the endpoints. Skarn integrates along the image of the actual
+edge.
 
 With $z = \sin \beta$, define the following quantities.
 
@@ -408,16 +401,16 @@ The [general integral](../src/geodesic/area.rs) uses the decomposition
 of [Danielsen and Karney](../CITATIONS.md#directed-area). Each non-meridional
 edge contributes a term proportional to the change in forward bearing and
 a smooth correction for the spheroid. Skarn computes the change from the
-two tangents before rounding the bearings. It integrates the correction
-as a series of odd powers of $z$ along the auxiliary arc. This avoids
+two tangents before rounding the bearings. Integrating the correction
+uses a series of odd powers of $z$ along the auxiliary arc. This avoids
 dividing by a quantity that vanishes at a pole. A meridian contributes
 only when longitude jumps at a pole.
 
 Several alternatives save work or reduce cancellation.
 
 - On a sphere, Skarn can join the edges to a common point to make a fan
-  of triangles. Each triangle's signed solid angle gives its area on a
-  unit sphere. A singular fan or an uncertain half-surface comparison
+  of triangles. On a unit sphere, the signed area of each triangle
+  equals the signed solid angle. A singular fan or an uncertain half-surface comparison
   can use the polar integral.
 - For [small rings](math.md#small-rings-in-geodetic-coordinates) within
   60° of the equator and spanning at most 0.0004° in each coordinate,
@@ -429,8 +422,8 @@ Several alternatives save work or reduce cancellation.
   spanning up to 4° in each coordinate within the same latitude band
   can share moments between the longitude and area corrections. Skarn
   rescales the trial area to the known longitude span and bounds the
-  remaining change. If the bounds are too wide it can return to the
-  general formula.
+  remaining change. Wide bounds can trigger a return to the general
+  formula.
 
 ### Choosing the result
 
@@ -452,42 +445,42 @@ The four operations `union`, `intersection`, `difference` and
 also called an overlay. Only the rule for choosing which areas to keep
 changes.
 
-1. Skarn validates both inputs and **finds contacts** between their
-   edges. It records touches, crossings and both ends of shared stretches.
-2. For each new crossing, Skarn **computes its coordinates**.
-   The [crossing solver](../src/geodesic/topology.rs) varies the distance
-   along each edge until their positions in three-dimensional space
-   coincide. It works with two coordinates and checks that they uniquely
-   determine the third in the search area. An interval Newton test
-   encloses the two distances. Symmetries can fix a coordinate directly.
-3. Skarn orders the contacts and **splits the edges**. If a rounded
-   coordinate leaves the order unclear, it compares the distances along
-   the original edge. Pieces from different inputs can merge only when
-   the original edges shared a stretch.
-4. To **choose the boundary**, Skarn determines which inputs cover each
-   side of a piece and applies the operation on each side. It keeps the
-   piece only if the answers differ, with the selected area on the left.
-   For example, two parks that share a fence lose the fence in a union.
-   In their intersection the fence alone encloses no area.
+1. Skarn validates both inputs and **finds contacts** between edges,
+   including touches, crossings and both ends of shared stretches.
+2. Skarn **computes the crossing coordinates**. The [crossing solver](../src/geodesic/topology.rs)
+   varies the distance along each edge until the two positions coincide
+   in three-dimensional space. Two coordinates suffice if the pair
+   uniquely determines the third throughout the search area. An interval
+   Newton test encloses both distances. Symmetries can fix a coordinate
+   directly.
+3. Skarn orders the contacts and **splits the edges**. If rounded
+   coordinates leave the order unclear, Skarn [compares distances](precision.md#measurements-and-geometric-decisions)
+   along the original edge. Pieces from different inputs can merge only
+   when the original edges shared a stretch.
+4. To **choose the boundary**, Skarn applies the operation to the
+   coverage on each side of a piece. A piece belongs to the boundary
+   only when the results differ. The selected area lies on the left.
+   For example, a fence shared by two adjacent parks disappears in
+   a union. The fence alone encloses no area in an intersection.
 5. Skarn **traces rings** by taking exits at each junction in clockwise
-   order from the reverse incoming direction. It checks that rounded
-   vertices preserve the order of the paths and validates the result.
-   If all boundaries disappear, the coverage rule distinguishes the empty
-   region from the whole surface.
+   order from the reverse incoming direction. Validation checks that
+   rounded vertices preserve the order of the paths. If all boundaries
+   disappear, the coverage rule distinguishes an empty region from the
+   whole surface.
 
 ## Buffers
 
 For a point, Skarn sets off at evenly spaced bearings, walks the
 requested radius in each direction and joins consecutive destinations
-by shortest edges. Every offset must itself still be a shortest route.
+by shortest edges. Every offset must remain a shortest route.
 This limits how far a buffer can extend.
 
 For a line, Skarn samples offsets at right angles along each edge and
-rounds off its ends with semicircles. Long edges get intermediate samples
+rounds off the ends with semicircles. Long edges get intermediate samples
 because the offset of a geodesic generally curves. Near a quarter of the
 way around the surface, opposite offsets can meet or fold back. For such
-wide buffers Skarn combines sampled discs instead. On a sphere it needs
-only the two endpoint discs in this case.
+wide buffers Skarn combines sampled discs instead. On a sphere, the two
+endpoint discs suffice in this case.
 
 The [buffer construction](../src/buffer.rs) processes a retraced edge
 once and merges the parts by unions in balanced pairs. This handles bends,

@@ -150,7 +150,7 @@ impl LineString {
     }
 }
 
-/// An implicitly closed, directed boundary with the interior on its left.
+/// An implicitly closed, directed boundary with the interior on the left.
 /// Spheroid operations check for crossings and ambiguous edges.
 #[pyclass(sequence, frozen, eq, module = "skarn")]
 #[derive(PartialEq)]
@@ -226,8 +226,8 @@ fn surface<'a>(obj: &'a Bound<'_, PyAny>) -> PyResult<skarn::Surface<'a>> {
 
 /// A spheroid with a positive equatorial radius and flattening in [-0.02, 0.02].
 ///
-/// The radius sets the unit for distances and their error limits. Areas and
-/// their limits use the square of that unit. WGS84 uses metres. Angles
+/// The radius sets the unit for distances and linear error limits. Areas and
+/// area limits use the square of that unit. WGS84 uses metres. Angles
 /// always use degrees. Skarn does no unit conversion.
 ///
 /// Optional measurement limits bound absolute numerical error for the
@@ -271,7 +271,7 @@ impl Spheroid {
             .map_err(value_error)
     }
 
-    /// Construct a sphere with the radius in your chosen length unit.
+    /// Construct a sphere with the radius in the chosen length unit.
     #[staticmethod]
     fn sphere(radius: f64) -> PyResult<Self> {
         skarn::Spheroid::sphere(radius)
@@ -485,7 +485,7 @@ impl Spheroid {
             .map_err(value_error)
     }
 
-    /// Return whether point lies on the shortest segment, including its endpoints.
+    /// Test whether the point lies on the segment, including either endpoint.
     fn point_on_segment(&self, point: &Point, start: &Point, end: &Point) -> PyResult<bool> {
         self.0
             .point_on_segment(point.0, start.0, end.0)
