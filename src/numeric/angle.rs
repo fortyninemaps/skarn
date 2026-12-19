@@ -2,7 +2,7 @@
 //! enclosures include explicit remainders, even for a library proposal.
 use super::interval::two_sum;
 use super::rotation;
-use super::{Attempt, Endpoint, Failure, Interval};
+use super::{Attempt, Endpoint, Failure, Interval, Series};
 
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub(crate) struct Degrees {
@@ -45,35 +45,19 @@ pub(crate) struct Angle<T> {
 
 impl<T: Endpoint> Angle<T> {
     pub(crate) fn degrees(value: f64) -> Attempt<Self> {
-        Trig::Interval.degrees(value)
+        Series::Interval.degrees(value)
     }
 
     pub(crate) fn difference(value: Degrees) -> Attempt<Self> {
-        Trig::Interval.difference(value)
+        Series::Interval.difference(value)
     }
 
     pub(crate) fn radians(value: &Interval<T>) -> Attempt<Self> {
-        Trig::Interval.radians(value)
+        Series::Interval.radians(value)
     }
 }
 
-// A different valid coordinate rounding can change the shape of a buffer.
-// Keep interval series for geometric constructions. Point measurements
-// can first try a compensated centre with a bounded radius.
-#[derive(Clone, Copy)]
-pub(crate) enum Trig {
-    Interval,
-    Compensated,
-}
-
-impl Trig {
-    fn compensated<R>(self, f: impl FnOnce() -> Option<R>) -> Option<R> {
-        match self {
-            Self::Interval => None,
-            Self::Compensated => f(),
-        }
-    }
-
+impl Series {
     pub(crate) fn degrees<T: Endpoint>(self, value: f64) -> Attempt<Angle<T>> {
         self.difference(Degrees {
             high: value % 360.0,
@@ -143,7 +127,7 @@ impl Trig {
 /// Midpoints choose a candidate octant. The positive denominator and
 /// series domain are checked over the full interval.
 fn octant<T: Endpoint>(
-    trig: Trig,
+    series: Series,
     y: &Interval<T>,
     x: &Interval<T>,
 ) -> Attempt<(f64, Interval<T>)> {
@@ -172,18 +156,18 @@ fn octant<T: Endpoint>(
         };
         (k, v.sub(&u).div(&v.add(&u))?)
     };
-    Ok((k, atan(trig, &ratio)?))
+    Ok((k, atan(series, &ratio)?))
 }
 
 pub(crate) fn atan2<T: Endpoint>(y: &Interval<T>, x: &Interval<T>) -> Attempt<Interval<T>> {
-    Trig::Interval.atan2(y, x)
+    Series::Interval.atan2(y, x)
 }
 
 pub(crate) fn atan2_degrees<T: Endpoint>(y: &Interval<T>, x: &Interval<T>) -> Attempt<Interval<T>> {
-    Trig::Interval.atan2_degrees(y, x)
+    Series::Interval.atan2_degrees(y, x)
 }
 
-impl Trig {
+impl Series {
     pub(crate) fn atan2<T: Endpoint>(
         self,
         y: &Interval<T>,
@@ -229,14 +213,14 @@ fn reduction<T: Endpoint>(x: &Interval<T>, minimum: usize) -> usize {
     minimum
 }
 
-fn atan<T: Endpoint>(trig: Trig, t: &Interval<T>) -> Attempt<Interval<T>> {
+fn atan<T: Endpoint>(series: Series, t: &Interval<T>) -> Attempt<Interval<T>> {
     if t.is_zero() {
         return Ok(Interval::from(0.0));
     }
     if !t.abs().below(&Interval::from(0.5)) {
         return Err(Failure::Retry("azimuth range reduction"));
     }
-    if let Some(angle) = trig.compensated(|| rotation::atan(t)) {
+    if let Some(angle) = series.compensated(|| rotation::atan(t)) {
         return Ok(angle);
     }
     let one = Interval::from(1.0);

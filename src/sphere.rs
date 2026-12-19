@@ -3,7 +3,7 @@
 //! nearly parallel (or antiparallel) Cartesian unit vectors.
 use crate::geodesic::{Azimuth, Inverse, WalkOutput, WithHeading};
 use crate::numeric::{
-    Angle, Attempt, Budget, Calculation, Endpoint, Failure, Interval, Scale, Trig, atan2,
+    Angle, Attempt, Budget, Calculation, Endpoint, Failure, Interval, Scale, Series, atan2,
     longitude_delta,
 };
 use crate::{Error, Point, Spheroid};
@@ -27,7 +27,7 @@ impl Sphere {
         if distance == 0.0 {
             return Ok((start, bearing));
         }
-        self.direct(start, bearing, distance, WithHeading, Trig::Interval)
+        self.direct(start, bearing, distance, WithHeading, Series::Interval)
     }
 
     pub(crate) fn direct<O: WalkOutput>(
@@ -36,11 +36,11 @@ impl Sphere {
         bearing: f64,
         distance: f64,
         output: O,
-        trig: Trig,
+        series: Series,
     ) -> Result<O::Output, Error> {
         Direct {
             sphere: self,
-            trig,
+            series,
             start,
             bearing,
             distance,
@@ -59,15 +59,15 @@ struct Arc<T> {
 }
 
 impl<T: Endpoint> Arc<T> {
-    fn angle(&self, trig: Trig) -> Attempt<Interval<T>> {
+    fn angle(&self, series: Series) -> Attempt<Interval<T>> {
         if !self.reduced.positive() && !self.scale.negative() {
             return Err(Failure::Retry("great-circle plane"));
         }
-        trig.atan2(&self.reduced, &self.scale)
+        series.atan2(&self.reduced, &self.scale)
     }
 }
 
-pub(crate) fn inverse<T: Endpoint>(a: Point, b: Point, trig: Trig) -> Attempt<Inverse<T>> {
+pub(crate) fn inverse<T: Endpoint>(a: Point, b: Point, series: Series) -> Attempt<Inverse<T>> {
     let delta = longitude_delta(a.longitude, b.longitude);
     if a.latitude == -b.latitude && (a.latitude.abs() == 90.0 || delta.opposite()) {
         return Ok(Inverse::Multiple {
@@ -75,9 +75,9 @@ pub(crate) fn inverse<T: Endpoint>(a: Point, b: Point, trig: Trig) -> Attempt<In
         });
     }
 
-    let p = trig.degrees::<T>(a.latitude)?;
-    let q = trig.degrees::<T>(b.latitude)?;
-    let lon = trig.difference::<T>(delta)?;
+    let p = series.degrees::<T>(a.latitude)?;
+    let q = series.degrees::<T>(b.latitude)?;
+    let lon = series.difference::<T>(delta)?;
     let east = q.cos.mul(&lon.sin);
     let east_at_end = p.cos.mul(&lon.sin);
     let product = p.cos.mul(&q.sin);
@@ -87,7 +87,7 @@ pub(crate) fn inverse<T: Endpoint>(a: Point, b: Point, trig: Trig) -> Attempt<In
     // and 1 - |cos(delta)|. Rationalise the latter near 0 and pi.
     let reflected = lon.cos.negative();
     let origin = if reflected { -a.latitude } else { a.latitude };
-    let meridian = trig
+    let meridian = series
         .difference::<T>(longitude_delta(origin, b.latitude))?
         .sin;
     let cosine = if reflected {
@@ -112,7 +112,7 @@ pub(crate) fn inverse<T: Endpoint>(a: Point, b: Point, trig: Trig) -> Attempt<In
         reduced: east.hypot(&north)?,
         scale: p.sin.mul(&q.sin).add(&p.cos.mul(&q.cos).mul(&lon.cos)),
     };
-    let length = arc.angle(trig)?;
+    let length = arc.angle(series)?;
     if a.latitude.abs() == 90. || b.latitude.abs() == 90. {
         return Ok(Inverse::polar(length, a, b, delta));
     }
@@ -128,7 +128,7 @@ pub(crate) fn inverse<T: Endpoint>(a: Point, b: Point, trig: Trig) -> Attempt<In
 
 struct Direct<O> {
     sphere: Sphere,
-    trig: Trig,
+    series: Series,
     start: Point,
     bearing: f64,
     distance: f64,
@@ -140,29 +140,29 @@ impl<O: WalkOutput> Calculation for Direct<O> {
     type Output = O::Output;
 
     fn evaluate<T: Endpoint>(&self) -> Attempt<Self::Output> {
-        let trig = self.trig;
-        let p = trig.degrees::<T>(self.start.latitude)?;
-        let heading = trig.degrees::<T>(self.bearing)?;
-        let arc = trig.radians(&self.sphere.0.arc::<T>(self.distance)?)?;
+        let series = self.series;
+        let p = series.degrees::<T>(self.start.latitude)?;
+        let heading = series.degrees::<T>(self.bearing)?;
+        let arc = series.radians(&self.sphere.0.arc::<T>(self.distance)?)?;
 
         // Rotate position and tangent by s/a in their common plane.
         let north = heading.cos.mul(&arc.sin);
         let x = p.cos.mul(&arc.cos).sub(&p.sin.mul(&north));
         let y = heading.sin.mul(&arc.sin);
         let z = p.sin.mul(&arc.cos).add(&p.cos.mul(&north));
-        let longitude = trig
+        let longitude = series
             .atan2_degrees(&y, &x)?
             .add(&Interval::from(self.start.longitude));
         let turns = (longitude.midpoint() / 360.0).round();
         let longitude = longitude.sub(&Interval::from(turns * 360.0));
-        let latitude = trig.atan2_degrees(&z, &x.hypot(&y)?)?;
+        let latitude = series.atan2_degrees(&z, &x.hypot(&y)?)?;
         self.output.finish(self.sphere.0, longitude, latitude, || {
             let tangent = p
                 .cos
                 .mul(&heading.cos)
                 .mul(&arc.cos)
                 .sub(&p.sin.mul(&arc.sin));
-            trig.atan2_degrees(&p.cos.mul(&heading.sin), &tangent)
+            series.atan2_degrees(&p.cos.mul(&heading.sin), &tangent)
         })
     }
 }

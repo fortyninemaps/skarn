@@ -2,7 +2,8 @@
 //! integrals I₁, I₃ and J. Skarn integrates all three by the bounded
 //! power-moment recurrence in docs/math.md. See CITATIONS.md for references.
 use super::area::Authalic;
-use crate::numeric::{Angle, Attempt, Endpoint, Interval as I, Sum};
+use crate::numeric::ball::{Ball, exact};
+use crate::numeric::{Angle, Attempt, Endpoint, Interval as I, Series, Sum};
 use std::sync::OnceLock;
 
 pub(crate) struct Model<T> {
@@ -13,6 +14,7 @@ pub(crate) struct Model<T> {
     pub b: I<T>, // polar radius in units of the equatorial radius
     pub ep2: I<T>,
     terms: Vec<Coefficients<T>>,
+    compensated: OnceLock<Vec<MomentTerm>>,
     pub(super) authalic: OnceLock<Authalic<T>>,
 }
 
@@ -20,6 +22,13 @@ struct Coefficients<T> {
     i1: I<T>,
     i3: I<T>,
     j: I<T>,
+}
+
+struct MomentTerm {
+    i1: Ball,
+    i3: Ball,
+    j: Ball,
+    reciprocal: Ball,
 }
 
 pub(super) struct HalfTurn<T> {
@@ -72,6 +81,7 @@ impl<T: Endpoint> Model<T> {
             b,
             ep2,
             terms,
+            compensated: OnceLock::new(),
             authalic: OnceLock::new(),
         }
     }
@@ -125,7 +135,14 @@ impl<T: Endpoint> Model<T> {
         end: &Angle<T>,
         arc: &I<T>,
         sin_arc: &I<T>,
+        series: Series,
     ) -> Attempt<Integrals<T>> {
+        let (terms, tail) = self.truncated(k2, arc)?;
+        if let Some(result) = series.compensated(|| {
+            self.compensated_moments(k2, (start, end), arc, sin_arc, terms.len(), &tail)
+        }) {
+            return Ok(result);
+        }
         let sin_sum = start.sin.mul(&end.cos).add(&start.cos.mul(&end.sin));
         let cos_sum = start.cos.mul(&end.cos).sub(&start.sin.mul(&end.sin));
         let x1 = k2.mul(&start.sin.square());
@@ -134,7 +151,6 @@ impl<T: Endpoint> Model<T> {
         let mut p = k2.mul(&start.sin).mul(&start.cos);
         let mut dp = k2.mul(sin_arc).mul(&cos_sum);
         let mut moment = arc.clone();
-        let (terms, tail) = self.truncated(k2, arc)?;
         let (mut length, mut longitude, mut jacobi) = (Sum::new(), Sum::new(), Sum::new());
         for (index, c) in terms.iter().enumerate() {
             let j = index + 1;
@@ -157,6 +173,76 @@ impl<T: Endpoint> Model<T> {
             i1: length.finish().widen(&tail),
             i3: longitude.finish().widen(&tail),
             j: jacobi.finish().widen(&tail),
+        })
+    }
+
+    // Cache the full coefficient enclosures, including any uncertainty
+    // in flattening. The index of the first moment is one.
+    fn moment_terms(&self) -> &[MomentTerm] {
+        self.compensated.get_or_init(|| {
+            self.terms
+                .iter()
+                .enumerate()
+                .map(|(index, c)| MomentTerm {
+                    i1: c.i1.reduced_ball(),
+                    i3: c.i3.reduced_ball(),
+                    j: c.j.reduced_ball(),
+                    reciprocal: exact(1.).div(exact((2 * index + 2) as f64)).unwrap(),
+                })
+                .collect()
+        })
+    }
+
+    // Evaluate the same recurrence with one propagated error radius.
+    // Keep the interval version for tiny arguments where the absolute
+    // underflow allowance of ball arithmetic could hide the result.
+    fn compensated_moments(
+        &self,
+        k2: &I<T>,
+        (start, end): (&Angle<T>, &Angle<T>),
+        arc: &I<T>,
+        sin_arc: &I<T>,
+        degree: usize,
+        tail: &I<T>,
+    ) -> Option<Integrals<T>> {
+        if !T::EXACT_F64
+            || k2.midpoint().abs() < 1e-75
+            || arc.midpoint().abs() < 1e-75
+            || !(k2.abs_upper() < 0.05 && arc.abs_upper() < 8.)
+            || ![sin_arc, &start.sin, &start.cos, &end.sin, &end.cos]
+                .iter()
+                .all(|value| value.abs_upper() < 2.)
+        {
+            return None;
+        }
+        let k = k2.reduced_ball();
+        let t = arc.reduced_ball();
+        let s = sin_arc.reduced_ball();
+        let (s1, c1) = (start.sin.reduced_ball(), start.cos.reduced_ball());
+        let (s2, c2) = (end.sin.reduced_ball(), end.cos.reduced_ball());
+
+        let x1 = k * (s1 * s1);
+        let x2 = k * (s2 * s2);
+        let ks = k * s;
+        let dx = ks * (s1 * c2 + c1 * s2);
+        let mut p = k * s1 * c1;
+        let mut dp = ks * (c1 * c2 - s1 * s2);
+        let mut moment = t;
+        let (mut length, mut longitude, mut jacobi) = (exact(0.), exact(0.), exact(0.));
+        for (index, term) in self.moment_terms()[..degree].iter().enumerate() {
+            moment = (moment * k * exact((2 * index + 1) as f64) - dp) * term.reciprocal;
+            length = length + moment * term.i1;
+            longitude = longitude + moment * term.i3;
+            jacobi = jacobi + moment * term.j;
+            dp = dp * x2 + p * dx;
+            p = p * x1;
+        }
+        // Add the truncation allowance before rounding either endpoint.
+        let error = tail.abs_upper();
+        Some(Integrals {
+            i1: (t + length).widen(error).tight_interval()?,
+            i3: (t + longitude).widen(error).tight_interval()?,
+            j: jacobi.widen(error).tight_interval()?,
         })
     }
 
@@ -209,7 +295,78 @@ impl<T: Endpoint> Model<T> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::numeric::Fixed;
+    use crate::numeric::{Double, Fixed};
+
+    fn integrals<T: Endpoint>(
+        model: &Model<T>,
+        k2: &I<T>,
+        arc: &I<T>,
+        series: Series,
+    ) -> Integrals<T> {
+        let origin = I::from(-1.125);
+        let start = Angle::radians(&origin).unwrap();
+        let end = Angle::radians(&origin.add(arc)).unwrap();
+        let rotation = Angle::radians(arc).unwrap();
+        model
+            .integrate(k2, &start, &end, arc, &rotation.sin, series)
+            .unwrap()
+    }
+
+    #[test]
+    fn compensated_integrals_enclose_both_ends_of_the_input_ranges() {
+        fn check<T: Endpoint>() {
+            let r = 2_f64.powi(-50);
+            for (f, k, t) in [
+                (0.02, 0.0412, 6.2),
+                (-0.02, -0.0388, -2.8),
+                (0.02, 1. / 128. - r, 1.125),
+                (-0.02, -1. / 128. + r, std::f64::consts::PI),
+                (0.02, 0.006, 2_f64.powi(-42)),
+                (-0.02, -1e-12, -0.25),
+            ] {
+                let model = Model::<T>::new(f);
+                let reference = Model::<Fixed<256>>::new(f);
+                let k2 = I::from(k).widen(&I::from(r));
+                let arc = I::from(t).widen(&I::from(r));
+                let got = integrals(&model, &k2, &arc, Series::Compensated);
+                assert!(model.compensated.get().is_some());
+                for dk in [-r, r] {
+                    for dt in [-r, r] {
+                        let k2 = I::from(k).add(&I::from(dk));
+                        let arc = I::from(t).add(&I::from(dt));
+                        let target = integrals(&reference, &k2, &arc, Series::Interval);
+                        for (actual, expected) in [
+                            (&got.i1, target.i1),
+                            (&got.i3, target.i3),
+                            (&got.j, target.j),
+                        ] {
+                            let high = expected.midpoint();
+                            let low = expected.sub(&I::from(high)).binary64();
+                            assert!(actual.encloses(&I::from(high).add(&low.extend())));
+                        }
+                    }
+                }
+            }
+        }
+        check::<f64>();
+        check::<Double>();
+    }
+
+    #[test]
+    fn tiny_inputs_and_fixed_point_keep_interval_moments() {
+        fn check<T: Endpoint>(k: f64, t: f64) {
+            let model = Model::<T>::new(0.02);
+            let run = |series| integrals(&model, &I::from(k), &I::from(t), series);
+            let expected = run(Series::Interval);
+            let actual = run(Series::Compensated);
+            assert!(model.compensated.get().is_none());
+            assert!(actual.i1 == expected.i1 && actual.i3 == expected.i3 && actual.j == expected.j);
+        }
+        check::<f64>(0.006, 1e-210);
+        check::<Double>(1e-210, 0.5);
+        check::<Fixed<128>>(0.006, 0.5);
+        check::<Fixed<256>>(0.006, 0.5);
+    }
 
     #[test]
     fn half_turn_encloses_the_general_integrals_at_higher_precision() {
@@ -222,7 +379,14 @@ mod tests {
                 let half = binary.half_turn(&k2).unwrap();
                 let k2 = wide.ep2.mul(&I::from(1.).sub(&I::from(u).square()));
                 let full = wide
-                    .integrate(&k2, &equator, &equator, &I::pi(), &I::from(0.))
+                    .integrate(
+                        &k2,
+                        &equator,
+                        &equator,
+                        &I::pi(),
+                        &I::from(0.),
+                        Series::Interval,
+                    )
                     .unwrap();
                 assert!(half.i1.extend().encloses(&full.i1));
                 assert!(half.i3.extend().encloses(&full.i3));

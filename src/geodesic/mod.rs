@@ -10,7 +10,7 @@ mod short_walk;
 pub(crate) mod topology;
 
 use crate::numeric::{
-    self, Attempt, Budget, Double, Endpoint, Failure, Fixed, Interval as I, Scale, Trig,
+    self, Attempt, Budget, Double, Endpoint, Failure, Fixed, Interval as I, Scale, Series,
     rounded_angle, rounded_bearing,
 };
 use crate::segment::Track;
@@ -122,7 +122,7 @@ pub(crate) enum Azimuth<T> {
 }
 
 impl<T: Endpoint> Azimuth<T> {
-    fn degrees(&self, trig: Trig) -> Attempt<I<T>> {
+    fn degrees(&self, series: Series) -> Attempt<I<T>> {
         match self {
             Self::Known(value) => Ok(I::from(*value)),
             Self::Pole { delta, southbound } => {
@@ -136,7 +136,7 @@ impl<T: Endpoint> Azimuth<T> {
                     high.add(&low)
                 })
             }
-            Self::Components { east, north } => trig.atan2_degrees(east, north),
+            Self::Components { east, north } => series.atan2_degrees(east, north),
         }
     }
 }
@@ -174,7 +174,7 @@ impl<T: Endpoint> Inverse<T> {
             Self::Multiple { .. } => Err(Failure::Error(Error::AmbiguousGeodesic)),
             Self::Unique { initial, .. } => {
                 // Include rounding from the wrap in the final accuracy check.
-                let mut angle = initial.degrees(Trig::Compensated)?;
+                let mut angle = initial.degrees(Series::Compensated)?;
                 if angle.midpoint() < 0. {
                     angle = angle.add(&I::from(360.));
                 }
@@ -192,24 +192,24 @@ impl Shortest {
     }
 
     fn solve<T: Endpoint>(&self, model: &Model<T>) -> Attempt<Inverse<T>> {
-        self.solve_with(model, Trig::Interval)
+        self.solve_with(model, Series::Interval)
     }
 
-    fn solve_with<T: Endpoint>(&self, model: &Model<T>, trig: Trig) -> Attempt<Inverse<T>> {
+    fn solve_with<T: Endpoint>(&self, model: &Model<T>, series: Series) -> Attempt<Inverse<T>> {
         let Self { start, end } = *self;
         if start.same_position(end) {
             Ok(Inverse::Coincident)
         } else if model.flattening == 0. {
-            crate::sphere::inverse(start, end, trig)
+            crate::sphere::inverse(start, end, series)
         } else {
-            self.route(model, trig)
+            self.route(model, series)
         }
     }
 
     fn directed<T: Endpoint>(
         &self,
         model: &Model<T>,
-        trig: Trig,
+        series: Series,
         ambiguity: Error,
     ) -> Attempt<Inverse<T>> {
         // Central symmetry proves a tie at antipodes on every spheroid.
@@ -220,7 +220,7 @@ impl Shortest {
         {
             return Err(Failure::Error(ambiguity));
         }
-        self.solve_with(model, trig)
+        self.solve_with(model, series)
     }
 }
 
@@ -282,7 +282,8 @@ impl Distance {
         let u = I::from(u);
         if !equator {
             // For colatitude t in quarter turns, t ≤ cos φ = sin(πt/2)
-            // ≤ cos β ≤ (πt/2)/(1−f) ≤ 2t. Only the gap needs trig.
+            // ≤ cos β ≤ (πt/2)/(1−f) ≤ 2t. Evaluate cos β only if
+            // these bounds leave the comparison with u unresolved.
             let latitude = p.abs().min(q.abs());
             let t = I::from(90.).sub(&I::from(latitude)).over(90);
             if t.times(2.).below(&u) {
@@ -317,7 +318,7 @@ impl Problem for Distance {
                 result => return result,
             }
         }
-        match self.0.solve_with(model, Trig::Compensated) {
+        match self.0.solve_with(model, Series::Compensated) {
             Ok(route) => route.distance(scale, self.1),
             // On the last retry move away from the symmetry and
             // bound the actual displacement after rounding.
@@ -349,7 +350,7 @@ impl Problem for Bearing {
 
     fn evaluate<T: Endpoint>(&self, model: &Model<T>, _: Scale) -> Attempt<f64> {
         self.0
-            .directed(model, Trig::Compensated, Error::AmbiguousGeodesic)?
+            .directed(model, Series::Compensated, Error::AmbiguousGeodesic)?
             .bearing(self.1)
     }
 }
@@ -369,7 +370,7 @@ impl Problem for DistanceAndBearing {
     fn evaluate<T: Endpoint>(&self, model: &Model<T>, scale: Scale) -> Attempt<Self::Output> {
         let route = self
             .path
-            .directed(model, Trig::Compensated, Error::AmbiguousGeodesic)?;
+            .directed(model, Series::Compensated, Error::AmbiguousGeodesic)?;
         let bearing = route.bearing(self.bearing_error)?;
         Ok((route.distance(scale, self.linear_error)?, bearing))
     }
@@ -382,7 +383,7 @@ impl Problem for Edge {
     fn evaluate<T: Endpoint>(&self, model: &Model<T>, scale: Scale) -> Attempt<Track> {
         match self
             .0
-            .directed(model, Trig::Interval, Error::AmbiguousSegment)?
+            .directed(model, Series::Interval, Error::AmbiguousSegment)?
         {
             Inverse::Coincident => Err(Failure::Error(Error::CoincidentEndpoints)),
             Inverse::Multiple { .. } => Err(Failure::Error(Error::AmbiguousSegment)),
@@ -394,8 +395,8 @@ impl Problem for Edge {
                 self.0.start,
                 self.0.end,
                 scale.length(&length, None)?,
-                rounded_angle(&initial.degrees(Trig::Interval)?)?,
-                rounded_angle(&terminal.degrees(Trig::Interval)?)?,
+                rounded_angle(&initial.degrees(Series::Interval)?)?,
+                rounded_angle(&terminal.degrees(Series::Interval)?)?,
             )),
         }
     }
@@ -458,7 +459,7 @@ impl Spheroid {
         self.0.models.solve(
             scale,
             line::Direct {
-                trig: Trig::Interval,
+                series: Series::Interval,
                 start,
                 bearing,
                 distance: arc,
@@ -476,10 +477,10 @@ impl Spheroid {
         output: O,
     ) -> Result<O::Output, Error> {
         if let Some(sphere) = self.spherical() {
-            return sphere.direct(start, bearing, distance, output, Trig::Compensated);
+            return sphere.direct(start, bearing, distance, output, Series::Compensated);
         }
         self.solve(line::Direct {
-            trig: Trig::Compensated,
+            series: Series::Compensated,
             start,
             bearing,
             distance,
@@ -648,7 +649,10 @@ mod tests {
                         [("initial", initial, first), ("terminal", terminal, last)]
                     {
                         assert!(
-                            heading.degrees(Trig::Interval).unwrap().encloses(expected),
+                            heading
+                                .degrees(Series::Interval)
+                                .unwrap()
+                                .encloses(expected),
                             "{name} {start:?} to {end:?}, f={f}, {} bits",
                             T::BITS
                         );

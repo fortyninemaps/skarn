@@ -11,9 +11,27 @@ pub(crate) mod lanes;
 mod rotation;
 
 use crate::{Error, Metres, Point, SquareMetres};
-pub(crate) use angle::{Angle, Degrees, Trig, atan2, atan2_degrees, longitude_delta};
+pub(crate) use angle::{Angle, Degrees, atan2, atan2_degrees, longitude_delta};
 pub(crate) use double::Double;
 pub(crate) use interval::{Endpoint, Fixed, Interval, Sum};
+
+// A different valid coordinate rounding can change the shape of a buffer.
+// Keep interval series for geometric constructions. Point and length measurements
+// can first try a compensated centre with a bounded radius.
+#[derive(Clone, Copy)]
+pub(crate) enum Series {
+    Interval,
+    Compensated,
+}
+
+impl Series {
+    pub(crate) fn compensated<R>(self, f: impl FnOnce() -> Option<R>) -> Option<R> {
+        match self {
+            Self::Interval => None,
+            Self::Compensated => f(),
+        }
+    }
+}
 
 #[derive(Debug)]
 pub(crate) enum Failure {

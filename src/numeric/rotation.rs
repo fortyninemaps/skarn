@@ -106,7 +106,7 @@ fn argument<T: Endpoint>(x: &Interval<T>) -> Option<Ball> {
 
 pub(super) fn sin_cos<T: Endpoint>(x: &Interval<T>) -> Option<(Interval<T>, Interval<T>)> {
     let (sin, cos) = argument(x)?.rotation::<T>()?;
-    Some((sin.angle_interval()?, cos.angle_interval()?))
+    Some((sin.tight_interval()?, cos.tight_interval()?))
 }
 
 // For |x| < 1/2 both the desired arctangent and the checked proposal
@@ -124,13 +124,13 @@ pub(super) fn atan<T: Endpoint>(x: &Interval<T>) -> Option<Interval<T>> {
         return None;
     }
     // |atan(t) - t| <= |t|^3. Keep the correction until the final sum.
-    (exact(a) + tangent.widen(r * r * r)).angle_interval()
+    (exact(a) + tangent.widen(r * r * r)).tight_interval()
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::numeric::{Angle, Double, Fixed, Trig, atan2};
+    use crate::numeric::{Angle, Double, Fixed, Series, atan2};
 
     type Reference = Interval<Fixed<256>>;
 
@@ -185,7 +185,7 @@ mod tests {
             assert!(atan(&y).is_none());
             let one = Interval::from(1.);
             assert_eq!(
-                Trig::Compensated.atan2(&y, &one).unwrap(),
+                Series::Compensated.atan2(&y, &one).unwrap(),
                 atan2(&y, &one).unwrap()
             );
         }

@@ -514,6 +514,55 @@ For $a = 6{,}378{,}137\,\mathrm{m}$ and $|\Delta\sigma| \le \pi$, degree 8 contr
 $b$ and $q$. These bounds cover truncation alone at a given arc. Add
 roundoff and uncertainty in the arc, parameters and solve separately.
 
+#### Compensated power moments
+
+Write $t=\sigma_2-\sigma_1$, $x_i=k^2\sin^2\sigma_i$ and
+$P_{j,i}=(k^2)^j\sin^{2j-1}\sigma_i\cos\sigma_i$. The boundary term
+in the recurrence is $\Delta P_j=P_{j,2}-P_{j,1}$. Compute the differences
+directly to avoid subtracting nearly equal endpoint values.
+
+```math
+\begin{aligned}
+\Delta x &= k^2\sin t\sin(\sigma_1+\sigma_2) \\
+\Delta P_1 &= k^2\sin t\cos(\sigma_1+\sigma_2) \\
+P_{j+1,1} &= x_1 P_{j,1} \\
+\Delta P_{j+1} &= x_2\Delta P_j + P_{j,1}\Delta x.
+\end{aligned}
+```
+
+The last line follows by expanding $x_2 P_{j,2}-x_1 P_{j,1}$.
+These identities hold for either sign of $k^2$ and either direction
+along the arc. Both forms of the [recurrence](../src/geodesic/series.rs)
+share the same interval calculation of the degree and tail.
+
+For point and length measurements, the binary64 and double-double
+passes can use [ball arithmetic](#arithmetic-and-angles). Convert the
+complete input intervals and coefficient intervals by the
+[same centering rule as for angles](#general-point-and-length-measurements).
+Cache the converted coefficients and a ball enclosing $1/(2j)$ at each
+index. The integer factors are exactly representable. Each step encloses
+
+```math
+M_j = \big((2j-1) k^2 M_{j-1} - \Delta P_j\big)\frac{1}{2j}.
+```
+
+Accumulate the three weighted sums independently. Add $t$ last for
+$\Delta I_1$ and $\Delta I_3$. Widen each radius by an upper bound on
+the magnitude of the interval tail, including outward conversion to
+binary64. Project the resulting balls to intervals at working precision
+before any root, cut or accuracy test.
+
+Require upper bounds below $0.05$ for $|k^2|$, $8$ for $|t|$ and $2$
+for the magnitudes of the sine and cosine inputs. In particular,
+$|x_i| < 0.2$. If either midpoint magnitude for $k^2$ or $t$ is below
+$10^{-75}$, use interval arithmetic directly. This screen keeps the
+nominal product scale $|k^2 t|$ away from the absolute $10^{-200}$
+rounding allowance. Midpoints select the method only.
+
+A failed range or conversion check selects the interval recurrence at
+the same precision. Fixed-point passes, general geometry construction
+and the separate half-turn calculation retain interval arithmetic.
+
 ### Direct and inverse solves
 
 For a positive prescribed distance $s$, the direct problem is to solve

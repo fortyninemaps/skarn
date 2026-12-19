@@ -286,9 +286,14 @@ impl<T: Endpoint> Interval<T> {
         }
     }
 
-    /// Centre a reduced angle on two binary64 values. Both midpoint
+    /// Upper bound on the magnitude, including any conversion error.
+    pub(crate) fn abs_upper(&self) -> f64 {
+        self.abs().binary64().hi
+    }
+
+    /// Centre a bounded interval on two binary64 values. Both midpoint
     /// choices are proposals. Outward subtraction bounds the remainder.
-    pub(super) fn reduced_ball(&self) -> super::ball::Ball {
+    pub(crate) fn reduced_ball(&self) -> super::ball::Ball {
         use super::ball::exact;
         let high = self.midpoint();
         let rest = self.sub(&Self::from(high));
@@ -296,7 +301,7 @@ impl<T: Endpoint> Interval<T> {
             return exact(high).widen(rest.abs().hi.estimate());
         }
         let low = rest.midpoint();
-        let error = rest.sub(&Self::from(low)).abs().binary64().hi;
+        let error = rest.sub(&Self::from(low)).abs_upper();
         (exact(high) + exact(low)).widen(error)
     }
 

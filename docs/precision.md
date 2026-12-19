@@ -242,6 +242,13 @@ upper bound on $|k^2|$ lies below $1/128$. At higher precision,
 retaining more terms reduces the approximation error as rounding
 errors decrease.
 
+For point and length measurements, the first two precisions can
+evaluate the [power moments](math.md#compensated-power-moments) with a
+compensated centre and an error radius. The radius includes uncertainty
+in the inputs, the cached coefficients and the arithmetic. The same
+bound on omitted terms applies to both methods. A failed range check
+selects the interval calculation at the same precision.
+
 The [angle routines](../src/numeric/angle.rs) first subtract a multiple
 of a quarter turn. The remaining angle determines the number of terms
 needed for sine and cosine. A shorter series requires a bound on the

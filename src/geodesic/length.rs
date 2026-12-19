@@ -1,7 +1,7 @@
 //! Lengths and perimeters share one sum in units of the equatorial
 //! radius. Only the total needs to be representable in the output unit.
 use super::{Inverse, Model, Problem, Shortest};
-use crate::numeric::{Attempt, Endpoint, Failure, Interval, Scale, Sum, Trig, longitude_delta};
+use crate::numeric::{Attempt, Endpoint, Failure, Interval, Scale, Series, Sum, longitude_delta};
 use crate::{Error, Metres, Point, Spheroid};
 
 // A screening threshold for individual edges. This leaves room for
@@ -10,7 +10,7 @@ pub(super) const EDGE_TARGET: f64 = 12. * f64::EPSILON;
 
 impl Shortest {
     fn edge_arc<T: Endpoint>(&self, model: &Model<T>) -> Attempt<Interval<T>> {
-        match self.directed(model, Trig::Compensated, Error::AmbiguousSegment)? {
+        match self.directed(model, Series::Compensated, Error::AmbiguousSegment)? {
             Inverse::Coincident => Err(Failure::Error(Error::CoincidentEndpoints)),
             Inverse::Multiple { .. } => Err(Failure::Error(Error::AmbiguousSegment)),
             Inverse::Unique { length, .. } => Ok(length),

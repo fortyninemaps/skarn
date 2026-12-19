@@ -703,6 +703,39 @@ fn general_point_queries_cross_quadrants_and_octants() {
 }
 
 #[test]
+fn long_arcs_on_both_sides_of_the_moment_degree_threshold() {
+    // At an equatorial start, k² = e'² cos²(azimuth). These headings
+    // put |k²| within 2⁻³⁷ relative of 1/128, on opposite sides.
+    // 256-bit elliptic integrals give the endpoints. The inverse on
+    // the stored endpoints rounds back to the input distance and heading.
+    let start = point(177., 0.);
+    let distance = 14_500_000.;
+    #[rustfmt::skip]
+    let cases = [
+        (-0.02, 63.34972942347025, point(-49.5440021794743, 20.32466332411062)),
+        (-0.02, 63.34972942357486, point(-49.544002179500545, 20.324663324033686)),
+        ( 0.02, 64.19658273437115, point(-49.77885200544374, 19.042074589532085)),
+        ( 0.02, 64.19658273447193, point(-49.7788520054679, 19.04207458945972)),
+    ];
+    for (f, azimuth, end) in cases {
+        let s = Spheroid::new(6_378_137., f).unwrap();
+        let p = s.walk(start, azimuth, distance).unwrap();
+        assert_close(p.longitude(), end.longitude(), 9e-14);
+        assert_close(p.latitude(), end.latitude(), 9e-14);
+        let (d, bearing) = s.inverse(start, end).unwrap();
+        assert_close(d, distance, 15. * f64::EPSILON * distance);
+        assert_close(bearing, azimuth, 9e-14);
+
+        // Only the nearest representable values meet both limits.
+        let strict = s
+            .measurements()
+            .with_linear_error(Metres::new(4e-10).unwrap())
+            .with_bearing_error(skarn::Degrees::new(3e-15).unwrap());
+        assert_eq!(strict.inverse(start, end), Ok((distance, azimuth)));
+    }
+}
+
+#[test]
 fn multi_turn_walk_keeps_the_drift_of_complete_periods() {
     // GeographicLib 2.5 GeodSolve -E -e 6378137 f -p 10.
     for (f, lon, lat) in [

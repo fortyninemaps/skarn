@@ -187,7 +187,7 @@ mod tests {
                 for distance in [1e-30 * radius, 275., 0.00016 * radius] {
                     let (lon, lat) = increments(f, latitude, bearing, distance / radius).unwrap();
                     Direct {
-                        trig: crate::numeric::Trig::Interval,
+                        series: crate::numeric::Series::Interval,
                         start,
                         bearing,
                         distance,

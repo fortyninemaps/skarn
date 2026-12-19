@@ -63,7 +63,7 @@ impl<const C: bool> Ball<f64, C> {
     // Include the radius in the correction before adding it to the
     // leading limb. Rounding the centre to binary64 first can cost an
     // extra ulp at each endpoint, even for tiny nonzero radii.
-    pub(super) fn angle_interval<T: Endpoint>(self) -> Option<Interval<T>> {
+    pub(crate) fn tight_interval<T: Endpoint>(self) -> Option<Interval<T>> {
         if T::BITS != 53 {
             return self.interval();
         }

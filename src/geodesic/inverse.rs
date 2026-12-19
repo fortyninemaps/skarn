@@ -3,7 +3,7 @@
 use super::{Azimuth, Inverse, line::Line, series::Model};
 use crate::Point;
 use crate::numeric::{
-    Angle, Attempt, Degrees, Endpoint, Failure, Interval as I, Trig, longitude_delta,
+    Angle, Attempt, Degrees, Endpoint, Failure, Interval as I, Series, longitude_delta,
 };
 
 pub(super) struct Shortest {
@@ -20,7 +20,7 @@ struct Pair<'a, T> {
     model: &'a Model<T>,
     p: Latitude<T>,
     q: Latitude<T>,
-    trig: Trig,
+    series: Series,
     reflected: bool,
     // sin(beta2 - beta1), or sin(beta2 + beta1) on the far side.
     meridian: I<T>,
@@ -74,7 +74,7 @@ impl<T: Endpoint> Pair<'_, T> {
     fn trial(&self, t: &I<T>) -> Attempt<Trial<T>> {
         let p = &self.p.beta;
         let q = &self.q.beta;
-        let lon = self.trig.radians(t)?;
+        let lon = self.series.radians(t)?;
         let east = q.cos.mul(&lon.sin);
         let end_east = p.cos.mul(&lon.sin);
         let correction = lon.sin.square().div(&I::from(1.).add(&lon.cos))?;
@@ -94,8 +94,8 @@ impl<T: Endpoint> Pair<'_, T> {
             cos: north.div(&rotation.sin)?,
         };
         let line = Line::new(self.model, p, &heading)?;
-        let arc = self.trig.atan2(&rotation.sin, &rotation.cos)?;
-        let path = line.path(&arc, &rotation)?;
+        let arc = self.series.atan2(&rotation.sin, &rotation.cos)?;
+        let path = line.path_with(&arc, &rotation, self.series)?;
         let correction = self.model.f.mul(&line.sin_alpha0).mul(&path.integrals.i3);
         let discrepancy = t.sub(&self.target);
         let residual = if self.reflected {
@@ -251,7 +251,7 @@ impl Shortest {
             sin: pair.meridian.abs(),
             cos: p.sin.mul(&q.sin).add(&if across { cos.neg() } else { cos }),
         };
-        let arc = pair.trig.atan2(&rotation.sin, &rotation.cos)?;
+        let arc = pair.series.atan2(&rotation.sin, &rotation.cos)?;
         let north = if across {
             a.latitude > -b.latitude
         } else {
@@ -259,7 +259,7 @@ impl Shortest {
         };
         let initial = if north { 0. } else { 180. };
         let line = Line::new(pair.model, p, &Angle::degrees(initial)?)?;
-        let path = line.path(&arc, &rotation)?;
+        let path = line.path_with(&arc, &rotation, pair.series)?;
         if across && pair.model.flattening < 0.0 {
             // A negative reduced length puts a conjugate point strictly
             // before the endpoint. This excludes the meridian from the
@@ -306,7 +306,11 @@ impl Shortest {
 
     // Karney (2024a), Appendix A.1, lists the symmetries that can give
     // multiple shortest paths. We test for a tie before rounding azimuths.
-    pub(super) fn route<T: Endpoint>(&self, model: &Model<T>, trig: Trig) -> Attempt<Inverse<T>> {
+    pub(super) fn route<T: Endpoint>(
+        &self,
+        model: &Model<T>,
+        series: Series,
+    ) -> Attempt<Inverse<T>> {
         let (a, b) = (self.start, self.end);
         let delta = longitude_delta(a.longitude, b.longitude);
         let sign = if delta.high < 0. { -1. } else { 1. };
@@ -324,19 +328,19 @@ impl Shortest {
             }
         };
         let latitude = |lat| -> Attempt<_> {
-            let (beta, norm) = model.reduce(trig.degrees(lat)?)?;
+            let (beta, norm) = model.reduce(series.degrees(lat)?)?;
             Ok(Latitude { beta, norm })
         };
         let p = latitude(a.latitude)?;
         let q = latitude(b.latitude)?;
         let origin = if reflected { -a.latitude } else { a.latitude };
-        let meridian = trig
+        let meridian = series
             .difference(longitude_delta(origin, b.latitude))?
             .sin
             .mul(&model.b)
             .div(&p.norm.mul(&q.norm))?;
         let pair = Pair {
-            trig,
+            series,
             model,
             p,
             q,

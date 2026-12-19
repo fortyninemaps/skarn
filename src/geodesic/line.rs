@@ -4,7 +4,7 @@ use super::{
     Problem, WalkOutput, WithHeading,
     series::{Integrals, Model},
 };
-use crate::numeric::{Angle, Attempt, Endpoint, Failure, Interval as I, Scale, Trig};
+use crate::numeric::{Angle, Attempt, Endpoint, Failure, Interval as I, Scale, Series};
 use crate::{Error, Point, Spheroid};
 
 pub(super) struct Line<'a, T> {
@@ -51,6 +51,15 @@ impl<'a, T: Endpoint> Line<'a, T> {
     }
 
     pub fn path(&self, arc: &I<T>, rotation: &Angle<T>) -> Attempt<Path<T>> {
+        self.path_with(arc, rotation, Series::Interval)
+    }
+
+    pub(super) fn path_with(
+        &self,
+        arc: &I<T>,
+        rotation: &Angle<T>,
+        series: Series,
+    ) -> Attempt<Path<T>> {
         let start = &self.start;
         let end = Angle {
             sin: start
@@ -65,7 +74,7 @@ impl<'a, T: Endpoint> Line<'a, T> {
         let d2 = I::from(1.).add(&self.k2.mul(&end.sin.square())).sqrt()?;
         let integrals = self
             .model
-            .integrate(&self.k2, start, &end, arc, &rotation.sin)?;
+            .integrate(&self.k2, start, &end, arc, &rotation.sin, series)?;
         Ok(Path { integrals, end, d2 })
     }
 
@@ -139,10 +148,10 @@ impl<'a, T: Endpoint> Line<'a, T> {
     }
 
     pub(super) fn advance(&self, distance: &I<T>) -> Attempt<(Angle<T>, I<T>)> {
-        self.advance_with(distance, Trig::Interval)
+        self.advance_with(distance, Series::Interval)
     }
 
-    fn advance_with(&self, distance: &I<T>, trig: Trig) -> Attempt<(Angle<T>, I<T>)> {
+    fn advance_with(&self, distance: &I<T>, series: Series) -> Attempt<(Angle<T>, I<T>)> {
         let mut target = distance.div(&self.model.b)?;
         let mut secular = I::from(0.);
         if target.midpoint() > std::f64::consts::TAU {
@@ -168,8 +177,8 @@ impl<'a, T: Endpoint> Line<'a, T> {
         }
         let mut bracket = target.widen(&radius);
         for _ in 0..12 {
-            let angle = trig.radians(&x)?;
-            let path = self.path(&x, &angle)?;
+            let angle = series.radians(&x)?;
+            let path = self.path_with(&x, &angle, series)?;
             let residual = path.integrals.i1.sub(&target);
             bracket = x.widen(&residual.abs().times(1.04));
             if residual.positive() {
@@ -181,7 +190,7 @@ impl<'a, T: Endpoint> Line<'a, T> {
                 // directly from the certified arc error.
                 let i3 = path.integrals.i3.widen(&residual.abs().times(1.08));
                 let drift = self.model.f.mul(&self.sin_alpha0).mul(&secular.add(&i3));
-                return Ok((trig.radians(&bracket)?, drift));
+                return Ok((series.radians(&bracket)?, drift));
             }
             let next = x.sub(&residual.div(&path.d2)?).center();
             x = if lo.below(&next) && next.below(&hi) {
@@ -190,8 +199,8 @@ impl<'a, T: Endpoint> Line<'a, T> {
                 lo.add(&hi).over(2).center()
             };
         }
-        let angle = trig.radians(&bracket)?;
-        let path = self.path(&bracket, &angle)?;
+        let angle = series.radians(&bracket)?;
+        let path = self.path_with(&bracket, &angle, series)?;
         let drift = self
             .model
             .f
@@ -214,7 +223,7 @@ impl Spheroid {
             self.solve(Sample {
                 spheroid: self,
                 line: Direct {
-                    trig: Trig::Interval,
+                    series: Series::Interval,
                     start: origin,
                     bearing,
                     distance: radius,
@@ -349,7 +358,7 @@ pub(super) struct Direct<O = WithHeading> {
     pub bearing: f64,
     pub distance: f64,
     pub output: O,
-    pub trig: Trig,
+    pub series: Series,
 }
 
 impl<O: WalkOutput> Problem for Direct<O> {
@@ -357,30 +366,30 @@ impl<O: WalkOutput> Problem for Direct<O> {
     type Output = O::Output;
     fn evaluate<T: Endpoint>(&self, model: &Model<T>, scale: Scale) -> Attempt<Self::Output> {
         let distance = scale.arc::<T>(self.distance)?;
-        let (beta, _) = model.reduce(self.trig.degrees(self.start.latitude)?)?;
-        let az = self.trig.degrees(self.bearing)?;
+        let (beta, _) = model.reduce(self.series.degrees(self.start.latitude)?)?;
+        let az = self.series.degrees(self.bearing)?;
         let line = Line::new(model, &beta, &az)?;
-        let (arc, drift) = line.advance_with(&distance, self.trig)?;
+        let (arc, drift) = line.advance_with(&distance, self.series)?;
         let north = az.cos.mul(&arc.sin);
         let x = beta.cos.mul(&arc.cos).sub(&beta.sin.mul(&north));
         let y = az.sin.mul(&arc.sin);
         let z = beta.sin.mul(&arc.cos).add(&beta.cos.mul(&north));
         let lon = self
-            .trig
+            .series
             .atan2_degrees(&y, &x)?
             .add(&I::from(self.start.longitude))
             .sub(&drift.times(180.).div(&I::pi())?);
         let turns = (lon.midpoint() / 360.).round();
         let longitude = lon.sub(&I::from(360. * turns));
         let horizontal = x.square().add(&y.square()).sqrt()?.mul(&model.b);
-        let latitude = self.trig.atan2_degrees(&z, &horizontal)?;
+        let latitude = self.series.atan2_degrees(&z, &horizontal)?;
         self.output.finish(scale, longitude, latitude, || {
             let tangent = beta
                 .cos
                 .mul(&az.cos)
                 .mul(&arc.cos)
                 .sub(&beta.sin.mul(&arc.sin));
-            self.trig.atan2_degrees(&line.sin_alpha0, &tangent)
+            self.series.atan2_degrees(&line.sin_alpha0, &tangent)
         })
     }
 }
