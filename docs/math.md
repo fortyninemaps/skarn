@@ -249,13 +249,25 @@ an absolute $10^{-200}$ before inflation to cover subnormal rounding, even
 after division by $10^{-60}$. Work in dimensionless quantities and pass
 finite enclosures to the usual interval rounding and range checks.
 
+For a [binary64 centre](#explicit-limits-on-short-point-queries), include
+the absolute value of any discarded low limb in the input radius.
+Use the same propagation formulas and replace $10^{-30}$ by $2\mu$.
+The scale for addition or subtraction is $|A|+|B|$. For multiplication,
+division and square root use the absolute value of the rounded result.
+In the normal range the rounding error relative to the rounded result
+is at most $\mu/(1-\mu) < 2\mu$. The same factor covers rounding the sum
+of magnitudes down. The $1+32\varepsilon$ inflation covers the rounded
+quotient and square root in the propagation formulas as above. Retain
+the same absolute allowance for underflow.
+
 #### Trigonometric series
 
 Write $\operatorname{sinc} x = \sin(x)/x$ with $\operatorname{sinc} 0 = 1$. Reduce rotations by a
-multiple of $\pi/2$, keeping the low part of $\pi$.
+multiple of $\pi/2$. Retain the low limb of $\pi$ in a compensated centre
+or include its magnitude in the radius of a binary64 centre.
 For $|x| < 0.001, 0.13, 0.8$ retain respectively 3, 7, 11 nonconstant
 terms of the cosine and sinc series. The next term bounds each tail
-by $10^{-24}$. Retain the first 1, 2, 4 terms in compensated arithmetic.
+by $10^{-24}$. Evaluate the first 1, 2, 4 terms at the selected centre precision.
 Evaluate the remaining polynomial in $y = x^2$ in binary64. If $A$ is the
 magnitude of the leading (lowest order) cosine coefficient, successive
 coefficients decrease by at least a factor of ten. The derivative of
@@ -275,8 +287,8 @@ magnitude below 0.51 and the absolute terms sum to less than $0.501 y$.
 Allow $20\mu$ times this sum for coefficient and evaluation rounding and
 $y^6 / 12!$ for truncation. The combined allowance is below $2 \times 10^{-15} y$.
 Add $0.51$ times the radius about the leading limb of $y$. Form the
-sine by multiplying $x$ by one minus the first polynomial in compensated
-arithmetic. Use the second polynomial directly for the north component,
+sine by multiplying $x$ by one minus the first polynomial at the selected
+centre precision. Use the second polynomial directly for the north component,
 where subtracting a rounded cosine from one would lose tiny steps.
 
 At general working precision, for a reduced argument with $|x| < 2^{-k}$, choose
@@ -779,9 +791,11 @@ k = I_3'-1 = -\frac{c d}{1+cD} = -\frac{m d}{1+m d}.
 ```
 
 For $\theta \le 0.17$, [Gauss–Legendre quadrature](../src/geodesic/local/quadrature.rs)
-integrates the two corrections $d, k$ for the inverse. Add one to each
-mean and multiply by $\theta$. [Walks](#normalised-walks) first divide each
-integrand by the corresponding initial value. Spheres need neither correction.
+integrates the two corrections $d, k$ for the inverse and for
+[walks with binary64 centres](#explicit-limits-on-short-point-queries).
+Add one to each mean and multiply by $\theta$.
+[Compensated walks](#normalised-walks) first divide each integrand by the
+corresponding initial value. Spheres need neither correction.
 For an $n$-node rule, Hermite interpolation at the nodes, each used
 twice, bounds the mean error of a function $g$ by
 
@@ -844,8 +858,9 @@ $0.171^{12}/12!$, both below $1.31 \times 10^{-18}$. The nonconstant
 terms inside cosine and sinc sum in absolute value to less than 0.015.
 Allow 20 unit roundoffs times this sum for coefficients, squaring and
 Horner evaluation, then two roundings for the final sum and product.
-Use $5 \times 10^{-16}$ per component plus the argument uncertainty for the
-inverse. For walks retain the dependence of the sine error on the arc.
+Use $5 \times 10^{-16}$ per component plus the argument uncertainty for
+inverses and walks with binary64 centres. For compensated walks retain
+the dependence of the sine error on the arc.
 
 ### Rounding the inverse integrals
 
@@ -855,7 +870,7 @@ low limb. Use an upper bound for $K$ throughout. For an upper bound
 $a_\theta \le 0.17$ on the arc, set $h = \max(0.126,a_\theta)$.
 Require $R = \delta z_0 + h \delta r_0 + \delta\theta \le 10^{-6}$.
 Add the quadrature remainder and the following common radius to each
-computed mean before combining with the compensated arc.
+computed mean before combining with the arc at the selected centre precision.
 
 ```math
 K (32\mu + 2R + \delta c) + \delta({e'}^2)
@@ -918,8 +933,8 @@ the low limb of the latitude difference. Thus
 $\cos \theta = \cos(\beta_2-\beta_1) - \cos \beta_1 \cos \beta_2 (1-\cos t) > 0.68$.
 The principal branch $\theta = \arcsin s$ applies.
 
-Require $q \le 1/32$ and evaluate $\theta = s (1 + H(q))$, keeping the
-leading sine and final product compensated. Use the binary64 polynomial
+Require $q \le 1/32$ and evaluate $\theta = s (1 + H(q))$, using the
+selected centre precision for the leading sine and final product. Use the binary64 polynomial
 with coefficients $a_j = \binom{2j}{j}/(4^j (2j+1))$ from $j = 1$
 through $n = 8$ for $q \le 1/64$ and $n = 10$ otherwise. Select the
 degree from the upper bound on $q$. The coefficients decrease, so
@@ -931,8 +946,9 @@ $24\mu a_1 q/(1-q) < 10^{-15} q$. The integral check requires
 $\theta \le 0.17$.
 
 The trial ends at longitude difference $\Delta\lambda + F$, where
-$F = g - f p \Delta I_3$. This expression retains the low part of the target
-even for a tiny residual. Let $M = \max |F|$ over the residual interval.
+$F = g - f p \Delta I_3$. Forming the residual directly from the correction
+$g$ avoids subtracting two nearly equal longitudes.
+Let $M = \max |F|$ over the residual interval.
 Apply the [near-side derivative bound](#shortening-the-solves) after
 reflecting westward paths. Require $2M \le 0.01$ and a window of radius
 $2M$ around the trial that excludes zero, except for an exact meridian
@@ -1271,6 +1287,50 @@ same binary64 value. This protects small offsets from Greenwich that could
 otherwise vanish in an addition of 180° or 360°.
 With a [position goal](#requested-accuracy-for-measurements)
 test the rounded endpoint against the full coordinate enclosures.
+
+### Explicit limits on short point queries
+
+For an explicit distance or position limit, the [short solver](../src/geodesic/local.rs)
+can try [binary64 centres](#arithmetic-and-angles) first. Compare the
+scaled limit against $10^{-11}$ times the radius mantissa. This screen
+only selects a calculation. Distance still requires the same [root, branch
+and length bounds](#accepting-an-inverse-solution). A joint request
+for distance and bearing keeps the compensated calculation.
+
+Use the [inverse integral bounds](#rounding-the-inverse-integrals)
+with one node below 0.001 radians, two below 0.03 and three otherwise,
+using an upper bound on the arc. The coefficient bounds $C_n$ hold
+independently of the order selection. Each quadrature remainder in the
+integral is bounded by $K C_n\theta^{2n+1}$, below $2\times10^{-12}$
+throughout the short-arc range. Include the actual bound for each trial.
+
+For a walk, set $T = \operatorname{distance}/(ac)$. On a sphere the exact
+arc and $\Delta I_3$ both equal $T$. Otherwise propose a trial arc $t$
+from $NT$ using a midpoint estimate or one Newton step with two Gauss
+nodes. Require the initial estimate and trial to lie in $[0, 0.17)$ radians.
+Bound the proposal error using the integrals at $t$. Set
+
+```math
+R = \Delta I_1(t)-T,\qquad M = \max |R|.
+```
+
+Over the whole geodesic $D$ lies between $1$ and $1/c$ since
+$D^2=1+(c^{-2}-1)z^2$ and $|z|\le 1$. Thus $1/D$ lies between $1$ and
+$c$, and $I_3'=(1+c)/(1+cD)$ lies between $1$ and $(1+c)/2$.
+Using $I_1$ as the independent variable gives
+
+```math
+\left|\frac{d\theta}{d I_1}-1\right|\le |f| < 0.021,\qquad
+\left|\frac{d I_3}{d I_1}-1\right|\le
+  \frac{3|f|+f^2}{2}<0.031.
+```
+
+Integrating over the mismatch $-R$ encloses the required arc in
+$t-R\pm 0.021M$ and the longitude integral in
+$\Delta I_3(t)-R\pm 0.031M$. Use both enclosures for the endpoint
+rotation and drift. Apply the [final error test](#requested-accuracy-for-measurements)
+after scaling, wrapping and rounding. An inconclusive first pass leaves
+the original inputs and limit available for the compensated solver.
 
 ### Several edges at once
 

@@ -189,6 +189,60 @@ fn short_arcs_cannot_bypass_tight_goals() {
 }
 
 #[test]
+fn regional_position_limit_across_the_antimeridian() {
+    let earth = Spheroid::wgs84();
+    // Nearest coordinates from 256-bit elliptic integrals.
+    let end = p(-168.4118438707217, 50.4241530168507);
+    for cap in [0.001, 0.1] {
+        let m = earth
+            .measurements()
+            .with_position_error(Metres::new(cap).unwrap());
+        let q = m.walk(p(179., 47.), 63., 1_000_000.).unwrap();
+        let dx = (q.longitude() - end.longitude()).abs();
+        let dy = (q.latitude() - end.latitude()).abs();
+        // Include the rounding uncertainty of the reference coordinates.
+        assert!(1.05 * earth.equatorial_radius() * (dx + dy + 3e-14).to_radians() < cap);
+    }
+}
+
+#[test]
+fn short_point_limits_scale_to_subnormal_lengths_and_large_radii() {
+    for radius in [f64::MIN_POSITIVE, 1., 2.8e307] {
+        let s = Spheroid::sphere(radius).unwrap();
+        let limit = Metres::new(radius * 1e-8).unwrap();
+        let m = s
+            .measurements()
+            .with_linear_error(limit)
+            .with_position_error(limit);
+        let start = p(179., 0.);
+        let end = p(-179., 0.);
+        let angle = 2_f64.to_radians();
+        let distance = angle * radius;
+        let d = m.distance(start, end).unwrap();
+        assert!(d > 0. && (d - distance).abs() < limit.get());
+        let actual = m.walk(start, 90., distance).unwrap();
+        let dx = (actual.longitude() - end.longitude()).abs();
+        let dy = actual.latitude().abs();
+        assert!((dx + dy).to_radians() < 1e-8);
+    }
+}
+
+#[test]
+fn short_walk_limits_cover_crossing_and_approaching_a_pole() {
+    let s = Spheroid::sphere(1.).unwrap();
+    let m = s
+        .measurements()
+        .with_position_error(Metres::new(1e-8).unwrap());
+    let start = p(179., 85.);
+    let pole = m.walk(start, 0., 5_f64.to_radians()).unwrap();
+    assert!((90. - pole.latitude()).to_radians() < 1e-8);
+    let across = m.walk(start, 0., 6_f64.to_radians()).unwrap();
+    let dx = (across.longitude() + 1.).abs();
+    let dy = (across.latitude() - 89.).abs();
+    assert!((dx + dy).to_radians() < 1e-8);
+}
+
+#[test]
 fn relaxed_goals_preserve_ambiguity_and_validation_errors() {
     let s = Spheroid::wgs84();
     let (a, b) = (p(0., 0.), p(179.8, 0.));

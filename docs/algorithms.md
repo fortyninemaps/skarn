@@ -234,15 +234,24 @@ An uncertain result or a crossing of the antimeridian sends the original
 inputs to the next calculation.
 
 For a short walk, the starting point and direction are already known.
-Skarn integrates changes in the distance and longitude rates relative
-to the starting values. These corrections get smaller with the length of
-the walk. The [quadrature rules](../src/geodesic/local/quadrature.rs)
+The compensated solver integrates changes in the distance and longitude
+rates relative to the starting values. These corrections get smaller
+with the length of the walk. The [quadrature rules](../src/geodesic/local/quadrature.rs)
 include allowances for both arithmetic error and variation between samples.
 On a nonspherical model, the compensated solver splits walks between
 about 0.12 and 0.17 equatorial radii into two equal distances.
 The second step continues on the same
 auxiliary great circle. Skarn carries the uncertainty in the midpoint
 through the calculation and rounds the coordinates only at the destination.
+
+An explicit distance or endpoint limit can permit a [cheaper first
+pass](math.md#explicit-limits-on-short-point-queries). Skarn uses a single
+binary64 value for each centre, carries the rounding error in a radius
+and samples each integral at up to three points. For a walk, the distance
+mismatch bounds corrections to both the arc angle and the longitude
+drift. If the final bound exceeds the limit, Skarn retries with compensated
+arithmetic. A request for both distance and bearing keeps the independent
+accuracy checks for both results.
 
 `length` uses consecutive pairs of vertices. `perimeter` includes every
 closing edge and the rims of holes. Skarn can evaluate several short edges

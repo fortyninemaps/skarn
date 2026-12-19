@@ -1,11 +1,12 @@
-//! A short calculation uses the same double-double centre as the interval
-//! endpoints, carrying one absolute error radius through each operation.
+//! Carry one absolute error radius through each operation. By default the
+//! centre has the precision of a double-double interval endpoint. A first
+//! pass for explicit measurement limits can use just the leading limb.
 //! All arguments are dimensionless. See docs/math.md for the rounding budget.
 use super::{Endpoint, Interval, interval::two_sum, lanes::Lanes};
 use std::ops::{Add, Mul, Neg, Sub};
 
 #[derive(Clone, Copy, Debug)]
-pub(crate) struct Ball<T = f64> {
+pub(crate) struct Ball<T = f64, const COMPENSATED: bool = true> {
     pub value: T,
     low: T,
     error: T,
@@ -25,7 +26,9 @@ impl Ball {
         low: 1.224_646_799_147_353_2e-16,
         error: 3e-32,
     };
+}
 
+impl<const C: bool> Ball<f64, C> {
     pub fn interval<T: Endpoint>(self) -> Option<Interval<T>> {
         if !(self.value.is_finite() && self.low.is_finite() && self.error.is_finite()) {
             return None;
@@ -38,9 +41,9 @@ impl Ball {
     }
 }
 
-impl<T: Lanes> Ball<T> {
+impl<T: Lanes, const C: bool> Ball<T, C> {
     #[inline(always)]
-    pub fn from_fn(f: impl Fn(usize) -> Ball) -> Self {
+    pub fn from_fn(f: impl Fn(usize) -> Ball<f64, C>) -> Self {
         Self {
             value: T::from_fn(|i| f(i).value),
             low: T::from_fn(|i| f(i).low),
@@ -49,7 +52,7 @@ impl<T: Lanes> Ball<T> {
     }
 
     #[inline(always)]
-    pub fn lane(self, i: usize) -> Ball {
+    pub fn lane(self, i: usize) -> Ball<f64, C> {
         Ball {
             value: self.value.lane(i),
             low: self.low.lane(i),
@@ -68,19 +71,30 @@ impl<T: Lanes> Ball<T> {
 
     #[inline(always)]
     pub fn splat(value: Ball) -> Self {
-        Self::from_fn(|_| value)
+        // Shared constants and model parameters are compensated. Charge
+        // their low limbs when importing them into a binary64 calculation.
+        Self {
+            value: T::splat(value.value),
+            low: T::splat(if C { value.low } else { 0. }),
+            error: T::splat(if C { value.error } else { value.radius() }),
+        }
     }
 
-    // 1e-30 exceeds 64u² for rounding the correction. The small absolute allowance
-    // includes subnormal errors even after division by the smallest
-    // allowed denominator. Compensate for rounding the radius itself.
+    // 1e-30 exceeds 64u² for rounding the correction. A binary64 centre
+    // pays 2u instead. The absolute allowance covers subnormal errors even
+    // after division by the smallest allowed denominator.
     #[inline(always)]
     fn rounded(high: T, low: T, scale: T, propagated: T) -> Self {
-        let (value, low) = two_sum(high, low);
+        let (value, low) = if C {
+            two_sum(high, low)
+        } else {
+            (high, T::splat(0.))
+        };
+        let rounding = if C { 1e-30 } else { f64::EPSILON };
         Self {
             value,
             low,
-            error: (propagated + scale * 1e-30 + 1e-200) * (1. + 32. * f64::EPSILON),
+            error: (propagated + scale * rounding + 1e-200) * (1. + 32. * f64::EPSILON),
         }
     }
 
@@ -124,7 +138,7 @@ impl<T: Lanes> Ball<T> {
     }
 }
 
-impl<T: Lanes> Neg for Ball<T> {
+impl<T: Lanes, const C: bool> Neg for Ball<T, C> {
     type Output = Self;
     #[inline(always)]
     fn neg(self) -> Self {
@@ -135,7 +149,7 @@ impl<T: Lanes> Neg for Ball<T> {
         }
     }
 }
-impl<T: Lanes> Add for Ball<T> {
+impl<T: Lanes, const C: bool> Add for Ball<T, C> {
     type Output = Self;
     #[inline(always)]
     fn add(self, b: Self) -> Self {
@@ -148,14 +162,14 @@ impl<T: Lanes> Add for Ball<T> {
         )
     }
 }
-impl<T: Lanes> Sub for Ball<T> {
+impl<T: Lanes, const C: bool> Sub for Ball<T, C> {
     type Output = Self;
     #[inline(always)]
     fn sub(self, b: Self) -> Self {
         self + -b
     }
 }
-impl<T: Lanes> Mul for Ball<T> {
+impl<T: Lanes, const C: bool> Mul for Ball<T, C> {
     type Output = Self;
     #[inline(always)]
     fn mul(self, b: Self) -> Self {
@@ -180,8 +194,6 @@ mod tests {
 
     #[test]
     fn radius_covers_rounding_and_existing_input_widths() {
-        // Enough fractional bits to keep even subnormal inputs exact.
-        let reference = |x: Ball| x.interval::<Fixed<1100>>().unwrap();
         let values = [
             exact(0.),
             exact(f64::from_bits(1)),
@@ -192,12 +204,30 @@ mod tests {
             Ball::PI.widen(0.9),
             (exact(1.) + exact(1e-16)).widen(1e-22),
         ];
-        for a in values {
+        check(&values);
+        let binary = values.map(Ball::<f64, false>::splat);
+        check(&binary);
+        for (a, b) in values.into_iter().zip(binary) {
+            assert!(
+                b.interval::<Fixed<1100>>()
+                    .unwrap()
+                    .encloses(&a.interval().unwrap())
+            );
+        }
+        let unresolved = exact(1.).widen(1.);
+        assert!(unresolved.sqrt().is_none());
+        assert!(exact(1.).div(unresolved).is_none());
+    }
+
+    fn check<const C: bool>(values: &[Ball<f64, C>]) {
+        // Enough fractional bits to keep even subnormal inputs exact.
+        let reference = |x: Ball<f64, C>| x.interval::<Fixed<1100>>().unwrap();
+        for &a in values {
             let x = reference(a);
             if let Some(root) = a.sqrt() {
                 assert!(reference(root).encloses(&x.sqrt().unwrap()));
             }
-            for b in values {
+            for &b in values {
                 let y = reference(b);
                 assert!(reference(a + b).encloses(&x.add(&y)));
                 assert!(reference(a - b).encloses(&x.sub(&y)));
@@ -207,8 +237,5 @@ mod tests {
                 }
             }
         }
-        let unresolved = exact(1.).widen(1.);
-        assert!(unresolved.sqrt().is_none());
-        assert!(exact(1.).div(unresolved).is_none());
     }
 }

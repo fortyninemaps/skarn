@@ -1,4 +1,4 @@
-use skarn::{Error, Point, Spheroid};
+use skarn::{Error, Metres, Point, Spheroid};
 use std::f64::consts::{FRAC_PI_2, PI};
 
 fn point(lon: f64, lat: f64) -> Point {
@@ -148,6 +148,15 @@ fn short_arcs_match_elliptic_integrals_across_the_date_line_and_near_poles() {
         assert_close(az, bearing, 1e-13);
         assert_eq!(s.distance(a, b), Ok(d));
         assert_eq!(s.bearing(a, b), Ok(az));
+        for limit in [0.001, 0.1] {
+            let m = s
+                .measurements()
+                .with_linear_error(Metres::new(limit).unwrap());
+            assert_close(m.distance(a, b).unwrap(), length, limit);
+            let (d, az) = m.inverse(a, b).unwrap();
+            assert_close(d, length, limit);
+            assert_close(az, bearing, 1e-13);
+        }
     }
 
     for (f, start, az, distance, end) in [
@@ -194,12 +203,20 @@ fn short_arcs_match_elliptic_integrals_across_the_date_line_and_near_poles() {
             point(-100.90023982673084, 83.06844638109649),
         ),
     ] {
-        let p = Spheroid::new(6_378_137., f)
-            .unwrap()
-            .walk(start, az, distance)
-            .unwrap();
+        let s = Spheroid::new(6_378_137., f).unwrap();
+        let p = s.walk(start, az, distance).unwrap();
         assert_close(p.longitude(), end.longitude(), 1e-13);
         assert_close(p.latitude(), end.latitude(), 1e-13);
+        for limit in [0.001, 0.1] {
+            let m = s
+                .measurements()
+                .with_position_error(Metres::new(limit).unwrap());
+            let p = m.walk(start, az, distance).unwrap();
+            let dx = (p.longitude() - end.longitude()).abs();
+            let dy = (p.latitude() - end.latitude()).abs();
+            // Meridian and parallel, including reference coordinate rounding.
+            assert!(1.05 * s.equatorial_radius() * (dx + dy + 3e-14).to_radians() < limit);
+        }
     }
 }
 
