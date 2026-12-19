@@ -215,14 +215,37 @@ impl Spheroid {
         })))
     }
 
-    /// A sphere with the given radius in your chosen length unit.
+    /// A sphere with the given radius in the chosen length unit.
     pub fn sphere(radius: f64) -> Result<Self, Error> {
         Self::new(radius, 0.0)
     }
 
-    /// The WGS84 reference ellipsoid, with its radius in metres.
+    /// The WGS84 reference ellipsoid (EPSG:7030), with equatorial radius in metres.
     pub fn wgs84() -> Self {
         Self::new(6_378_137.0, 1.0 / 298.257_223_563).expect("valid WGS84 constants")
+    }
+
+    /// The GRS80 reference ellipsoid (EPSG:7019), with equatorial radius in metres.
+    pub fn grs80() -> Self {
+        Self::new(6_378_137.0, 1.0 / 298.257_222_101).expect("valid GRS80 constants")
+    }
+
+    /// The Clarke 1866 reference ellipsoid (EPSG:7008), with equatorial radius in metres.
+    pub fn clarke1866() -> Self {
+        // Both axes are exact in decimetres, preserving their difference.
+        let a_dm = 63_782_064.0;
+        let b_dm = 63_565_838.0;
+        Self::new(a_dm / 10.0, (a_dm - b_dm) / a_dm).expect("valid Clarke (1866) constants")
+    }
+
+    /// The Bessel 1841 reference ellipsoid (EPSG:7004), with equatorial radius in metres.
+    pub fn bessel1841() -> Self {
+        Self::new(6_377_397.155, 1.0 / 299.152_812_800).expect("valid Bessel (1841) constants")
+    }
+
+    /// The Airy 1830 reference ellipsoid (EPSG:7001), with equatorial radius in metres.
+    pub fn airy1830() -> Self {
+        Self::new(6_377_563.396, 1.0 / 299.324_964_600).expect("valid Airy (1830) constants")
     }
 
     pub fn equatorial_radius(&self) -> f64 {

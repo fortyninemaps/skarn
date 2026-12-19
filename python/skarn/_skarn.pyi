@@ -96,3 +96,7 @@ class Spheroid:
     ) -> tuple[float, float]: ...
 
 WGS84: Final[Spheroid]
+GRS80: Final[Spheroid]
+CLARKE1866: Final[Spheroid]
+BESSEL1841: Final[Spheroid]
+AIRY1830: Final[Spheroid]

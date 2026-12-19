@@ -3,7 +3,7 @@
 Skarn measures distances and areas on a spheroid (e.g. Earth). Positions are
 defined as (longitude, latitude) pairs in degrees. The equatorial radius sets
 the unit for distances, including walk distances and buffer radii. Areas use
-the square of that unit. WGS84 uses metres and square metres.
+the square of that unit. All built-in Earth models use metres and square metres.
 
 - [Choose a surface and enter points](#spheroids-and-points)
 - [Find a distance, direction or destination](#distances-and-directions)
@@ -24,12 +24,17 @@ Use `&` to borrow paths and boundaries.
 
 ## Spheroids and points
 
-A **spheroid** models the curved surface. Skarn supports the WGS84 Earth
-model, spheres and custom spheroids.
+A **spheroid** models the curved surface. Choose the Earth model specified
+by the source data. Changing the spheroid changes the surface used for
+measurements and leaves the longitude and latitude values unchanged.
 
 | Python | Rust | Description |
 | --- | --- | --- |
-| `WGS84` | `Spheroid::wgs84()` | The WGS84 Earth model |
+| `WGS84` | `Spheroid::wgs84()` | WGS 84 ([EPSG:7030](https://epsg.io/7030-ellipsoid)) |
+| `GRS80` | `Spheroid::grs80()` | GRS 1980 ([EPSG:7019](https://epsg.io/7019-ellipsoid)) |
+| `CLARKE1866` | `Spheroid::clarke1866()` | Clarke 1866 ([EPSG:7008](https://epsg.io/7008-ellipsoid)) |
+| `BESSEL1841` | `Spheroid::bessel1841()` | Bessel 1841 ([EPSG:7004](https://epsg.io/7004-ellipsoid)) |
+| `AIRY1830` | `Spheroid::airy1830()` | Airy 1830 ([EPSG:7001](https://epsg.io/7001-ellipsoid)) |
 | `Spheroid.sphere(radius)` | `Spheroid::sphere(radius)?` | A perfectly round surface with the radius in the chosen unit |
 | `Spheroid(equatorial_radius, flattening)` | `Spheroid::new(equatorial_radius, flattening)?` | A custom surface |
 | `s.equatorial_radius` | `s.equatorial_radius()` | Distance from the centre to the equator |

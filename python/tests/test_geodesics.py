@@ -4,6 +4,10 @@ import unittest
 from skarn import (
     AmbiguousGeodesicError,
     InsufficientPrecisionError,
+    AIRY1830,
+    BESSEL1841,
+    CLARKE1866,
+    GRS80,
     WGS84,
     Point,
     Spheroid,
@@ -11,6 +15,20 @@ from skarn import (
 
 
 class GeodesicTests(unittest.TestCase):
+    def test_reference_spheroid_quarter_meridians(self):
+        equator, pole = Point(0, 0), Point(0, 90)
+        # Quarter meridians in metres from the complete elliptic integral.
+        for s, expected in (
+            (WGS84, 10_001_965.729312723),
+            (GRS80, 10_001_965.729230464),
+            (CLARKE1866, 10_001_888.042982861),
+            (BESSEL1841, 10_000_855.764432517),
+            (AIRY1830, 10_001_126.080716504),
+        ):
+            with self.subTest(s=s):
+                self.assertIsInstance(s, Spheroid)
+                self.assertAlmostEqual(s.distance(equator, pole), expected, delta=4e-8)
+
     def test_extreme_spherical_walk_reports_distance_precision(self):
         sphere = Spheroid.sphere(0.5)
         self.assertTrue(issubclass(InsufficientPrecisionError, ValueError))

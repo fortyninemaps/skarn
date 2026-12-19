@@ -382,6 +382,25 @@ fn pole_bearings_keep_the_reference_meridian_through_the_wrap() {
 }
 
 #[test]
+fn reference_spheroids_match_epsg_parameters() {
+    for (s, radius, inverse_flattening) in [
+        (Spheroid::wgs84(), 6_378_137.0, 298.257_223_563),
+        (Spheroid::grs80(), 6_378_137.0, 298.257_222_101),
+        (Spheroid::bessel1841(), 6_377_397.155, 299.152_812_8),
+        (Spheroid::airy1830(), 6_377_563.396, 299.324_964_6),
+    ] {
+        assert_eq!(s.equatorial_radius(), radius);
+        assert_eq!(s.flattening(), 1.0 / inverse_flattening);
+    }
+
+    // EPSG:7008 specifies the polar radius in metres.
+    let clarke = Spheroid::clarke1866();
+    assert_eq!(clarke.equatorial_radius(), 6_378_206.4);
+    let polar_radius = clarke.equatorial_radius() * (1.0 - clarke.flattening());
+    assert_close(polar_radius, 6_356_583.8, 1e-9);
+}
+
+#[test]
 fn custom_spheroids_at_both_flattening_limits() {
     // Quarter meridian lengths from GeographicLib 2.1.
     for (flattening, expected) in [(-0.02, 10_119_189.703_593), (0.02, 9_918_819.630_137)] {

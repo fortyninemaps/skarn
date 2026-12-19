@@ -227,8 +227,8 @@ fn surface<'a>(obj: &'a Bound<'_, PyAny>) -> PyResult<skarn::Surface<'a>> {
 /// A spheroid with a positive equatorial radius and flattening in [-0.02, 0.02].
 ///
 /// The radius sets the unit for distances and linear error limits. Areas and
-/// area limits use the square of that unit. WGS84 uses metres. Angles
-/// always use degrees. Skarn does no unit conversion.
+/// area limits use the square of that unit. The built-in Earth models use
+/// metres. Angles always use degrees. Skarn does no unit conversion.
 ///
 /// Optional measurement limits bound absolute numerical error for the
 /// supplied inputs, including final rounding. Omit a limit or pass None
@@ -572,5 +572,9 @@ fn _skarn(module: &Bound<'_, PyModule>) -> PyResult<()> {
     module.add_class::<Ring>()?;
     module.add_class::<Region>()?;
     module.add_class::<Spheroid>()?;
-    module.add("WGS84", Spheroid(skarn::Spheroid::wgs84()))
+    module.add("WGS84", Spheroid(skarn::Spheroid::wgs84()))?;
+    module.add("GRS80", Spheroid(skarn::Spheroid::grs80()))?;
+    module.add("CLARKE1866", Spheroid(skarn::Spheroid::clarke1866()))?;
+    module.add("BESSEL1841", Spheroid(skarn::Spheroid::bessel1841()))?;
+    module.add("AIRY1830", Spheroid(skarn::Spheroid::airy1830()))
 }
