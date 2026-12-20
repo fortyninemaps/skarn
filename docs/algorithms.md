@@ -115,9 +115,14 @@ on the spheroid and includes a [bound on the omitted terms](precision.md#boundin
 
 Given $s$, Skarn needs the arc angle that makes $I_1 = s/b$. The derivative
 of $I_1$ is $D$, which stays positive and close to one. That gives an initial
-range for the answer. A Newton step corrects a trial angle by dividing the
-distance mismatch by the derivative. If a step leaves the range, Skarn
-bisects the range. The remaining mismatch bounds the error in the arc angle.
+range for the answer. The general solver uses [Karney's reverted distance
+series](math.md#shortening-the-solves) to estimate the angle directly from
+the distance. The estimate must fall inside the range. Skarn checks the
+distance at the trial angle using the bounded power moments.
+
+When refinement is necessary, a Newton step divides the distance mismatch
+by the derivative to correct the trial angle. If a step leaves the range,
+Skarn bisects the range. The remaining mismatch bounds the arc error.
 
 The [direct solver](../src/geodesic/line.rs) then rotates along the great
 circle, applies the longitude correction and converts reduced latitude

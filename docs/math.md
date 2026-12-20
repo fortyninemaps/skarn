@@ -844,9 +844,31 @@ $1.05 a |\delta\varphi|$ using the actual shift in radians and the
 
 The general inverse solver uses Simpson's rule on the auxiliary great
 circle to estimate the longitude correction. Iterate this estimate five times
-in binary64. For direct walks take two approximate Newton steps using
-the same rule on $D$. These candidates must lie in the bracket. All
-residuals used for a decision come from the bounded moment recurrence.
+in binary64.
+
+For a general walk, let $s$ be the signed distance remaining after
+removing any complete turns. The first two working precisions estimate
+the arc in binary64 using [Karney (2013), equations (15)–(21)](https://arxiv.org/pdf/1109.4448#page=3).
+Write $\eta = k^2/(1+\sqrt{1+k^2})^2$ for the expansion parameter.
+Through degree six in $\eta$, the distance series maps $\sigma$ to
+$\tau = \sigma + B(\sigma)$ and the reverted series maps $\tau$ back
+to $\sigma \approx \tau + B_{\mathrm{rev}}(\tau)$. Thus
+
+```math
+\begin{aligned}
+B(t) &= \sum_{j=1}^6 C_{1j}\sin(2jt), \qquad
+B_{\mathrm{rev}}(t) = \sum_{j=1}^6 C'_{1j}\sin(2jt) \\
+\Delta\tau &= s/(b A_1), \qquad
+\tau_2 = \sigma_1 + B(\sigma_1) + \Delta\tau \\
+\Delta\sigma &\approx \Delta\tau + B(\sigma_1) + B_{\mathrm{rev}}(\tau_2).
+\end{aligned}
+```
+
+Clenshaw summation evaluates each sine series. Rotating the starting
+frame through $B(\sigma_1)+\Delta\tau$ supplies the sine and cosine of
+$\tau_2$ without recovering $\sigma_1$ as an angle. Both direct and
+inverse estimates must lie inside the bracket. All residuals used for a
+decision come from the bounded moment recurrence.
 
 In a [walk](../src/geodesic/line.rs), a residual $R = \Delta I_1 - s/b$ bounds
 the remaining arc error by $1.04 |R|$ since $D > 0.97$. Sum the small

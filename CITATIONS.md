@@ -22,6 +22,9 @@ and [author's addenda](https://geographiclib.sourceforge.io/geod-addenda.html).
   I₃ to bound the arc and longitude drift of a walk.
   [Two-step walks](src/geodesic/local/quadrature.rs) advance height and
   slope in the same auxiliary frame and add the two sets of integrals.
+- Equations (15)–(21) supply the sixth-order distance series and its
+  reversion for the [initial arc estimate](src/geodesic/line.rs).
+  The bounded power moments independently check the distance residual.
 - The [inverse solver](src/geodesic/inverse.rs) uses the derivative in
   equation (46), the near-antipodal astroid in §5 and the bracket
   safeguard in addendum 6. Skarn solves for auxiliary longitude.
@@ -118,6 +121,11 @@ for cyclotomic polynomials justify the reduction to Φ₃₀ in Skarn's
 [exact great-circle coplanarity test](src/sphere.rs).
 
 ## Numerical methods
+
+**Clenshaw (1955).** C. W. Clenshaw, [A note on the summation of Chebyshev
+series](https://www.jstor.org/stable/2002068), *Mathematical Tables and
+Other Aids to Computation* 9, 118–120. The [direct solver](src/geodesic/line.rs)
+uses the backward recurrence to sum both sine series in the arc estimate.
 
 **Ogita et al. (2005).** Takeshi Ogita, Siegfried M. Rump and Shin'ichi
 Oishi, [Accurate sum and dot product](https://doi.org/10.1137/030601818),

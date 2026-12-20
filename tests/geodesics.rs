@@ -822,17 +822,20 @@ fn long_arcs_on_both_sides_of_the_moment_degree_threshold() {
 
 #[test]
 fn multi_turn_walk_keeps_the_drift_of_complete_periods() {
-    // GeographicLib 2.5 GeodSolve -E -e 6378137 f -p 10.
-    for (f, lon, lat) in [
-        (-0.02, -85.289_768_712_615_36, -44.915_634_573_061_75),
-        (0.02, -80.257_029_736_851_7, -20.954_481_208_897_93),
+    // Independent 256-bit elliptic integrals. Removing five complete
+    // turns leaves a negative distance at 189,000 km and a positive
+    // distance at 211,000 km.
+    for (f, distance, lon, lat) in [
+        (-0.02, 189e6, -85.289_768_712_614_39, -44.915_634_573_061_6),
+        (0.02, 189e6, -80.257_029_736_851_75, -20.954_481_208_897_99),
+        (-0.02, 211e6, 116.495_464_348_233_3, 39.883_431_194_802_38),
+        (0.02, 211e6, 112.167_714_616_168_15, 6.193_903_121_237_04),
     ] {
         let s = Spheroid::new(6_378_137., f).unwrap();
-        let end = s.walk(point(2., 33.), 55., 189_000_000.).unwrap();
-        assert_close(end.longitude(), lon, 3e-12);
-        assert_close(end.latitude(), lat, 3e-12);
+        let end = s.walk(point(2., 33.), 55., distance).unwrap();
+        assert_close(end.longitude(), lon, 1e-13);
+        assert_close(end.latitude(), lat, 1e-13);
     }
-    // Independent 256-bit elliptic integral calculation.
     let s = Spheroid::new(1., 0.02).unwrap();
     let end = s.walk(point(20., 10.), 25., 2_f64.powi(50)).unwrap();
     assert_close(end.longitude(), 44.520_263_730_496_985, 1e-13);

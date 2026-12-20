@@ -269,6 +269,20 @@ fn point_buffers_are_directed_and_follow_the_requested_radius() {
 }
 
 #[test]
+fn spheroidal_buffers_preserve_the_radius_across_the_date_line() {
+    let origin = p(174., 37.);
+    for f in [-0.02, 0.02] {
+        let s = Spheroid::new(1., f).unwrap();
+        let ring = s.buffer_point(origin, 1., 12).unwrap();
+        assert!(s.contains(&ring, origin).unwrap());
+        for &vertex in &ring {
+            let radius = s.distance(origin, vertex).unwrap();
+            assert!((radius - 1.).abs() <= 64. * f64::EPSILON);
+        }
+    }
+}
+
+#[test]
 fn line_buffers_include_round_ends_bends_and_holes() {
     use skarn::LineString;
     let s = Spheroid::wgs84();

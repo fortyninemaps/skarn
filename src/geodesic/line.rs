@@ -130,21 +130,49 @@ impl<'a, T: Endpoint> Line<'a, T> {
         Ok((m12, m21))
     }
 
-    // A cheap estimate of I1 from D at the endpoints and midpoint.
-    // All subsequent residuals use the bounded moment recurrence.
+    // Karney (2013), eqs. (15)–(21). Revert the distance series through
+    // sixth order only to propose an arc. The bounded moments in
+    // advance_with check the residual independently of this approximation.
     fn guess(&self, target: f64) -> f64 {
+        // Clenshaw (1955) summation of Σ Cⱼ sin(2jσ), j = 1..6.
+        fn sine_series(s: f64, c: f64, coefficients: [f64; 6]) -> f64 {
+            let twice_cos_2sigma = 2. * (c * c - s * s);
+            let (mut b1, mut b2) = (0., 0.);
+            for coefficient in coefficients.into_iter().rev() {
+                (b1, b2) = (coefficient + twice_cos_2sigma * b1 - b2, b1);
+            }
+            2. * s * c * b1
+        }
+
         let (s, c) = (self.start.sin.midpoint(), self.start.cos.midpoint());
         let k2 = self.k2.midpoint();
-        let d = |z: f64| (1. + k2 * z * z).sqrt();
-        let d1 = self.d1.midpoint();
-        let mut x = target / d1;
-        for _ in 0..2 {
-            let (sin, cos) = (x * 0.5).sin_cos();
-            let mid = s * cos + c * sin;
-            let d2 = d(2. * cos * mid - s);
-            x += (target - x * (d1 + 4. * d(mid) + d2) / 6.) / d2;
-        }
-        x
+        let eps = k2 / (1. + (1. + k2).sqrt()).powi(2);
+        let q = eps * eps;
+        // Δτ = (s₁₂/b) / A₁. The starting correction maps σ₁ to τ₁.
+        let delta_tau = target * (1. - eps) / (1. + q * (0.25 + q * (1. / 64. + q / 256.)));
+        let c1 = [
+            eps * (-0.5 + q * (3. / 16. - q / 32.)),
+            q * (-1. / 16. + q * (1. / 32. - 9. * q / 2048.)),
+            eps * q * (-1. / 48. + 3. * q / 256.),
+            q * q * (-5. / 512. + 3. * q / 512.),
+            -7. * eps * q * q / 1280.,
+            -7. * q * q * q / 2048.,
+        ];
+        let start = sine_series(s, c, c1);
+
+        // Rotate from σ₁ to τ₂, then revert τ₂ to σ₂. Keep the small
+        // corrections together and preserve the signed arc across turns.
+        let (sin, cos) = (start + delta_tau).sin_cos();
+        let c1_prime = [
+            eps * (0.5 + q * (-9. / 32. + 205. * q / 1536.)),
+            q * (5. / 16. + q * (-37. / 96. + 1335. * q / 4096.)),
+            eps * q * (29. / 96. - 75. * q / 128.),
+            q * q * (539. / 1536. - 2391. * q / 2560.),
+            3467. * eps * q * q / 7680.,
+            38081. * q * q * q / 61440.,
+        ];
+        let end = sine_series(s * cos + c * sin, c * cos - s * sin, c1_prime);
+        delta_tau + (start + end)
     }
 
     pub(super) fn advance(&self, distance: &I<T>) -> Attempt<(Angle<T>, I<T>)> {
@@ -407,6 +435,26 @@ mod tests {
 
     fn close(a: f64, b: f64, tolerance: f64) {
         assert!((a - b).abs() <= tolerance, "{a} vs {b}");
+    }
+
+    #[test]
+    fn reverted_series_predicts_signed_reference_arcs_before_refinement() {
+        // A whole-turn reduction can leave a negative distance. Reversing
+        // the heading and the distance negates the same auxiliary arc.
+        for (f, [lat, _, azi, _, _, _, length, arc, ..]) in reference::cases() {
+            let model = Model::<f64>::new(f);
+            let (beta, _) = model.reduced_latitude(lat).unwrap();
+            let target = length / (RADIUS * (1. - f));
+            let tolerance = if f.abs() == 0.02 { 5e-14 } else { 2e-15 };
+            for (heading, sign) in [(azi, 1.), (azi + 180., -1.)] {
+                let line = Line::new(&model, &beta, &Angle::degrees(heading).unwrap()).unwrap();
+                close(
+                    line.guess(sign * target),
+                    sign * arc.to_radians(),
+                    tolerance,
+                );
+            }
+        }
     }
 
     // Use the published auxiliary arc to isolate the integrals and
