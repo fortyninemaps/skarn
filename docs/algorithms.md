@@ -125,6 +125,12 @@ from the distance calculation but retains the accumulated longitude drift. A ful
 turn on the auxiliary sphere can finish at a different longitude on the
 spheroid.
 
+`walk` checks longitude and latitude separately by default. An explicit
+position limit applies to the distance from the exact endpoint to the
+returned point. Neither check requires the final bearing. Internal
+calculations that follow a geodesic past a point also compute the
+bearing at that point.
+
 ## Finding the shortest route
 
 Given two points, `distance`, `bearing` and `inverse` solve the **inverse

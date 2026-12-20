@@ -468,25 +468,6 @@ impl Spheroid {
             Budget::Extended,
         )
     }
-
-    fn direct<O: WalkOutput>(
-        &self,
-        start: Point,
-        bearing: f64,
-        distance: f64,
-        output: O,
-    ) -> Result<O::Output, Error> {
-        if let Some(sphere) = self.spherical() {
-            return sphere.direct(start, bearing, distance, output, Series::Compensated);
-        }
-        self.solve(line::Direct {
-            series: Series::Compensated,
-            start,
-            bearing,
-            distance,
-            output,
-        })
-    }
 }
 
 impl Measurements<'_> {
@@ -539,17 +520,23 @@ impl Measurements<'_> {
             }
             return Ok(point);
         }
-        match self.position_error {
-            Some(limit) => s.direct(start, bearing, distance, PositionOnly(limit)),
-            None => s
-                .direct(start, bearing, distance, WithHeading)
-                .map(|(point, _)| point),
+        let output = PositionOnly(self.position_error);
+        let series = Series::Compensated;
+        if let Some(sphere) = s.spherical() {
+            return sphere.direct(start, bearing, distance, output, series);
         }
+        s.solve(line::Direct {
+            series,
+            start,
+            bearing,
+            distance,
+            output,
+        })
     }
 }
 
-// Internal stations and default walks retain their angular checks. A walk
-// with a position goal needs no terminal heading, even on a retry.
+// Keep the terminal heading lazy so only internal geometry operations
+// can trigger a retry for its angular accuracy.
 pub(crate) trait WalkOutput {
     type Output;
 
@@ -560,6 +547,12 @@ pub(crate) trait WalkOutput {
         lat: I<T>,
         terminal: impl FnOnce() -> Attempt<I<T>>,
     ) -> Attempt<Self::Output>;
+}
+
+fn rounded_point<T: Endpoint>(lon: &I<T>, lat: &I<T>) -> Attempt<Point> {
+    let longitude = rounded_angle(lon)?;
+    let latitude = rounded_angle(lat)?.clamp(-90., 90.);
+    Point::new(longitude, latitude).map_err(Failure::Error)
 }
 
 pub(crate) struct WithHeading;
@@ -574,17 +567,13 @@ impl WalkOutput for WithHeading {
         lat: I<T>,
         terminal: impl FnOnce() -> Attempt<I<T>>,
     ) -> Attempt<Self::Output> {
-        let longitude = rounded_angle(&lon)?;
-        let latitude = rounded_angle(&lat)?.clamp(-90., 90.);
+        let point = rounded_point(&lon, &lat)?;
         let heading = rounded_angle(&terminal()?)?;
-        Ok((
-            Point::new(longitude, latitude).map_err(Failure::Error)?,
-            heading,
-        ))
+        Ok((point, heading))
     }
 }
 
-struct PositionOnly(Metres);
+struct PositionOnly(Option<Metres>);
 
 impl WalkOutput for PositionOnly {
     type Output = Point;
@@ -596,7 +585,10 @@ impl WalkOutput for PositionOnly {
         lat: I<T>,
         _: impl FnOnce() -> Attempt<I<T>>,
     ) -> Attempt<Point> {
-        scale.position(&lon, &lat, self.0)
+        match self.0 {
+            Some(limit) => scale.position(&lon, &lat, limit),
+            None => rounded_point(&lon, &lat),
+        }
     }
 }
 

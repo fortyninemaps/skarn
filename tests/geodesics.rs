@@ -298,6 +298,21 @@ fn regional_walk_at_the_split_and_the_outer_limit() {
 }
 
 #[test]
+fn walk_skips_a_retry_for_the_final_bearing() {
+    // WGS84 elliptic integrals at 256 bits. The first binary64 pass
+    // bounds both coordinate errors within 1e-13°, but the bound
+    // on the final bearing exceeds that limit.
+    let s = Spheroid::wgs84();
+    #[cfg(feature = "bench-counters")]
+    skarn::bench_counters::take();
+    let end = s.walk(point(151., -34.), 211., 1_100_000.).unwrap();
+    #[cfg(feature = "bench-counters")]
+    assert_eq!(skarn::bench_counters::take(), [1, 0, 0, 0, 0]);
+    assert_close(end.longitude(), 144.14600016554732, 1e-13);
+    assert_close(end.latitude(), -42.311266366071266, 1e-13);
+}
+
+#[test]
 fn walk_preserves_small_offsets_from_the_opposite_meridian() {
     let s = Spheroid::sphere(1.).unwrap();
     for sign in [-1., 1.] {
