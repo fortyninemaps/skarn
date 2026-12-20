@@ -55,6 +55,9 @@ impl Models {
             crate::bench_counters::local();
             return Ok(value);
         }
+        if let Some(value) = problem.continental(&self.binary, scale) {
+            return Ok(value);
+        }
         let mut result = problem.evaluate(&self.binary, scale);
         if limit > Budget::Binary64 && matches!(result, Err(Failure::Retry(_))) {
             #[cfg(feature = "bench-counters")]
@@ -90,6 +93,9 @@ pub(crate) trait Problem {
     const NAME: &'static str;
     type Output;
     fn local(&self, _f: f64, _scale: Scale) -> Option<Self::Output> {
+        None
+    }
+    fn continental(&self, _model: &Model<f64>, _scale: Scale) -> Option<Self::Output> {
         None
     }
     fn evaluate<T: Endpoint>(&self, model: &Model<T>, scale: Scale) -> Attempt<Self::Output>;
@@ -311,6 +317,10 @@ impl Problem for Distance {
         self.0.local_distance(f, scale, self.1)
     }
 
+    fn continental(&self, model: &Model<f64>, scale: Scale) -> Option<Self::Output> {
+        self.0.continental_inverse(model)?.length(scale, self.1)
+    }
+
     fn evaluate<T: Endpoint>(&self, model: &Model<T>, scale: Scale) -> Attempt<f64> {
         if let Some(arc) = self.symmetric_arc(model) {
             match scale.length(&arc, self.1) {
@@ -348,6 +358,10 @@ impl Problem for Bearing {
         self.0.local(f)?.bearing(self.1)
     }
 
+    fn continental(&self, model: &Model<f64>, _scale: Scale) -> Option<Self::Output> {
+        self.0.continental_inverse(model)?.bearing(self.1)
+    }
+
     fn evaluate<T: Endpoint>(&self, model: &Model<T>, _: Scale) -> Attempt<f64> {
         self.0
             .directed(model, Series::Compensated, Error::AmbiguousGeodesic)?
@@ -361,10 +375,11 @@ impl Problem for DistanceAndBearing {
 
     fn local(&self, f: f64, scale: Scale) -> Option<Self::Output> {
         let solution = self.path.local(f)?;
-        Some((
-            solution.length(scale, self.linear_error)?,
-            solution.bearing(self.bearing_error)?,
-        ))
+        self.result(solution, scale)
+    }
+
+    fn continental(&self, model: &Model<f64>, scale: Scale) -> Option<Self::Output> {
+        self.result(self.path.continental_inverse(model)?, scale)
     }
 
     fn evaluate<T: Endpoint>(&self, model: &Model<T>, scale: Scale) -> Attempt<Self::Output> {
@@ -373,6 +388,15 @@ impl Problem for DistanceAndBearing {
             .directed(model, Series::Compensated, Error::AmbiguousGeodesic)?;
         let bearing = route.bearing(self.bearing_error)?;
         Ok((route.distance(scale, self.linear_error)?, bearing))
+    }
+}
+
+impl DistanceAndBearing {
+    fn result(&self, solution: local::Solution, scale: Scale) -> Option<(f64, f64)> {
+        Some((
+            solution.length(scale, self.linear_error)?,
+            solution.bearing(self.bearing_error)?,
+        ))
     }
 }
 
@@ -518,6 +542,11 @@ impl Measurements<'_> {
                 crate::bench_counters::attempt::<f64>(false);
                 crate::bench_counters::local();
             }
+            return Ok(point);
+        }
+        if let Some(point) = s.continental_walk(start, bearing, distance, self.position_error) {
+            #[cfg(feature = "bench-counters")]
+            crate::bench_counters::attempt::<f64>(false);
             return Ok(point);
         }
         let output = PositionOnly(self.position_error);

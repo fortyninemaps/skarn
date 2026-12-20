@@ -267,25 +267,49 @@ fn relaxed_goals_preserve_ambiguity_and_validation_errors() {
     assert_eq!(m.walk(a, 0., -1.), Err(Error::InvalidDistance));
 }
 
+#[test]
+fn continental_trials_still_check_the_rounded_results() {
+    let s = Spheroid::wgs84();
+    let (a, b) = (p(-123., 49.), p(-73., 40.));
+    let linear = s
+        .measurements()
+        .with_linear_error(Metres::new(1e-12).unwrap());
+    let angular = s
+        .measurements()
+        .with_bearing_error(Degrees::new(1e-16).unwrap());
+    let position = s
+        .measurements()
+        .with_position_error(Metres::new(1e-12).unwrap());
+    insufficient(linear.distance(a, b));
+    insufficient(linear.inverse(a, b));
+    insufficient(angular.bearing(a, b));
+    insufficient(angular.inverse(a, b));
+    insufficient(position.walk(a, 85., 4e6));
+}
+
 #[cfg(feature = "bench-counters")]
 #[test]
 fn relaxed_goals_can_avoid_retries_on_long_wgs84_arcs() {
     use skarn::bench_counters::take;
     let s = Spheroid::wgs84();
-    let (a, b) = (p(-123., 49.), p(-73., 40.));
+    let a = p(-123., 49.);
     let m = s
         .measurements()
         .with_linear_error(Metres::new(1.).unwrap())
         .with_bearing_error(Degrees::new(0.001).unwrap())
         .with_position_error(Metres::new(1.).unwrap());
-    take();
-    let (distance, bearing) = s.inverse(a, b).unwrap();
-    let end = s.walk(a, 85., 4e6).unwrap();
-    assert_eq!(take()[4], 2);
-    let (d, az) = m.inverse(a, b).unwrap();
-    let walked = m.walk(a, 85., 4e6).unwrap();
-    assert_eq!(take(), [2, 0, 0, 0, 0]);
-    assert!((distance - d).abs() <= 1.);
-    assert!((bearing - az).abs() <= 0.001);
-    assert!(s.distance(end, walked).unwrap() <= 1.);
+    // The continental pair now meets the defaults on the first pass.
+    // The longer pair still exercises both general precision retries.
+    for (b, length, retries) in [(p(-73., 40.), 4e6, 0), (p(-43., 40.), 6e6, 2)] {
+        take();
+        let (distance, bearing) = s.inverse(a, b).unwrap();
+        let end = s.walk(a, 85., length).unwrap();
+        assert_eq!(take()[4], retries);
+        let (d, az) = m.inverse(a, b).unwrap();
+        let walked = m.walk(a, 85., length).unwrap();
+        assert_eq!(take(), [2, 0, 0, 0, 0]);
+        assert!((distance - d).abs() <= 1.);
+        assert!((bearing - az).abs() <= 0.001);
+        assert!(s.distance(end, walked).unwrap() <= 1.);
+    }
 }

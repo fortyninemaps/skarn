@@ -298,18 +298,88 @@ fn regional_walk_at_the_split_and_the_outer_limit() {
 }
 
 #[test]
+fn continental_walks_and_inverses_match_elliptic_integrals() {
+    // 256-bit references for the stored inputs. The first two walks
+    // finish near a pole. Their original binary64 longitude estimates
+    // missed the angular limit, so merely skipping retries would fail.
+    let wgs = Spheroid::wgs84().flattening();
+    let cases = [
+        (
+            wgs,
+            point(-6.082186966733133, 44.41794875748954),
+            1.60028351889689,
+            4_956_026.774649784,
+            point(38.47604450460421, 88.40541582801639),
+            (4_956_026.774649784, 1.6002835188968954),
+        ),
+        (
+            wgs,
+            point(-75.16200462608028, -56.030089280865255),
+            175.95714066240163,
+            3_886_800.8004696327,
+            point(33.947738655970184, -87.5596762395412),
+            (3_886_800.8004696327, 175.95714066240163),
+        ),
+        (
+            wgs,
+            point(44., -72.),
+            201.,
+            2_250_000.,
+            point(-53.27918969047701, -82.8524315953487),
+            (2_250_000., 201.),
+        ),
+        (
+            -0.02,
+            point(12., 56.),
+            335.,
+            4_500_000.,
+            point(-92.28487691797197, 73.31258348547568),
+            (4_500_000., 335.),
+        ),
+        (
+            0.02,
+            point(169., -27.),
+            78.,
+            0.8 * 6_378_137.,
+            point(-145.58697930460372, -10.060643585592445),
+            (5_102_509.6, 78.),
+        ),
+    ];
+    for (f, start, bearing, length, end, (distance, initial)) in cases {
+        let s = Spheroid::new(6_378_137., f).unwrap();
+        #[cfg(feature = "bench-counters")]
+        skarn::bench_counters::take();
+        let walked = s.walk(start, bearing, length).unwrap();
+        let (d, az) = s.inverse(start, end).unwrap();
+        #[cfg(feature = "bench-counters")]
+        if f == wgs {
+            assert_eq!(skarn::bench_counters::take(), [2, 0, 0, 0, 0]);
+        }
+        assert_close(walked.longitude(), end.longitude(), 1e-13);
+        assert_close(walked.latitude(), end.latitude(), 1e-13);
+        assert_close(d, distance, 16. * f64::EPSILON * distance);
+        assert_close(az, initial, 1e-13);
+    }
+}
+
+#[test]
 fn walk_skips_a_retry_for_the_final_bearing() {
-    // WGS84 elliptic integrals at 256 bits. The first binary64 pass
-    // bounds both coordinate errors within 1e-13°, but the bound
-    // on the final bearing exceeds that limit.
+    // The 8,000 km case exercises the general solver beyond the
+    // continental limit. At both distances the original general solver
+    // retried only for the final bearing. References use 256-bit integrals.
     let s = Spheroid::wgs84();
-    #[cfg(feature = "bench-counters")]
-    skarn::bench_counters::take();
-    let end = s.walk(point(151., -34.), 211., 1_100_000.).unwrap();
-    #[cfg(feature = "bench-counters")]
-    assert_eq!(skarn::bench_counters::take(), [1, 0, 0, 0, 0]);
-    assert_close(end.longitude(), 144.14600016554732, 1e-13);
-    assert_close(end.latitude(), -42.311266366071266, 1e-13);
+    for (az, length, x, y) in [
+        (211., 1_100_000., 144.14600016554732, -42.311266366071266),
+        (113., 8_000_000., -122.37775603504929, -28.809529636191694),
+    ] {
+        #[cfg(feature = "bench-counters")]
+        skarn::bench_counters::take();
+        let end = s.walk(point(151., -34.), az, length).unwrap();
+        #[cfg(feature = "bench-counters")]
+        assert_eq!(skarn::bench_counters::take(), [1, 0, 0, 0, 0]);
+        assert_close(end.longitude(), x, 1e-13);
+        assert_close(end.latitude(), y, 1e-13);
+    }
 }
 
 #[test]

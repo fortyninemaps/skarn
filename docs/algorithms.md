@@ -4,6 +4,7 @@
 | --- | --- |
 | Which endpoint follows from a heading and distance? | [Following a geodesic](#following-a-geodesic) |
 | Which way is shortest? | [Finding the shortest route](#finding-the-shortest-route) |
+| How can one trial suffice over thousands of kilometres? | [Continental point queries](#continental-point-queries) |
 | How does Skarn measure a route with many stops? | [Short arcs and path lengths](#short-arcs-and-path-lengths) |
 | Do two paths meet or run together? | [Finite segments](#finite-segments) |
 | Which side is inside? | [Boundaries and membership](#boundaries-and-membership) |
@@ -208,6 +209,26 @@ shortest route must solve this equation and every root in the allowed
 range crosses zero in the same direction. That leaves at most one root.
 The [branch analysis](math.md#why-the-inverse-root-is-shortest) gives
 the argument for both signs of flattening.
+
+## Continental point queries
+
+After the short-arc calculation, Skarn can verify a single trial with
+the [power moments](math.md#power-moments-and-truncation). The
+[continental solver](../src/geodesic/local/continental.rs) keeps a
+rounding correction and an error bound through the integral evaluation
+and the final coordinate or bearing calculation.
+
+For a walk between 0.17 and 0.8 equatorial radii, the distance residual
+gives a correction to both the arc angle and the longitude drift.
+For an inverse trial with an auxiliary arc up to 0.9 radians, the
+longitude residual gives corrections to distance and both components
+of the initial direction. In each case the remaining error from the
+correction is [bounded by a multiple of the squared residual](math.md#continental-point-queries).
+
+Each requested output must pass its usual accuracy check. An unresolved
+path, a singularity or an insufficient bound sends the original inputs
+to the general solver. Geometry construction and accumulated edge
+lengths retain their separate checks.
 
 ## Short arcs and path lengths
 

@@ -16,7 +16,7 @@ pub(super) struct Line<'a, T> {
 }
 
 pub(super) struct Path<T> {
-    pub integrals: Integrals<T>,
+    pub integrals: Integrals<I<T>>,
     pub end: Angle<T>,
     pub d2: I<T>,
 }

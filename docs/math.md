@@ -13,6 +13,7 @@ floating-point arithmetic.
 - [How does a geodesic on a spheroid reduce to integrals on a sphere?](#geodesic-kernel)
 - [Why is the inverse root shortest?](#why-the-inverse-root-is-shortest)
 - [How accurate is a distance near a tie?](#distance-near-a-tie)
+- [When does one trial suffice on a continental arc?](#continental-point-queries)
 - [What bounds the errors on short arcs?](#short-arcs-for-point-queries)
 - [How do edge contributions give a directed area?](#directed-area)
 - [How can finite arcs, crossings and offsets be certified?](#predicates-and-constructed-geometries)
@@ -535,8 +536,8 @@ These identities hold for either sign of $k^2$ and either direction
 along the arc. Both forms of the [recurrence](../src/geodesic/series.rs)
 share the same interval calculation of the degree and tail.
 
-For point and length measurements, the binary64 and double-double
-passes can use [ball arithmetic](#arithmetic-and-angles). Convert the
+For point and length measurements, the general solver's binary64 and
+double-double passes can use [ball arithmetic](#arithmetic-and-angles). Convert the
 complete input intervals and coefficient intervals by the
 [same centering rule as for angles](#general-point-and-length-measurements).
 Cache the converted coefficients and a ball enclosing $1/(2j)$ at each
@@ -549,10 +550,12 @@ M_j = \big((2j-1) k^2 M_{j-1} - \Delta P_j\big)\frac{1}{2j}.
 Accumulate the three weighted sums independently. Add $t$ last for
 $\Delta I_1$ and $\Delta I_3$. Widen each radius by an upper bound on
 the magnitude of the interval tail, including outward conversion to
-binary64. Project the resulting balls to intervals at working precision
-before any root, cut or accuracy test.
+binary64. The general solver projects the resulting balls to intervals
+at working precision before any root, cut or accuracy test.
+The [continental solver](#continental-point-queries) retains the balls
+through the residual correction.
 
-Require upper bounds below $0.05$ for $|k^2|$, $8$ for $|t|$ and $2$
+The general solver requires upper bounds below $0.05$ for $|k^2|$, $8$ for $|t|$ and $2$
 for the magnitudes of the sine and cosine inputs. In particular,
 $|x_i| < 0.2$. If either midpoint magnitude for $k^2$ or $t$ is below
 $10^{-75}$, use interval arithmetic directly. This screen keeps the
@@ -871,6 +874,121 @@ on the window, widen north component $i$ by $r \min(1,x+r) |\sin \beta_i|$.
 Keeping this factor matters when comparing areas near the equator.
 If the window test fails, use the general interval Newton test. The
 fixed-point retries always use the general test.
+
+## Continental point queries
+
+The [continental solver](../src/geodesic/local/continental.rs) carries
+[balls](#arithmetic-and-angles) through the reduced latitudes, rotations,
+[power moments](#compensated-power-moments) and output calculations.
+The computed integral and its target can agree to nearly all binary64
+digits. Keeping both parts of each centre through the subtraction
+preserves the small residual. Only the degree selection and tail
+bound require interval conversion during integration.
+
+The following bounds cover the change from a trial to the solution.
+The ball arithmetic separately includes rounding, parameter uncertainty
+and truncation. Unresolved divisions, branch checks or output bounds
+return control to the general solver.
+
+### Correcting the arc and longitude drift
+
+For $0.17 < s/a \le 0.8$, two scalar Newton steps using three Gauss
+nodes propose a trial arc $t$ in $[0.1,0.9)$. At that arc evaluate
+$R=\Delta I_1(t)-s/b$ with the moment recurrence and take $M\ge |R|$.
+Write $D=\Delta I_1'$ and $V=\Delta I_3'=(1+c)/(1+cD)$. For all phases,
+
+```math
+D>0.97,\qquad |D'|\le |k^2|/(2D)<0.022,\qquad
+V<1.016,\qquad |V'|=\frac{c}{1+c}|D'|V^2<0.012.
+```
+
+Thus $|\theta-t|\le M/0.97$ at the true arc $\theta$.
+For $h=R/D(t)$, Taylor's theorem gives
+
+```math
+\begin{aligned}
+|\theta-(t-h)| &\le \frac{0.022}{2(0.97)^3} M^2 < 0.015 M^2,\\
+|\Delta I_3(\theta)-(\Delta I_3(t)-V(t)h)|
+&\le \left(1.016\cdot 0.015+\frac{0.012}{2(0.97)^2}\right) M^2
+<0.025 M^2.
+\end{aligned}
+```
+
+Apply both allowances before rotating to the endpoint and subtracting
+the longitude drift $f u \Delta I_3$.
+
+### Correcting the inverse tangent and length
+
+Let $L$ be the signed target longitude difference. A chord calculation
+proposes $t=L+g$. Evaluate $F(t)=g-f u\Delta I_3$ on the auxiliary
+great circle. Require $M\ge |F(t)|$, $M\le 10^{-6}$, $\theta(t)\le 0.9$
+and $0<|\omega|<\pi$ on the entire window $|\omega-t|\le 2M$.
+The auxiliary endpoint moves at speed at most one along its parallel.
+Hence $\theta<0.901$ throughout the window, even at large longitude
+differences near a pole.
+
+To bound the second derivative, use the [normalised chord](#uniqueness-of-the-interior-root)
+for either sign of $E=e^2$. With $B=\cos\beta_1\cos\beta_2$ and
+$G=(1-\cos\theta)/2$, write
+
+```math
+\begin{aligned}
+F(\omega)&=\omega-L-E B\sin\omega\, A(G),&
+A(G)&=\int_0^1 \frac{h(Z)}{H}\,dv,\\
+U&=4v(1-v),& H&=1-GU,\\
+Z&=\frac{((1-v)\sin\beta_1+v\sin\beta_2)^2}{H},&
+h(Z)&=\frac{1}{1+\sqrt{c^2+E Z}} .
+\end{aligned}
+```
+
+Here $H>0.75$, $0\le Z\le 1$, $|E|<0.0405$ and $d=\sqrt{c^2+E Z}>0.979$.
+Thus $h<0.506$, $|h'|=|E|/(2d(1+d)^2)<0.006$ and
+$h''=E^2(1+3d)/(4d^3(1+d)^3)<0.0003$.
+Differentiating under the integral gives
+
+```math
+\begin{aligned}
+|A|&<0.675,\\
+|A_G|&=\left|\int_0^1 \frac{U(h+Zh')}{H^2}\,dv\right|<0.92,\\
+|A_{GG}|&=\left|\int_0^1 \frac{U^2(2h+4Zh'+Z^2h'')}{H^3}\,dv\right|<2.46.
+\end{aligned}
+```
+
+Both $|G'|$ and $|G''|$ are at most $1/2$ by the spherical cosine
+rule. Consequently $|F'-1|\le |E|(|A|+|A_G|/2)<0.1$ and
+$|F''|\le |E|(|A|+1.5|A_G|+|A_{GG}|/4)<0.2$.
+The window brackets a root $t+\delta$ with $|\delta|\le M/0.9$.
+The corresponding path has length below $1.021\cdot0.901a$,
+inside the [injectivity radius](#validating-and-excluding-short-edges).
+The path is uniquely shortest.
+
+Evaluate $F'(t)=m_{12}/(a\sin\theta)$ from the
+[reduced length](#uniqueness-of-the-interior-root) and put $h_t=F(t)/F'(t)$.
+Taylor's theorem gives $|\delta+h_t|\le 0.2 M^2/(2\cdot 0.9^3)$.
+The initial tangent before normalisation is
+
+```math
+v(t)=\big(\cos\beta_2\sin t,\,
+\cos\beta_1\sin\beta_2-\sin\beta_1\cos\beta_2\cos t\big).
+```
+
+Both $\|v'\|$ and $\|v''\|$ are at most one. Each component of
+$v(t)-v'(t)h_t$ therefore has error at most
+$(0.2/(2\cdot0.9^3)+1/(2\cdot0.9^2))M^2<0.755 M^2$.
+Widen by $M^2$ before computing the bearing.
+
+For length put $S=\|v\|=\sin\theta$. Require its leading value
+$\hat S\ge 0.1$ and radius about that value at most $\hat S/8$.
+Throughout the window $S\ge 7\hat S/8-2M>0.874\hat S$.
+The derivative of $v/S$ is the projection of $v'$ perpendicular to
+$v$, divided by $S$. Thus $|du/dt|\le 1/S$ for Clairaut's constant
+$u=\cos\beta_1\,v_1/S$. By [first variation](#accepting-an-inverse-solution)
+$d\ell/d\lambda=u$, so $|d^2\ell/d\lambda^2|\le 1/(0.9 S)$.
+The estimate $c\Delta I_1-uF(t)$ has remainder bounded by
+$M^2/(2\cdot0.9\cdot0.874\hat S)<0.636 M^2/\hat S$.
+Widen by $M^2/\hat S$ before scaling. All four quadratic allowances
+have slack for rounding the products and quotient, with the absolute
+underflow allowance of the ball arithmetic.
 
 ## Short arcs for point queries
 

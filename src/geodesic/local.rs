@@ -1,4 +1,4 @@
-//! Short geodesics. A scalar proposal is accepted only after bounding
+//! Short and continental geodesics. A scalar proposal is accepted only after bounding
 //! the ellipsoidal residual, the output errors and the branch. See
 //! docs/math.md for the quadrature and arithmetic error budgets.
 //!
@@ -7,6 +7,7 @@
 //! stack frames for the intermediate compensated values.
 pub(super) mod area;
 mod batch;
+mod continental;
 mod quadrature;
 use quadrature::Rule;
 
@@ -448,30 +449,43 @@ impl Spheroid {
         if !(1e-30..=0.17).contains(&(distance / radius)) || start.latitude.abs() == 90. {
             return None;
         }
-        let (am, ae) = libm::frexp(radius);
-        let (dm, de) = libm::frexp(distance);
         let m = Model::new(self.flattening())?;
-        let target = exact(libm::scalbn(dm, de - ae)).div(exact(am) * m.b)?;
+        let target = m.walk_target(distance, radius)?;
+        let goal = limit.map_or(WalkGoal::Unique, WalkGoal::Position);
         if limit.is_some_and(|cap| Scale::new(radius).allows_binary64_centre(cap)) {
-            if let Some(point) = m.walk(start, bearing, radius, limit, |z, rate, norm| {
+            if let Some(point) = m.walk(start, bearing, radius, goal, |z, rate, norm| {
                 m.binary_walk_arc(z, rate, norm, Ball::splat(target))
             }) {
                 return Some(point);
             }
         }
-        m.walk(start, bearing, radius, limit, |z, rate, norm| {
+        m.walk(start, bearing, radius, goal, |z, rate, norm| {
             m.walk_arc(z, rate, norm, target)
         })
     }
 }
 
+#[derive(Clone, Copy)]
+enum WalkGoal {
+    Unique,
+    AngularLimit,
+    Position(Metres),
+}
+
 impl Model {
+    // Scale the inputs together so even subnormal radii retain every bit.
+    fn walk_target(&self, distance: f64, radius: f64) -> Option<Ball> {
+        let (am, ae) = libm::frexp(radius);
+        let (dm, de) = libm::frexp(distance);
+        exact(libm::scalbn(dm, de - ae)).div(exact(am) * self.b)
+    }
+
     fn walk<const C: bool>(
         &self,
         start: Point,
         bearing: f64,
         radius: f64,
-        limit: Option<Metres>,
+        goal: WalkGoal,
         integrate: impl FnOnce(Scalar<C>, Scalar<C>, Scalar<C>) -> Option<(Scalar<C>, Scalar<C>)>,
     ) -> Option<Point> {
         let (p, norm) = self.reduced_latitude(rotation(radians(Ball::exact(start.latitude))?)?)?;
@@ -499,7 +513,7 @@ impl Model {
             (x * x + y * y).sqrt()? * Ball::splat(self.b),
             rotation,
         )?)?;
-        if let Some(limit) = limit {
+        if let WalkGoal::Position(limit) = goal {
             return Scale::new(radius)
                 .position(
                     &lon.interval::<Double>()?,
@@ -508,13 +522,14 @@ impl Model {
                 )
                 .ok();
         }
-        // Ziv's rounding test (1991). Both endpoints must give the same
-        // binary64 coordinate for this shortcut to succeed.
         let output = |value: Scalar<C>| {
             let range = value.interval::<Double>()?;
-            let (a, b) = range.scaled_endpoints(0);
-            if a != b {
-                return None;
+            if matches!(goal, WalkGoal::Unique) {
+                // Ziv's rounding test (1991) for the short walk.
+                let (a, b) = range.scaled_endpoints(0);
+                if a != b {
+                    return None;
+                }
             }
             rounded_angle(&range).ok()
         };

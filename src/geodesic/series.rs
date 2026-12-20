@@ -37,9 +37,18 @@ pub(super) struct HalfTurn<T> {
 }
 
 pub(super) struct Integrals<T> {
-    pub i1: I<T>,
-    pub i3: I<T>,
-    pub j: I<T>,
+    pub i1: T,
+    pub i3: T,
+    pub j: T,
+}
+
+// A compensated line frame. Each endpoint is (sin σ, cos σ).
+pub(super) struct MomentArc {
+    pub k2: Ball,
+    pub start: (Ball, Ball),
+    pub end: (Ball, Ball),
+    pub arc: Ball,
+    pub sin_arc: Ball,
 }
 
 impl<T: Endpoint> Model<T> {
@@ -136,7 +145,7 @@ impl<T: Endpoint> Model<T> {
         arc: &I<T>,
         sin_arc: &I<T>,
         series: Series,
-    ) -> Attempt<Integrals<T>> {
+    ) -> Attempt<Integrals<I<T>>> {
         let (terms, tail) = self.truncated(k2, arc)?;
         if let Some(result) = series.compensated(|| {
             self.compensated_moments(k2, (start, end), arc, sin_arc, terms.len(), &tail)
@@ -204,7 +213,7 @@ impl<T: Endpoint> Model<T> {
         sin_arc: &I<T>,
         degree: usize,
         tail: &I<T>,
-    ) -> Option<Integrals<T>> {
+    ) -> Option<Integrals<I<T>>> {
         if !T::EXACT_F64
             || k2.midpoint().abs() < 1e-75
             || arc.midpoint().abs() < 1e-75
@@ -215,12 +224,34 @@ impl<T: Endpoint> Model<T> {
         {
             return None;
         }
-        let k = k2.reduced_ball();
-        let t = arc.reduced_ball();
-        let s = sin_arc.reduced_ball();
-        let (s1, c1) = (start.sin.reduced_ball(), start.cos.reduced_ball());
-        let (s2, c2) = (end.sin.reduced_ball(), end.cos.reduced_ball());
+        let path = MomentArc {
+            k2: k2.reduced_ball(),
+            start: (start.sin.reduced_ball(), start.cos.reduced_ball()),
+            end: (end.sin.reduced_ball(), end.cos.reduced_ball()),
+            arc: arc.reduced_ball(),
+            sin_arc: sin_arc.reduced_ball(),
+        };
+        let values = self.sum_moments(&path, degree, tail.abs_upper());
+        Some(Integrals {
+            i1: values.i1.tight_interval()?,
+            i3: values.i3.tight_interval()?,
+            j: values.j.tight_interval()?,
+        })
+    }
 
+    // Retain the low limbs in the residual. Only the degree selection
+    // and the geometric series bound need outward-rounded intervals.
+    pub(super) fn bounded_moments(&self, path: &MomentArc) -> Option<Integrals<Ball>> {
+        let (terms, tail) = self
+            .truncated(&path.k2.tight_interval()?, &path.arc.tight_interval()?)
+            .ok()?;
+        Some(self.sum_moments(path, terms.len(), tail.abs_upper()))
+    }
+
+    fn sum_moments(&self, path: &MomentArc, degree: usize, error: f64) -> Integrals<Ball> {
+        let (k, t, s) = (path.k2, path.arc, path.sin_arc);
+        let (s1, c1) = path.start;
+        let (s2, c2) = path.end;
         let x1 = k * (s1 * s1);
         let x2 = k * (s2 * s2);
         let ks = k * s;
@@ -238,12 +269,11 @@ impl<T: Endpoint> Model<T> {
             p = p * x1;
         }
         // Add the truncation allowance before rounding either endpoint.
-        let error = tail.abs_upper();
-        Some(Integrals {
-            i1: (t + length).widen(error).tight_interval()?,
-            i3: (t + longitude).widen(error).tight_interval()?,
-            j: jacobi.widen(error).tight_interval()?,
-        })
+        Integrals {
+            i1: (t + length).widen(error),
+            i3: (t + longitude).widen(error),
+            j: jacobi.widen(error),
+        }
     }
 
     // Propose u = sin α₀ by fixed-point iteration on f u I₃ = gap.
@@ -302,7 +332,7 @@ mod tests {
         k2: &I<T>,
         arc: &I<T>,
         series: Series,
-    ) -> Integrals<T> {
+    ) -> Integrals<I<T>> {
         let origin = I::from(-1.125);
         let start = Angle::radians(&origin).unwrap();
         let end = Angle::radians(&origin.add(arc)).unwrap();
