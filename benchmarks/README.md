@@ -213,11 +213,19 @@ and `legacy_` fields (and `initial_` for the optional native baseline)
 give result summaries, statuses, median nanoseconds per call, calls per
 second, median absolute deviation as a percentage of
 the median, calls per batch and space-separated raw batch times in
-nanoseconds. Rust rows also contain allocation counts and bytes. For Skarn,
-`solves` counts all first attempts. The `local` subset succeeded with a
-compensated centre and a binary64 error radius on a short arc. Within
-that subset, `vector` counts edges resolved by the packed solver. It
-excludes padding and edges returned to scalar evaluation. Solves
-outside `local` start the general calculation with binary64 interval endpoints.
+nanoseconds. Rust rows also contain allocation counts and bytes.
+
+In the current [Rust diagnostics](probe.rs), `solves` counts first
+attempts, including successful shortcuts. The `local` subset counts
+accepted Cartesian chords, walks by coordinate increments and short
+integral solves with either binary64 or compensated centres.
+Within that subset, `vector` counts edges resolved by the packed solver,
+excluding padding and edges returned to scalar evaluation.
+
+Polynomial and continental successes increment `solves` without
+incrementing `local`. Consequently, `solves − local` includes calls
+that finish before the general solver runs.
+
 `double`, `wide` and `extended` count retries with double-double, 128-bit
-and 256-bit interval endpoints. A local success never counts as a retry.
+and 256-bit interval endpoints. Trying another method at the same
+precision leaves these counters unchanged.

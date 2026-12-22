@@ -4,6 +4,7 @@
 | --- | --- |
 | Which endpoint follows from a heading and distance? | [Following a geodesic](#following-a-geodesic) |
 | Which way is shortest? | [Finding the shortest route](#finding-the-shortest-route) |
+| Which calculation runs first? | [Solver order for point queries](#solver-order-for-point-queries) |
 | How can a larger error limit save work? | [Polynomial point queries](#polynomial-point-queries) |
 | How can one trial suffice over thousands of kilometres? | [Continental point queries](#continental-point-queries) |
 | How does Skarn measure a route with many stops? | [Short arcs and path lengths](#short-arcs-and-path-lengths) |
@@ -114,12 +115,17 @@ on the spheroid and includes a [bound on the omitted terms](precision.md#boundin
 
 ### Turning a distance into an endpoint
 
-Given $s$, Skarn needs the arc angle that makes $I_1 = s/b$. The derivative
-of $I_1$ is $D$, which stays positive and close to one. That gives an initial
-range for the answer. The general solver uses [Karney's reverted distance
-series](math.md#shortening-the-solves) to estimate the angle directly from
-the distance. The estimate must fall inside the range. Skarn checks the
-distance at the trial angle using the bounded power moments.
+Given $s$, Skarn needs the arc angle that makes $I_1 = s/b$. For long
+walks, the general solver removes whole turns and retains the accumulated
+longitude drift. Rounding the turn count to the nearest integer can
+leave a negative remainder.
+
+The derivative of $I_1$ is $D$, which stays positive and close to one.
+This gives an [initial range](math.md#direct-and-inverse-solves) for
+either sign of the remaining arc. At the first two working precisions,
+the solver tries [Karney's reverted distance series](math.md#shortening-the-solves)
+to estimate the angle. The estimate must fall inside the range. Skarn
+checks the distance at the trial angle using the bounded power moments.
 
 When refinement is necessary, a Newton step divides the distance mismatch
 by the derivative to correct the trial angle. If a step leaves the range,
@@ -127,10 +133,8 @@ Skarn bisects the range. The remaining mismatch bounds the arc error.
 
 The [direct solver](../src/geodesic/line.rs) then rotates along the great
 circle, applies the longitude correction and converts reduced latitude
-back to geodetic latitude. For long walks, Skarn removes whole turns
-from the distance calculation but retains the accumulated longitude drift. A full
-turn on the auxiliary sphere can finish at a different longitude on the
-spheroid.
+back to geodetic latitude. A full turn on the auxiliary sphere can
+finish at a different longitude on the spheroid.
 
 `walk` checks the surface distance from the exact endpoint to the
 returned point. This check requires no final bearing. Internal
@@ -198,10 +202,15 @@ separation $L$, the remaining error, or **residual**, is
 F(t) = t - f u I_3 - L.
 ```
 
-Near opposite longitudes the solver works with the gaps to $\pi$ and
-reverses the sign of the residual. This keeps small offsets visible.
-A spherical estimate or [Karney's near-antipodal approximation](../CITATIONS.md#geodesics)
-supplies a starting point. The slope for a Newton step is
+When the leading part of the longitude separation exceeds 90°, the
+solver works with gaps to $\pi$ and reverses the sign of the residual.
+This keeps small offsets visible. The [initial trial](math.md#shortening-the-solves)
+uses the target separation or gap, with two exceptions. For small
+differences in longitude and in $\sin\beta$, the solver can
+estimate the correction with Simpson's rule. For small gaps to $\pi$,
+the solver uses [Karney's near-antipodal approximation](../CITATIONS.md#geodesics).
+
+The slope for a Newton step is
 $m / (a \sin \Delta\sigma)$, where $m$ is the reduced length. As in a walk, the
 solver can bisect the interval bracketing the solution.
 
@@ -215,12 +224,30 @@ range crosses zero in the same direction. That leaves at most one root.
 The [branch analysis](math.md#why-the-inverse-root-is-shortest) gives
 the argument for both signs of flattening.
 
+## Solver order for point queries
+
+Skarn handles coincident points and zero-length walks directly. For
+other point queries, Skarn [tries eligible methods](../src/geodesic/mod.rs)
+in order. Each method starts from the original inputs. The first result
+that passes the geometric and accuracy checks completes the query.
+
+1. For `distance`, `bearing` and `inverse`, use a
+   [Cartesian chord](math.md#cartesian-chords). For `walk`, use
+   [coordinate increments](math.md#walks-by-coordinate-increments).
+2. Integrate [short polynomials](#polynomial-point-queries) on the auxiliary sphere.
+3. Try the [short integral solver](#short-arcs-and-path-lengths).
+   On a sphere $I_1$ and $I_3$ both equal the arc angle.
+4. On nonspherical surfaces, try the [continental solver](#continental-point-queries).
+5. Use the general [inverse](#finding-the-shortest-route) or
+   [direct](#following-a-geodesic) calculation for the surface, with
+   [precision retries](precision.md#increasing-working-precision) as needed.
+
+Path totals and geometric constructions have separate checks.
+
 ## Polynomial point queries
 
-The linear limit can permit a shorter calculation. Skarn first tries
-[coordinate increments or a Cartesian chord](#short-arcs-and-path-lengths)
-where applicable. The next
-option is to integrate [two short polynomials](../src/geodesic/polynomial.rs)
+The linear limit can permit integration of
+[two short polynomials](../src/geodesic/polynomial.rs)
 along the great circle. One gives distance, the other the longitude
 correction. Both use the same powers of height on the auxiliary sphere.
 The spheroid stores the coefficients once. Degree four suffices for
@@ -247,13 +274,12 @@ much smaller mismatch, especially near opposite points.
   A failed check refines both estimates.
 
 If the [error or uniqueness checks](math.md#polynomial-point-queries)
-fail, the other solvers start from the original inputs. Geometric
-constructions retain separate coordinate and topology checks.
+fail, Skarn tries the [next eligible solver](#solver-order-for-point-queries).
 
 ## Continental point queries
 
-After the short-arc calculation, Skarn can verify a single trial with
-the [power moments](math.md#power-moments-and-truncation). The
+Skarn can verify a single trial with the
+[power moments](math.md#power-moments-and-truncation). The
 [continental solver](../src/geodesic/local/continental.rs) keeps a
 rounding correction and an error bound through the integral evaluation
 and the final coordinate or bearing calculation.
@@ -265,10 +291,8 @@ longitude residual gives corrections to distance and both components
 of the initial direction. In each case the remaining error from the
 correction is [bounded by a multiple of the squared residual](math.md#continental-point-queries).
 
-Each requested output must pass its usual accuracy check. An unresolved
-path, a singularity or an insufficient bound sends the original inputs
-to the general solver. Geometry construction and accumulated edge
-lengths retain their separate checks.
+An unresolved path, a singularity or an insufficient bound sends the
+original inputs to the general solver.
 
 ## Short arcs and path lengths
 
@@ -288,17 +312,14 @@ check](math.md#endpoint-error) uses a length enclosure to convert
 angular uncertainty to displacement. Very short arcs still need a
 well-resolved direction after subtracting nearly equal coordinates.
 
-If the chord and [polynomial](#polynomial-point-queries) calculations
-are unavailable or inconclusive, Skarn can still use the
-[short-arc solver](../src/geodesic/local.rs).
-
-For an inverse query, a straight chord between trial points on the
-auxiliary sphere gives a quick estimate of the longitude correction.
-Skarn checks the estimate on the curved path by evaluating the
-distance and longitude integrals with [Gauss–Legendre quadrature](../CITATIONS.md#numerical-methods),
+On a nonspherical surface, the [short integral solver](../src/geodesic/local.rs)
+uses a straight chord on the auxiliary sphere to estimate the longitude
+correction for an inverse query. Skarn checks the estimate along the
+great circle by evaluating the distance and longitude integrals with
+[Gauss–Legendre quadrature](../CITATIONS.md#numerical-methods),
 a weighted sum at one to five points chosen according to the arc length.
 The trial arc must be at most 0.17 radians, about 1,080 km on Earth.
-Other checks can send even a very short edge to the general solver.
+Even a very short arc can require a [later solver](#solver-order-for-point-queries).
 
 Moving the endpoint east or west at fixed latitude changes the length
 at a known rate. In units of $a$, the rate per radian of longitude
@@ -308,7 +329,7 @@ error is of second order in $F$. Skarn [bounds that remainder](math.md#accepting
 and separately bounds the change in bearing.
 
 For walks up to $0.00016a$ (about 1 km on Earth) starting between
-75° south and 75° north, Skarn first tries to compute the
+75° south and 75° north, Skarn can compute the
 [changes in latitude and longitude](math.md#walks-by-coordinate-increments).
 Bounding the small changes keeps the arithmetic error proportional
 to the distance travelled. A compensated addition preserves the
@@ -327,14 +348,15 @@ The second step continues on the same
 auxiliary great circle. Skarn carries the uncertainty in the midpoint
 through the calculation and rounds the coordinates only at the destination.
 
-The linear limit can permit a [cheaper first
-pass](math.md#linear-limits-on-short-point-queries). Skarn uses a single
-binary64 value for each centre, carries the rounding error in a radius
-and samples each integral at up to three points. For a walk, the distance
-mismatch bounds corrections to both the arc angle and the longitude
-drift. If the final bound exceeds the limit, Skarn retries with compensated
-arithmetic. A joint request uses the same endpoint check as the
-other inverse solvers.
+For `distance` and `walk`, the linear limit can permit a
+[cheaper first pass](math.md#linear-limits-on-short-point-queries)
+through the short integral solver. Each centre uses a single binary64
+value and a radius bounds the error. The quadrature rule for checking
+a trial uses at most three nodes. For a walk, the distance mismatch
+bounds corrections to both the arc angle and the longitude drift.
+An inconclusive check triggers a second pass with compensated centres.
+For `bearing` and `inverse`, the short integral solver uses compensated
+centres from the start.
 
 `length` uses consecutive pairs of vertices. `perimeter` validates the
 boundaries first and includes every closing edge and the rims of holes.

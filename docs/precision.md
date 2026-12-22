@@ -204,11 +204,12 @@ The correction can be positive or negative. Discarding the correction
 and using $v$ alone would require an error allowance of at least
 $|c|+r$ to cover the same interval.
 
-With a sufficiently large linear limit, Skarn
-can try a [single binary64 centre](math.md#linear-limits-on-short-point-queries)
-on short arcs. The radius includes any discarded correction and a larger
-rounding allowance at each step. An inconclusive bound triggers a new
-calculation with corrections from the original inputs.
+For `distance` and `walk`, a sufficiently large linear limit permits the
+short integral solver to try a [single binary64 centre](math.md#linear-limits-on-short-point-queries).
+The radius includes any discarded correction and a larger rounding
+allowance at each step. An inconclusive bound triggers a new calculation
+with corrections from the original inputs. For `bearing` and `inverse`,
+the short integral solver retains corrections throughout.
 
 For two balls with centres $A$ and $B$ and radii $r$ and $s$, the
 uncertainty inherited from the operands depends on the operation.
@@ -297,15 +298,16 @@ evaluates the same input at the same precision. General calculations
 that construct geometry retain the interval series to keep the rounding
 of sampled coordinates stable.
 
-For [short arcs](algorithms.md#short-arcs-and-path-lengths), the
-integral solver uses a weighted sum of samples. One bound covers input
-uncertainty and rounding during evaluation and summation. A second
-bounds the difference between the exact weighted sum and the integral.
+For [short arcs](algorithms.md#short-arcs-and-path-lengths) on a
+nonspherical surface, the integral solver uses a weighted sum of
+samples. One bound covers input uncertainty and rounding during
+evaluation and summation. A second bounds the difference between the
+exact weighted sum and the integral.
 The [quadrature rule](../src/geodesic/local/quadrature.rs) uses an upper
 bound on the arc length to select one to five samples per step. When a
 walk takes [two steps](math.md#normalised-walks), the second step
 includes the uncertainty from the first. An inconclusive bound at
-either step sends the original request to the general solver.
+either step requires a fresh calculation from the original starting point.
 
 ### Checking a proposed solution
 
@@ -345,7 +347,7 @@ separately into distance and bearing.
 | Variation between integration samples | Select a rule with more samples for a longer arc |
 | Uncertainty in a solution | Narrow the interval containing the root |
 | Cancellation | Evaluate an equivalent expression that preserves small differences |
-| An inconclusive short-arc calculation | Recompute with the general solver |
+| An inconclusive short-arc calculation | Try the [next eligible solver](algorithms.md#solver-order-for-point-queries) with the original inputs |
 
 Some choices, such as the number of integration samples, precede the
 calculation. Other refinements follow a failed check. For example,

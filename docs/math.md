@@ -579,13 +579,23 @@ and the separate half-turn calculation retain interval arithmetic.
 
 ### Direct and inverse solves
 
-For a positive prescribed distance $s$, the direct problem is to solve
-$\Delta I_1 = s/b$ for $\theta$. Since $0.97 < D < 1.03$, a bracket is
-$[s/(1.03b), s/(0.97b)]$. Take a Newton step within the bracket or
-bisect. All three integrands have period $\pi$. On a long walk, integrate
-complete periods and the remainder separately, retaining the longitude
-drift of the complete periods. The binary exponents of distance and
-radius may differ by −1021 through 50 in the [scaling step](../src/numeric/mod.rs).
+For a prescribed distance $s$, the [direct solver](../src/geodesic/line.rs)
+seeks the auxiliary arc satisfying $\Delta I_1 = s/b$. All three
+integrands have period $\pi$. Let $H_1$ and $H_3$ denote the half-turn
+values of $\Delta I_1$ and $\Delta I_3$. When the midpoint of $s/b$ exceeds
+$2\pi$, divide that midpoint by twice the midpoint of $H_1$ and round
+to the nearest integer $n$. Otherwise set $n=0$. Retain $2nH_3$ in the
+longitude integral and solve $\Delta I_1(\theta)=T$ for the remaining
+arc, where $T=s/b-2nH_1$ can be negative.
+
+Since $0.97 < D < 1.03$, the derivative of the remaining arc satisfies
+$0.96 < d\theta/dT = 1/D < 1.04$. Integrating from zero to $T$ gives
+$|\theta-T| \le 0.04|T|$ for either sign of the remainder. Start with
+the bracket $[T-0.04|T|, T+0.04|T|]$. Take a Newton step within the
+bracket or bisect.
+
+The [scaling step](../src/numeric/mod.rs) requires the binary exponent
+of distance minus the exponent of the radius to lie between −1021 and 50.
 This keeps the scaled mantissa normal and the quadrant count exactly
 representable.
 
@@ -988,9 +998,22 @@ $1.05 a |\delta\varphi|$ using the actual shift in radians and the
 
 ### Shortening the solves
 
-The general inverse solver uses Simpson's rule on the auxiliary great
-circle to estimate the longitude correction. Iterate this estimate five times
-in binary64.
+The [general inverse solver](../src/geodesic/inverse.rs) selects an
+initial trial in binary64. Let $h$ be the midpoint of the
+[longitude target](#uniqueness-of-the-interior-root), $L$ on the near
+side and $\pi-L$ on the far side. Let $z_i$ be the midpoint of the
+enclosure for $\sin\beta_i$.
+
+- On the near side at 53 or 100 working bits, if $h < 0.5$ and
+  $|z_1-z_2| < 0.5$, start at $h$ and update the longitude correction
+  five times using Simpson's rule on the auxiliary great circle.
+  Fall back to $h$ if the estimate is nonfinite.
+- On the far side with $h \le 0.12$, use
+  [Karney's antipodal astroid](../CITATIONS.md#geodesics) at every precision.
+- In all other cases, start at $h$.
+
+Replace an initial trial outside $0 < t < 2$ by the bracket midpoint $1$.
+The solver verifies the root and branch independently of the estimate.
 
 For a general walk, let $s$ be the signed distance remaining after
 removing any complete turns. The first two working precisions estimate
@@ -1046,8 +1069,8 @@ fixed-point retries always use the general test.
 ## Polynomial point queries
 
 The [polynomial solver](../src/geodesic/polynomial.rs) works in units of
-$a$. The linear limit selects eligible measurements. Each failing check
-leaves the original inputs available to the other solvers.
+$a$. The linear limit selects eligible measurements. An inconclusive
+result passes the original inputs to the [next eligible solver](algorithms.md#solver-order-for-point-queries).
 
 ### Short polynomials in squared height
 
@@ -1429,8 +1452,9 @@ underflow allowance of the ball arithmetic.
 The linear limit can permit a
 [Cartesian chord](#cartesian-chords) before any integration.
 For short arcs, bounding a small correction can be more accurate than
-enclosing a large leading term repeatedly. Both the inverse and direct
-integral solvers use Gauss–Legendre quadrature for the corrections.
+enclosing a large leading term repeatedly. On a sphere both integrals
+equal the arc angle. Otherwise the inverse and direct integral solvers
+use Gauss–Legendre quadrature for the corrections.
 A successful bound covers three distinct effects.
 
 1. The integrand varies between the quadrature nodes.
@@ -1438,10 +1462,12 @@ A successful bound covers three distinct effects.
 3. The trial longitude or trial arc can still differ from the exact
    solution after integration.
 
-If any check fails, the general solver can start again from the stored
-inputs. In these sections $\mu = 2^{-53}$ denotes unit roundoff. A leading
-limb is the larger component of a double-double number. A hat marks
-that limb and $\delta x$ bounds $|x - \hat{x}|$, including the low limb.
+If a check fails, the [next eligible solver](algorithms.md#solver-order-for-point-queries)
+starts from the stored inputs.
+
+In these sections $\mu = 2^{-53}$ denotes unit roundoff. A leading limb
+is the larger component of a double-double number. A hat marks that
+limb and $\delta x$ bounds $|x - \hat{x}|$, including the low limb.
 
 ### Short integrals
 
@@ -1594,8 +1620,9 @@ q = E^2 + N^2, \qquad s = \sqrt q, \qquad p = \frac{\cos\beta_1\, E}{s}.
 
 Here $E,N$ are the east and north components of the endpoint projected
 onto the starting tangent plane. For both the latitude difference and
-the trial longitude, use the [small-step polynomials](#trigonometric-series)
-up to 0.13 radians in magnitude and the full rotation above that limit.
+the trial longitude, use the [small-step polynomials](#small-steps-and-interval-series)
+when the upper bound on the magnitude is at most 0.13 radians. Use the
+full rotation above that limit.
 Since $|d\beta/d\varphi| < 1.021$, $|\beta_2-\beta_1| < 0.179$ including
 the low limb of the latitude difference. Thus
 $\cos \theta = \cos(\beta_2-\beta_1) - \cos \beta_1 \cos \beta_2 (1-\cos t) > 0.68$.
@@ -2166,18 +2193,21 @@ $\mu$ degrees, even on a nearly spherical body. The extra margins
 cover rounding the bound. Widen the proposed degrees on the same
 unwrapped branch. Apply the [endpoint test](#endpoint-error) with
 the chord length enclosure, including the distance correction.
-A failed check leaves the original inputs for the short-arc solver.
+A failed check leaves the original inputs for the
+[next eligible solver](algorithms.md#solver-order-for-point-queries).
 
 ### Linear limits on short point queries
 
-The [short integral solver](../src/geodesic/local.rs) can try
-[binary64 centres](#arithmetic-and-angles) for distance and walk queries. Compare the scaled limit against $10^{-11}$
-times the radius mantissa. This screen
-only selects a calculation. Distance still requires the same [root, branch
-and length bounds](#accepting-an-inverse-solution). For joint requests
-the integral solver keeps the compensated calculation.
+For `distance` and `walk`, the [short integral solver](../src/geodesic/local.rs)
+first tries [binary64 centres](#arithmetic-and-angles) when the
+[scaled linear limit](#requested-accuracy-for-measurements) is at least
+$10^{-11}$ times the radius mantissa. This screen only selects a
+calculation. Distance still requires the same [root, branch and length
+bounds](#accepting-an-inverse-solution). For `bearing` and `inverse`,
+the short integral solver always uses compensated centres.
 
-Use the [inverse integral bounds](#rounding-the-inverse-integrals)
+To check the trial with binary64 centres, use the
+[inverse integral bounds](#rounding-the-inverse-integrals)
 with one node below 0.001 radians, two below 0.03 and three otherwise,
 using an upper bound on the arc. The coefficient bounds $C_n$ hold
 independently of the order selection. Each quadrature remainder in the
