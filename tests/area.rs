@@ -1,4 +1,4 @@
-use skarn::{Error, Orientation, Point, Ring, Spheroid, SquareMetres};
+use skarn::{AreaUnits, Error, Orientation, Point, Ring, Spheroid};
 
 fn ring(vertices: &[(f64, f64)]) -> Ring {
     Ring::new(
@@ -267,7 +267,7 @@ fn a_thin_hole_away_from_the_poles_is_integrated_before_rounding() {
             close(s.area(&band).unwrap(), expected);
             let m = s
                 .measurements()
-                .with_area_error(SquareMetres::new(0.001).unwrap());
+                .with_area_error(AreaUnits::new(0.001).unwrap());
             assert!((m.area(&band).unwrap() - expected).abs() <= 0.001);
             close(
                 s.area(&complement).unwrap(),

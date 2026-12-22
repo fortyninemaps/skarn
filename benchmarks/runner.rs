@@ -172,7 +172,7 @@ fn benchmark(settings: &Settings, line: &str) {
                             #[cfg(linear_limits)]
                             let d = s
                                 .measurements()
-                                .with_linear_error(skarn::Metres::new(12. * f64::EPSILON * d)?)
+                                .with_linear_error(skarn::LinearUnits::new(12. * f64::EPSILON * d)?)
                                 .length(line)?;
                             Ok(d)
                         })

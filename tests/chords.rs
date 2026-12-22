@@ -1,5 +1,5 @@
 //! Absolute goals for measurements that can use Cartesian chords.
-use skarn::{Error, LineString, Measurements, Metres, Point, Ring, Spheroid};
+use skarn::{Error, LineString, LinearUnits, Measurements, Point, Ring, Spheroid};
 
 const A: f64 = 6_378_137.;
 const F: f64 = 1. / 298.257223563;
@@ -10,7 +10,7 @@ fn p(x: f64, y: f64) -> Point {
 
 fn relaxed(s: &Spheroid) -> Measurements<'_> {
     s.measurements()
-        .with_linear_error(Metres::new(0.001).unwrap())
+        .with_linear_error(LinearUnits::new(0.001).unwrap())
 }
 
 fn angle_error(a: f64, b: f64) -> f64 {
@@ -42,7 +42,7 @@ fn point_goals_match_elliptic_integrals() {
         for linear in [1., 0.001, 1e-8] {
             let m = s
                 .measurements()
-                .with_linear_error(Metres::new(linear).unwrap());
+                .with_linear_error(LinearUnits::new(linear).unwrap());
             let (d, az) = m.inverse(a, b).unwrap();
             let line = LineString::new([a, b]).unwrap();
             for value in [
@@ -69,7 +69,7 @@ fn the_default_scales_with_the_radius_for_every_linear_result() {
     let ring = Ring::new([a, b, p(-179.4, 45.)]).unwrap();
     for radius in [f64::MIN_POSITIVE, 1., A, 2.8e307] {
         let s = Spheroid::new(radius, F).unwrap();
-        let cap = Metres::new(radius * (0.001 / A)).unwrap();
+        let cap = LinearUnits::new(radius * (0.001 / A)).unwrap();
         let m = s.measurements().with_linear_error(cap);
         assert_eq!(s.distance(a, b), m.distance(a, b));
         assert_eq!(s.bearing(a, b), m.bearing(a, b));
@@ -90,7 +90,7 @@ fn many_equal_errors_cannot_spend_the_total_on_each_edge() {
     let path = LineString::new(points).unwrap();
     for radius in [f64::MIN_POSITIVE, 1., A, 2.8e307] {
         let s = Spheroid::sphere(radius).unwrap();
-        let cap = Metres::new(radius * (0.001 / A)).unwrap();
+        let cap = LinearUnits::new(radius * (0.001 / A)).unwrap();
         let m = s.measurements().with_linear_error(cap);
         let total = m.length(&path).unwrap();
         assert!((total - radius * 64_f64.to_radians()).abs() <= cap.get());
@@ -115,7 +115,7 @@ fn length_preserves_errors_and_resets_the_cached_vertex_between_rings() {
     assert_eq!(region.rings().len(), 2);
     let perimeter = s
         .measurements()
-        .with_linear_error(Metres::new(1e-8).unwrap())
+        .with_linear_error(LinearUnits::new(1e-8).unwrap())
         .perimeter(&region)
         .unwrap();
     assert!((m.perimeter(&region).unwrap() - perimeter).abs() < 0.001);
@@ -128,7 +128,7 @@ fn a_chord_near_overflow_cannot_hide_or_create_an_earlier_error() {
     let s = Spheroid::sphere(f64::MAX / std::f64::consts::TAU).unwrap();
     let m = s
         .measurements()
-        .with_linear_error(Metres::new(f64::MAX).unwrap());
+        .with_linear_error(LinearUnits::new(f64::MAX).unwrap());
     for (end, expected) in [(0., Error::AmbiguousSegment), (0.25, Error::LengthOverflow)] {
         let points = [0., 120., -120., -0.5, end, end - 180.].map(|x| p(x, 0.));
         let path = LineString::new(points).unwrap();
@@ -151,7 +151,7 @@ fn dispatch_is_conditional_on_the_requested_outputs() {
     s.inverse(a, b).unwrap();
     s.length(&line).unwrap();
     assert_eq!(take_chord(), 4);
-    let strict = m.with_linear_error(Metres::new(1e-8).unwrap());
+    let strict = m.with_linear_error(LinearUnits::new(1e-8).unwrap());
     strict.distance(a, b).unwrap();
     strict.bearing(a, b).unwrap();
     strict.inverse(a, b).unwrap();
@@ -181,7 +181,7 @@ fn dispatch_is_conditional_on_the_requested_outputs() {
     m.inverse(a, c).unwrap();
     assert_eq!(take_chord(), 0);
     m.bearing(a, c).unwrap();
-    m.with_linear_error(Metres::new(1.).unwrap())
+    m.with_linear_error(LinearUnits::new(1.).unwrap())
         .inverse(a, c)
         .unwrap();
     assert_eq!(take_chord(), 2);

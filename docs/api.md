@@ -368,13 +368,14 @@ and leaves the original unchanged.
 
 | Methods | Python keyword | Rust method on the view |
 | --- | --- | --- |
-| `distance`, `bearing`, `inverse`, `walk`, `length`, `perimeter` | `max_error` | `with_linear_error(Metres)` |
-| `area`, `signed_area` | `max_error` | `with_area_error(SquareMetres)` |
+| `distance`, `bearing`, `inverse`, `walk`, `length`, `perimeter` | `max_error` | `with_linear_error(LinearUnits)` |
+| `area`, `signed_area` | `max_error` | `with_area_error(AreaUnits)` |
 
 The linear limit uses the unit of the equatorial radius. The area
-limit uses the square of that unit. In Rust, `Metres::new(value)?`
-and `SquareMetres::new(value)?` validate an `f64` and `.get()` returns
-the supplied value.
+limit uses the square of that unit. For a radius in kilometres,
+`LinearUnits::new(0.1)?` allows 0.1 km of error and
+`AreaUnits::new(0.1)?` allows 0.1 km². Both Rust constructors validate
+an `f64`. The `.get()` method returns the supplied value without conversion.
 
 Bearings still use degrees. The error limit measures how closely the
 route reaches the target from the supplied start.
@@ -399,12 +400,12 @@ end = WGS84.walk(a, bearing, distance, max_error=0.10)
 ```
 
 ```rust
-use skarn::{Metres, Point, Spheroid};
+use skarn::{LinearUnits, Point, Spheroid};
 
 fn main() -> Result<(), skarn::Error> {
     let s = Spheroid::wgs84();
     let survey = s.measurements()
-        .with_linear_error(Metres::new(0.10)?);
+        .with_linear_error(LinearUnits::new(0.10)?);
     let a = Point::new(-123.0, 49.0)?;
     let b = Point::new(-73.0, 40.0)?;
     let (distance, bearing) = survey.inverse(a, b)?;

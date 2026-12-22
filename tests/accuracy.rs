@@ -1,5 +1,5 @@
 //! Requested bounds apply to the rounded result for the stored inputs.
-use skarn::{Error, LineString, Metres, Point, Ring, Spheroid, SquareMetres};
+use skarn::{AreaUnits, Error, LineString, LinearUnits, Point, Ring, Spheroid};
 use std::f64::consts::{FRAC_PI_2, PI};
 
 fn p(x: f64, y: f64) -> Point {
@@ -20,19 +20,22 @@ fn insufficient<T: std::fmt::Debug>(result: Result<T, Error>) {
 #[test]
 fn goals_are_positive_finite_and_keep_their_units() {
     for x in [-1., -0., 0., f64::NEG_INFINITY, f64::INFINITY, f64::NAN] {
-        assert_eq!(Metres::new(x), Err(Error::InvalidTolerance));
-        assert_eq!(SquareMetres::new(x), Err(Error::InvalidTolerance));
+        assert_eq!(LinearUnits::new(x), Err(Error::InvalidTolerance));
+        assert_eq!(AreaUnits::new(x), Err(Error::InvalidTolerance));
     }
     for x in [f64::from_bits(1), 0.1, f64::MAX] {
-        assert_eq!(Metres::new(x).unwrap().get(), x);
-        assert_eq!(SquareMetres::new(x).unwrap().get(), x);
+        assert_eq!(LinearUnits::new(x).unwrap().get(), x);
+        assert_eq!(AreaUnits::new(x).unwrap().get(), x);
     }
 }
 
 #[test]
 fn the_linear_goal_includes_rounding_and_applies_once_to_the_sum() {
     let s = Spheroid::sphere(1.).unwrap();
-    let measure = |e| s.measurements().with_linear_error(Metres::new(e).unwrap());
+    let measure = |e| {
+        s.measurements()
+            .with_linear_error(LinearUnits::new(e).unwrap())
+    };
     let (a, b) = (p(0., 0.), p(90., 0.));
     let edge = LineString::new([a, b]).unwrap();
     let path = LineString::new([a, b, a]).unwrap();
@@ -67,7 +70,10 @@ fn inverse_checks_both_outputs_including_the_wrap_to_zero() {
     // by 2.37e-17, even though each component fits in 2.2e-17.
     let gap = 2_f64.powi(-47);
     let (a, b) = (p(0., -90.), p(-gap, -80.));
-    let measure = |e| s.measurements().with_linear_error(Metres::new(e).unwrap());
+    let measure = |e| {
+        s.measurements()
+            .with_linear_error(LinearUnits::new(e).unwrap())
+    };
     let m = measure(2.2e-17);
     assert_eq!(m.distance(a, b), Ok(PI / 18.));
     assert_eq!(m.bearing(a, b), Ok(0.));
@@ -93,7 +99,7 @@ fn rounded_lengths_remain_shortest_on_each_side_of_the_cut() {
         let s = Spheroid::new(radius * unit, f).unwrap();
         let m = s
             .measurements()
-            .with_linear_error(Metres::new(unit).unwrap());
+            .with_linear_error(LinearUnits::new(unit).unwrap());
         let b = p(longitude, 0.);
         assert_eq!(m.distance(a, b), Ok(expected * unit));
         assert_eq!(m.inverse(a, b), Ok((expected * unit, 90.)));
@@ -104,7 +110,10 @@ fn rounded_lengths_remain_shortest_on_each_side_of_the_cut() {
 #[test]
 fn walk_checks_the_stored_endpoint_at_the_antimeridian_and_pole() {
     let s = Spheroid::sphere(1.).unwrap();
-    let measure = |e| s.measurements().with_linear_error(Metres::new(e).unwrap());
+    let measure = |e| {
+        s.measurements()
+            .with_linear_error(LinearUnits::new(e).unwrap())
+    };
     // The supplied length falls 6.12323… × 10⁻¹⁷ m short of a quarter turn.
     // The closest representable latitude or longitude rounds to the turn.
     for (bearing, expected) in [(90., p(-180., 0.)), (0., p(90., 90.))] {
@@ -117,18 +126,15 @@ fn walk_checks_the_stored_endpoint_at_the_antimeridian_and_pole() {
 #[test]
 fn area_checks_signed_results_and_full_coverage_even_with_a_warm_cache() {
     let s = Spheroid::sphere(1.).unwrap();
-    let measure = |e| {
-        s.measurements()
-            .with_area_error(SquareMetres::new(e).unwrap())
-    };
+    let measure = |e| s.measurements().with_area_error(AreaUnits::new(e).unwrap());
     let ring = octant();
     let reverse = ring.reversed();
     // Configuring either limit preserves the other.
-    let tiny = Metres::new(f64::from_bits(1)).unwrap();
+    let tiny = LinearUnits::new(f64::from_bits(1)).unwrap();
     let mixed = measure(7e-17).with_linear_error(tiny);
     assert_eq!(mixed.area(&ring), Ok(FRAC_PI_2));
     insufficient(mixed.distance(p(0., 0.), p(90., 0.)));
-    let mixed = mixed.with_area_error(SquareMetres::new(1.).unwrap());
+    let mixed = mixed.with_area_error(AreaUnits::new(1.).unwrap());
     insufficient(mixed.distance(p(0., 0.), p(90., 0.)));
     insufficient(measure(6e-17).area(&ring));
     insufficient(measure(6e-17).signed_area(&reverse));
@@ -147,7 +153,7 @@ fn area_checks_signed_results_and_full_coverage_even_with_a_warm_cache() {
     assert_eq!(s.area(&full), Ok(4. * PI));
     let empty = s.difference(&ring, &ring).unwrap();
     let zeros =
-        measure(f64::from_bits(1)).with_linear_error(Metres::new(f64::from_bits(1)).unwrap());
+        measure(f64::from_bits(1)).with_linear_error(LinearUnits::new(f64::from_bits(1)).unwrap());
     assert_eq!(zeros.area(&empty), Ok(0.));
     assert_eq!(zeros.perimeter(&full), Ok(0.));
 }
@@ -160,7 +166,7 @@ fn subnormal_results_can_meet_absolute_goals_but_must_remain_representable() {
     let b = p(90., 0.);
     let m = s
         .measurements()
-        .with_linear_error(Metres::new(unit).unwrap());
+        .with_linear_error(LinearUnits::new(unit).unwrap());
     insufficient(s.distance(a, b));
     assert_eq!(m.distance(a, b), Ok(2. * unit));
     assert_eq!(
@@ -172,7 +178,7 @@ fn subnormal_results_can_meet_absolute_goals_but_must_remain_representable() {
     let s = Spheroid::sphere(2_f64.powi(-530)).unwrap();
     let m = s
         .measurements()
-        .with_area_error(SquareMetres::new(unit).unwrap());
+        .with_area_error(AreaUnits::new(unit).unwrap());
     insufficient(s.area(&octant()));
     // π/2 · 2⁻¹⁰⁶⁰ in units of the smallest subnormal.
     assert_eq!(m.area(&octant()), Ok((FRAC_PI_2 * 16384.).round() * unit));
@@ -181,7 +187,7 @@ fn subnormal_results_can_meet_absolute_goals_but_must_remain_representable() {
         let s = Spheroid::sphere(radius).unwrap();
         let m = s
             .measurements()
-            .with_area_error(SquareMetres::new(f64::MAX).unwrap());
+            .with_area_error(AreaUnits::new(f64::MAX).unwrap());
         assert_eq!(m.area(&octant()), Err(Error::AreaOverflow));
     }
 }
@@ -193,7 +199,7 @@ fn short_arcs_cannot_bypass_tight_goals() {
     let tiny = f64::from_bits(1);
     let m = s
         .measurements()
-        .with_linear_error(Metres::new(tiny).unwrap());
+        .with_linear_error(LinearUnits::new(tiny).unwrap());
     insufficient(m.distance(a, b));
     insufficient(m.bearing(a, b));
     insufficient(m.inverse(a, b));
@@ -216,7 +222,7 @@ fn regional_position_limit_across_the_antimeridian() {
     for cap in [0.001, 0.1] {
         let m = earth
             .measurements()
-            .with_linear_error(Metres::new(cap).unwrap());
+            .with_linear_error(LinearUnits::new(cap).unwrap());
         let q = m.walk(p(179., 47.), 63., 1_000_000.).unwrap();
         let dx = (q.longitude() - end.longitude()).abs();
         let dy = (q.latitude() - end.latitude()).abs();
@@ -229,7 +235,7 @@ fn regional_position_limit_across_the_antimeridian() {
 fn short_point_limits_scale_to_subnormal_lengths_and_large_radii() {
     for radius in [f64::MIN_POSITIVE, 1., 2.8e307] {
         let s = Spheroid::sphere(radius).unwrap();
-        let limit = Metres::new(radius * 1e-8).unwrap();
+        let limit = LinearUnits::new(radius * 1e-8).unwrap();
         let m = s.measurements().with_linear_error(limit);
         let start = p(179., 0.);
         let end = p(-179., 0.);
@@ -249,7 +255,7 @@ fn short_walk_limits_cover_crossing_and_approaching_a_pole() {
     let s = Spheroid::sphere(1.).unwrap();
     let m = s
         .measurements()
-        .with_linear_error(Metres::new(1e-8).unwrap());
+        .with_linear_error(LinearUnits::new(1e-8).unwrap());
     let start = p(179., 85.);
     let pole = m.walk(start, 0., 5_f64.to_radians()).unwrap();
     assert!((90. - pole.latitude()).to_radians() < 1e-8);
@@ -265,8 +271,8 @@ fn relaxed_goals_preserve_ambiguity_and_validation_errors() {
     let (a, b) = (p(0., 0.), p(179.8, 0.));
     let m = s
         .measurements()
-        .with_linear_error(Metres::new(f64::MAX).unwrap())
-        .with_area_error(SquareMetres::new(f64::MAX).unwrap());
+        .with_linear_error(LinearUnits::new(f64::MAX).unwrap())
+        .with_area_error(AreaUnits::new(f64::MAX).unwrap());
     assert!(m.distance(a, b).is_ok());
     assert_eq!(m.bearing(a, b), Err(Error::AmbiguousGeodesic));
     assert_eq!(m.inverse(a, b), Err(Error::AmbiguousGeodesic));
@@ -288,7 +294,7 @@ fn continental_trials_still_check_the_rounded_results() {
     let (a, b) = (p(-123., 49.), p(-73., 40.));
     let linear = s
         .measurements()
-        .with_linear_error(Metres::new(1e-12).unwrap());
+        .with_linear_error(LinearUnits::new(1e-12).unwrap());
     insufficient(linear.distance(a, b));
     insufficient(linear.inverse(a, b));
     insufficient(linear.bearing(a, b));
@@ -303,7 +309,7 @@ fn relaxed_goals_can_avoid_retries_on_long_wgs84_arcs() {
     let a = p(-123., 49.);
     let precise = s
         .measurements()
-        .with_linear_error(Metres::new(1e-8).unwrap());
+        .with_linear_error(LinearUnits::new(1e-8).unwrap());
     for (b, length, retries) in [(p(-73., 40.), 4e6, 0), (p(-43., 40.), 6e6, 2)] {
         take();
         let (distance, bearing) = precise.inverse(a, b).unwrap();

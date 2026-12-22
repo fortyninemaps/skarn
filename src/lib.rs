@@ -33,7 +33,7 @@ mod sphere;
 
 pub use line_string::LineString;
 pub(crate) use measurements::LinearError;
-pub use measurements::{Measurements, Metres, SquareMetres};
+pub use measurements::{AreaUnits, LinearUnits, Measurements};
 pub use ring::{Orientation, Region, Ring, Surface};
 
 /// An invalid input or a calculation that could not be completed.

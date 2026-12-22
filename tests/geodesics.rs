@@ -1,4 +1,4 @@
-use skarn::{Error, Measurements, Metres, Point, Spheroid};
+use skarn::{Error, LinearUnits, Measurements, Point, Spheroid};
 use std::f64::consts::{FRAC_PI_2, PI};
 
 fn point(lon: f64, lat: f64) -> Point {
@@ -9,7 +9,7 @@ fn point(lon: f64, lat: f64) -> Point {
 // quadrature cutoffs and rounding against high-precision integrals.
 fn precise(s: &Spheroid) -> Measurements<'_> {
     s.measurements()
-        .with_linear_error(Metres::new(s.equatorial_radius() * 1.6e-15).unwrap())
+        .with_linear_error(LinearUnits::new(s.equatorial_radius() * 1.6e-15).unwrap())
 }
 
 fn assert_close(actual: f64, expected: f64, tolerance: f64) {
@@ -32,7 +32,7 @@ fn local_inverse_matches_elliptic_integrals_across_scales() {
     ] {
         let m = earth
             .measurements()
-            .with_linear_error(Metres::new(12. * f64::EPSILON * length).unwrap());
+            .with_linear_error(LinearUnits::new(12. * f64::EPSILON * length).unwrap());
         let b = point(-123. + step, 49. + step);
         let (d, az) = m.inverse(a, b).unwrap();
         for value in [d, m.distance(b, a).unwrap()] {
@@ -163,7 +163,7 @@ fn short_arcs_match_elliptic_integrals_across_the_date_line_and_near_poles() {
         for limit in [0.001, 0.1] {
             let m = s
                 .measurements()
-                .with_linear_error(Metres::new(limit).unwrap());
+                .with_linear_error(LinearUnits::new(limit).unwrap());
             assert_close(m.distance(a, b).unwrap(), length, limit);
             let (d, az) = m.inverse(a, b).unwrap();
             assert_close(d, length, limit);
@@ -223,7 +223,7 @@ fn short_arcs_match_elliptic_integrals_across_the_date_line_and_near_poles() {
         for limit in [0.001, 0.1] {
             let m = s
                 .measurements()
-                .with_linear_error(Metres::new(limit).unwrap());
+                .with_linear_error(LinearUnits::new(limit).unwrap());
             let p = m.walk(start, az, distance).unwrap();
             let dx = (p.longitude() - end.longitude()).abs();
             let dy = (p.latitude() - end.latitude()).abs();
@@ -386,7 +386,7 @@ fn walk_skips_a_retry_for_the_final_bearing() {
     let s = Spheroid::wgs84();
     let m = s
         .measurements()
-        .with_linear_error(Metres::new(3e-8).unwrap());
+        .with_linear_error(LinearUnits::new(3e-8).unwrap());
     for (az, length, x, y) in [
         (211., 1_100_000., 144.14600016554732, -42.311266366071266),
         (113., 8_000_000., -122.37775603504929, -28.809529636191694),
@@ -840,7 +840,7 @@ fn long_arcs_on_both_sides_of_the_moment_degree_threshold() {
         // Check the nearest representable pair under one endpoint budget.
         let strict = s
             .measurements()
-            .with_linear_error(Metres::new(9e-10).unwrap());
+            .with_linear_error(LinearUnits::new(9e-10).unwrap());
         assert_eq!(strict.inverse(start, end), Ok((distance, azimuth)));
     }
 }
@@ -921,7 +921,7 @@ fn distances_near_symmetries_resolve_without_precision_retries() {
             skarn::bench_counters::take();
             let length = s
                 .measurements()
-                .with_linear_error(Metres::new(16. * f64::EPSILON * expected).unwrap())
+                .with_linear_error(LinearUnits::new(16. * f64::EPSILON * expected).unwrap())
                 .distance(start, end)
                 .unwrap();
             assert_close(length, expected, 16. * f64::EPSILON * expected);
@@ -1009,7 +1009,7 @@ fn a_loose_equatorial_projection_falls_back_to_the_original_pair() {
         }
         assert_close(
             s.measurements()
-                .with_linear_error(Metres::new(16. * f64::EPSILON * expected).unwrap())
+                .with_linear_error(LinearUnits::new(16. * f64::EPSILON * expected).unwrap())
                 .distance(a, b)
                 .unwrap(),
             expected,
@@ -1033,7 +1033,7 @@ fn half_turn_latitude_shift_matters_at_the_subnormal_rounding_limit() {
     let expected = f64::from_bits(136_490_477_788_566);
     let m = s
         .measurements()
-        .with_linear_error(Metres::new(f64::from_bits(1)).unwrap());
+        .with_linear_error(LinearUnits::new(f64::from_bits(1)).unwrap());
     assert_eq!(m.distance(a, b), Ok(expected));
     assert_eq!(m.inverse(a, b), Ok((expected, 0.)));
 }

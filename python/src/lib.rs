@@ -242,7 +242,7 @@ impl Spheroid {
     fn measurements(&self, linear: Option<f64>) -> PyResult<skarn::Measurements<'_>> {
         let mut m = self.0.measurements();
         if let Some(limit) = linear {
-            m = m.with_linear_error(skarn::Metres::new(limit).map_err(value_error)?);
+            m = m.with_linear_error(skarn::LinearUnits::new(limit).map_err(value_error)?);
         }
         Ok(m)
     }
@@ -250,7 +250,7 @@ impl Spheroid {
     fn area_measurements(&self, limit: Option<f64>) -> PyResult<skarn::Measurements<'_>> {
         let mut m = self.0.measurements();
         if let Some(limit) = limit {
-            m = m.with_area_error(skarn::SquareMetres::new(limit).map_err(value_error)?);
+            m = m.with_area_error(skarn::AreaUnits::new(limit).map_err(value_error)?);
         }
         Ok(m)
     }

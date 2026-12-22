@@ -1,5 +1,5 @@
 //! Check total length and perimeter against independent reference values.
-use skarn::{Error, LineString, Metres, Point, Ring, Spheroid};
+use skarn::{Error, LineString, LinearUnits, Point, Ring, Spheroid};
 
 fn p(x: f64, y: f64) -> Point {
     Point::new(x, y).unwrap()
@@ -67,7 +67,7 @@ fn every_ring_closes_even_when_a_group_straddles_a_hole() {
     // seven edges on WGS84.
     let perimeter = s
         .measurements()
-        .with_linear_error(Metres::new(6e-9).unwrap())
+        .with_linear_error(LinearUnits::new(6e-9).unwrap())
         .perimeter(&region)
         .unwrap();
     assert!((1_768_664.681_245_688_6..=1_768_664.681_245_701).contains(&perimeter));
@@ -76,7 +76,7 @@ fn every_ring_closes_even_when_a_group_straddles_a_hole() {
     let tiny = Spheroid::sphere(2.5e-309).unwrap();
     let tight = tiny
         .measurements()
-        .with_linear_error(Metres::new(f64::from_bits(1)).unwrap());
+        .with_linear_error(LinearUnits::new(f64::from_bits(1)).unwrap());
     assert_eq!(tight.perimeter(&region), Ok(6.95628362181453e-310));
     for ring in [&inner, &outer] {
         let reference = tight.perimeter(ring).unwrap();
@@ -104,7 +104,7 @@ fn count_only_resolved_lanes_once_including_the_tail() {
     take();
     take_vector();
     s.measurements()
-        .with_linear_error(Metres::new(3e-8).unwrap())
+        .with_linear_error(LinearUnits::new(3e-8).unwrap())
         .length(&line)
         .unwrap();
     assert_eq!(take()[0], 6);
@@ -255,7 +255,7 @@ fn an_edge_can_round_to_zero_when_the_total_is_measurable() {
         for v in [&[a, c][..], &[a, b, c], &[c, b, a]] {
             let value = s
                 .measurements()
-                .with_linear_error(Metres::new(14. * f64::EPSILON * expected).unwrap())
+                .with_linear_error(LinearUnits::new(14. * f64::EPSILON * expected).unwrap())
                 .length(&LineString::new(v).unwrap())
                 .unwrap();
             assert!((value / expected - 1.).abs() <= 15. * f64::EPSILON);
@@ -266,7 +266,7 @@ fn an_edge_can_round_to_zero_when_the_total_is_measurable() {
     let line = LineString::new([0., 1e-155, 1.].map(|x| p(x, 0.))).unwrap();
     let value = s
         .measurements()
-        .with_linear_error(Metres::new(5e-315).unwrap())
+        .with_linear_error(LinearUnits::new(5e-315).unwrap())
         .length(&line)
         .unwrap();
     assert!((1.7453292519943234e-300..=1.7453292519943356e-300).contains(&value));
@@ -312,7 +312,7 @@ fn subnormal_edges_meet_the_relative_target_for_the_whole_path() {
         for _ in 0..2 {
             let value = s
                 .measurements()
-                .with_linear_error(Metres::new(14. * f64::EPSILON * min).unwrap())
+                .with_linear_error(LinearUnits::new(14. * f64::EPSILON * min).unwrap())
                 .length(&LineString::new(&vertices[..]).unwrap())
                 .unwrap();
             assert!((min..=max).contains(&value), "{n} steps gave {value:e}");

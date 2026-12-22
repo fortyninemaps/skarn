@@ -10,7 +10,7 @@ mod interval;
 pub(crate) mod lanes;
 mod rotation;
 
-use crate::{Error, LinearError, Point, SquareMetres};
+use crate::{AreaUnits, Error, LinearError, Point};
 pub(crate) use angle::{Angle, Degrees, atan2, atan2_degrees, longitude_delta};
 pub(crate) use double::Double;
 pub(crate) use interval::{Endpoint, Fixed, Interval, Sum};
@@ -319,7 +319,7 @@ impl Scale {
         self,
         angle: &Interval<T>,
         total: &Interval<T>,
-        limit: Option<SquareMetres>,
+        limit: Option<AreaUnits>,
     ) -> Attempt<f64> {
         let scaled = angle.times(self.mantissa).times(self.mantissa);
         // Require consistent rounding for the large side and the whole

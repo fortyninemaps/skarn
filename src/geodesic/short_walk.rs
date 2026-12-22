@@ -195,14 +195,14 @@ mod tests {
         assert_eq!(
             walk(
                 500.,
-                LinearError::Absolute(crate::Metres::new(0.1).unwrap())
+                LinearError::Absolute(crate::LinearUnits::new(0.1).unwrap())
             ),
             walk(500., LinearError::Default)
         );
         assert!(
             walk(
                 500.,
-                LinearError::Absolute(crate::Metres::new(1e-12).unwrap())
+                LinearError::Absolute(crate::LinearUnits::new(1e-12).unwrap())
             )
             .is_none()
         );

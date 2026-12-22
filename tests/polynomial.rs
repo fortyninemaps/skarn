@@ -1,5 +1,5 @@
 //! Explicit error limits on regional and longer geodesics.
-use skarn::{Error, LineString, Measurements, Metres, Point, Spheroid};
+use skarn::{Error, LineString, LinearUnits, Measurements, Point, Spheroid};
 
 const A: f64 = 6_378_137.;
 const F: f64 = 1. / 298.257223563;
@@ -9,7 +9,7 @@ fn p(x: f64, y: f64) -> Point {
 }
 
 fn goals(s: &Spheroid, linear: f64) -> Measurements<'_> {
-    let limit = Metres::new(linear).unwrap();
+    let limit = LinearUnits::new(linear).unwrap();
     s.measurements().with_linear_error(limit)
 }
 

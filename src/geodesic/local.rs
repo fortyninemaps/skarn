@@ -585,7 +585,7 @@ mod tests {
                 let input = Input::new(a, b).unwrap();
                 let result = model.solve(|_| input, rotation::<false>).unwrap();
                 let scale = Scale::new(6_378_137.);
-                let cap = LinearError::Absolute(crate::Metres::new(0.1).unwrap());
+                let cap = LinearError::Absolute(crate::LinearUnits::new(0.1).unwrap());
                 assert!(result.length(scale, cap).is_some());
                 let path = Shortest { start: a, end: b };
                 let crate::geodesic::Inverse::Unique { length, .. } =

@@ -2,9 +2,9 @@
 //! requires a replay of all boundaries, including holes.
 use crate::geodesic::{Anchor, Model, Problem, ShortArea};
 use crate::numeric::{Angle, Attempt, Endpoint, Failure, Interval, Scale, Sum, longitude_delta};
-use crate::{Orientation, Ring, SquareMetres};
+use crate::{AreaUnits, Orientation, Ring};
 
-pub(crate) struct SurfaceArea(pub(crate) Option<SquareMetres>);
+pub(crate) struct SurfaceArea(pub(crate) Option<AreaUnits>);
 
 impl Problem for SurfaceArea {
     const NAME: &'static str = "surface area";
@@ -17,8 +17,8 @@ impl Problem for SurfaceArea {
 }
 
 pub(crate) enum Area<'a> {
-    Signed(&'a Ring, Option<SquareMetres>),
-    Selected(&'a [Ring], Option<SquareMetres>),
+    Signed(&'a Ring, Option<AreaUnits>),
+    Selected(&'a [Ring], Option<AreaUnits>),
 }
 
 impl Problem for Area<'_> {

@@ -668,7 +668,7 @@ mod tests {
             start: Point::new(0., 0.).unwrap(),
             end: Point::new(10.5, 2_f64.powi(-44)).unwrap(),
         };
-        let limit = LinearError::Absolute(crate::Metres::new(4e-9).unwrap());
+        let limit = LinearError::Absolute(crate::LinearUnits::new(4e-9).unwrap());
         let query = Distance(path, limit);
         let projected = query.symmetric_arc(model).unwrap();
         assert!(matches!(

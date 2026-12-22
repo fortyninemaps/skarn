@@ -26,11 +26,11 @@ macro_rules! tolerance {
 }
 
 tolerance!(
-    Metres,
+    LinearUnits,
     "the unit of the equatorial radius (metres for WGS84)"
 );
 tolerance!(
-    SquareMetres,
+    AreaUnits,
     "the square of the radius unit (square metres for WGS84)"
 );
 
@@ -39,7 +39,7 @@ tolerance!(
 #[derive(Clone, Copy, Debug)]
 pub(crate) enum LinearError {
     Default,
-    Absolute(Metres),
+    Absolute(LinearUnits),
 }
 
 impl LinearError {
@@ -63,11 +63,11 @@ impl LinearError {
 /// An unprovable limit can produce [`Error::InsufficientPrecision`].
 ///
 /// ```
-/// use skarn::{Metres, Point, Spheroid};
+/// use skarn::{LinearUnits, Point, Spheroid};
 ///
 /// let earth = Spheroid::wgs84();
 /// let survey = earth.measurements()
-///     .with_linear_error(Metres::new(0.1)?);
+///     .with_linear_error(LinearUnits::new(0.1)?);
 /// let a = Point::new(179., 0.)?;
 /// let b = Point::new(-179., 0.)?;
 /// let (distance, bearing) = survey.inverse(a, b)?;
@@ -80,7 +80,7 @@ impl LinearError {
 pub struct Measurements<'a> {
     pub(crate) spheroid: &'a Spheroid,
     pub(crate) linear_error: LinearError,
-    pub(crate) area_error: Option<SquareMetres>,
+    pub(crate) area_error: Option<AreaUnits>,
 }
 
 impl Spheroid {
@@ -99,7 +99,7 @@ impl Measurements<'_> {
     /// A bearing must lead to a destination within this distance of the target.
     /// In an inverse, the rounded distance and bearing must reach the same
     /// acceptable destination together.
-    pub fn with_linear_error(self, limit: Metres) -> Self {
+    pub fn with_linear_error(self, limit: LinearUnits) -> Self {
         Self {
             linear_error: LinearError::Absolute(limit),
             ..self
@@ -107,7 +107,7 @@ impl Measurements<'_> {
     }
 
     /// Limit the error of `area` and `signed_area` across all boundaries.
-    pub fn with_area_error(self, limit: SquareMetres) -> Self {
+    pub fn with_area_error(self, limit: AreaUnits) -> Self {
         Self {
             area_error: Some(limit),
             ..self

@@ -25,7 +25,7 @@ fn spatial_exclusion_keeps_bowed_arcs_and_close_points() {
     for s in shapes() {
         let m = s
             .measurements()
-            .with_linear_error(skarn::Metres::new(s.equatorial_radius() * 2e-15).unwrap());
+            .with_linear_error(skarn::LinearUnits::new(s.equatorial_radius() * 2e-15).unwrap());
         for (west, east, lat) in [(179., -179., 70.), (-35., 35., 89.9), (-40., 40., -45.)] {
             let a = p(west, lat);
             let b = p(east, lat);
