@@ -5,6 +5,11 @@ and latitude on a curved surface. Skarn finds shortest routes,
 measures paths and areas, tests whether points lie inside boundaries,
 builds buffers and combines regions.
 
+The default linear error is 1 mm on WGS84 and scales with the equatorial
+radius. A single [linear limit](docs/api.md#accuracy-goals) controls
+distances, bearings, inverse results, walks, lengths and perimeters.
+Area limits are independent.
+
 ## Documentation
 
 The [documentation index](docs/index.md) links the four guides.

@@ -77,22 +77,21 @@ class Spheroid:
     def symmetric_difference(self, a: Ring | Region, b: Ring | Region) -> Region: ...
     def point_on_segment(self, point: Point, start: Point, end: Point) -> bool: ...
     def segments_intersect(self, a: Point, b: Point, c: Point, d: Point) -> bool: ...
-    def bearing(self, start: Point, end: Point, *, max_error_deg: float | None = None) -> float: ...
+    def bearing(self, start: Point, end: Point, *, max_error: float | None = None) -> float: ...
     def walk(
         self,
         start: Point,
         bearing: float,
         distance: float,
         *,
-        max_position_error: float | None = None,
+        max_error: float | None = None,
     ) -> Point: ...
     def inverse(
         self,
         start: Point,
         end: Point,
         *,
-        max_distance_error: float | None = None,
-        max_bearing_error_deg: float | None = None,
+        max_error: float | None = None,
     ) -> tuple[float, float]: ...
 
 WGS84: Final[Spheroid]

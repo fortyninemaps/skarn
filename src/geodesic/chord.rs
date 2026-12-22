@@ -2,8 +2,8 @@
 //! All lengths are in units of a. See docs/math.md, “Cartesian chords”
 //! for the curvature, projection and binary64 error bounds.
 use super::Shortest;
-use crate::numeric::{Interval, Scale, direction, longitude_delta, rounded_bearing};
-use crate::{Degrees, Metres, Point};
+use crate::numeric::{Interval, Scale, direction, longitude_delta};
+use crate::{LinearError, Point};
 
 // Absolute allowances in the normalised Cartesian frame. The bearing
 // test converts the transverse error to an angle using the chord length.
@@ -123,9 +123,9 @@ impl Chord {
         Some(Interval::from(arc).widen(&Interval::from(error)))
     }
 
-    fn bearing(&self, (sin, cos): (f64, f64), limit: Degrees) -> Option<f64> {
+    fn heading(&self, (sin, cos): (f64, f64), budget: f64) -> Option<Interval<f64>> {
         let geometric = 6. * self.nu.abs() * self.square * self.length;
-        if geometric + 60. * PROJECTION_PAD / self.length > limit.get() {
+        if geometric * self.length + 60. * PROJECTION_PAD > 60. * budget {
             return None;
         }
         let north = cos * self.dz * (1. + self.vertical_correction) - sin * self.dx;
@@ -149,8 +149,7 @@ impl Chord {
         }
         let cross = east * c - north * s;
         let error = geometric + 60. * (cross.abs() + PROJECTION_PAD) / self.length;
-        let angle = Interval::<f64>::from(az).widen(&Interval::from(error));
-        rounded_bearing(&angle, Some(limit)).ok()
+        Some(Interval::from(az).widen(&Interval::from(error)))
     }
 }
 
@@ -171,7 +170,7 @@ impl Shortest {
         Some((shape.chord(p, q)?, frame))
     }
 
-    pub(super) fn chord_distance(&self, f: f64, scale: Scale, limit: Metres) -> Option<f64> {
+    pub(super) fn chord_distance(&self, f: f64, scale: Scale, limit: LinearError) -> Option<f64> {
         let budget = scale.arc_budget(limit);
         if budget < LENGTH_PAD {
             return None;
@@ -183,12 +182,16 @@ impl Shortest {
         Some(distance)
     }
 
-    pub(super) fn chord_bearing(&self, f: f64, limit: Degrees) -> Option<f64> {
-        if limit.get() < 60. * PROJECTION_PAD / MAX_CHORD {
+    pub(super) fn chord_bearing(&self, f: f64, scale: Scale, limit: LinearError) -> Option<f64> {
+        let budget = scale.arc_budget(limit);
+        if budget < PROJECTION_PAD {
             return None;
         }
         let (chord, frame) = self.chord(f, None)?;
-        let bearing = chord.bearing(frame, limit)?;
+        let angle = chord.heading(frame, budget)?;
+        // The unscaled arc is only a lever arm. Its uncertainty does
+        // not have to fit the distance budget for a bearing alone.
+        let bearing = scale.bearing(&chord.arc(f64::MAX)?, &angle, limit).ok()?;
         #[cfg(feature = "bench-counters")]
         crate::bench_counters::point_chord();
         Some(bearing)
@@ -198,19 +201,19 @@ impl Shortest {
         &self,
         f: f64,
         scale: Scale,
-        linear: Metres,
-        angular: Degrees,
+        limit: LinearError,
     ) -> Option<(f64, f64)> {
-        let budget = scale.arc_budget(linear);
-        if budget < LENGTH_PAD || angular.get() < 60. * PROJECTION_PAD / MAX_CHORD {
+        let budget = scale.arc_budget(limit);
+        if budget < PROJECTION_PAD {
             return None;
         }
         let (chord, frame) = self.chord(f, Some(budget))?;
-        let distance = scale.length(&chord.arc(budget)?, Some(linear)).ok()?;
-        let bearing = chord.bearing(frame, angular)?;
+        let pair = scale
+            .inverse(&chord.arc(budget)?, &chord.heading(frame, budget)?, limit)
+            .ok()?;
         #[cfg(feature = "bench-counters")]
         crate::bench_counters::point_chord();
-        Some((distance, bearing))
+        Some(pair)
     }
 }
 
@@ -223,7 +226,7 @@ pub(super) struct Edges {
 }
 
 impl Edges {
-    pub(super) fn new(f: f64, scale: Scale, limit: Metres, count: usize) -> Option<Self> {
+    pub(super) fn new(f: f64, scale: Scale, limit: LinearError, count: usize) -> Option<Self> {
         let budget = scale.arc_budget(limit) / count as f64;
         (budget >= LENGTH_PAD).then(|| Self {
             shape: Shape::new(f),

@@ -1,9 +1,9 @@
-//! Geodesics with explicit measurement limits. Integrate short Taylor
+//! Geodesics with a linear error limit. Integrate short Taylor
 //! polynomials in squared height on the auxiliary sphere. See docs/math.md,
 //! “Polynomial point queries” for truncation, residual and roundoff bounds.
 use super::{Shortest, local::longitude_estimate};
-use crate::numeric::{Interval, Scale, direction, longitude_delta, rounded_bearing};
-use crate::{Degrees, Metres, Point};
+use crate::numeric::{Interval, Scale, direction, longitude_delta};
+use crate::{LinearError, Point};
 use std::f64::consts::PI;
 
 // Absolute arithmetic allowances in units of the equatorial radius
@@ -182,17 +182,17 @@ struct Trial {
 }
 
 impl Trial {
-    fn distance(&self, scale: Scale, limit: Metres, budget: f64) -> Option<f64> {
+    fn arc(&self, budget: f64) -> Option<Interval<f64>> {
         let error = self.length_error + 0.25 * self.radius * self.radius / self.lower;
         if error > budget {
             return None;
         }
-        let arc = Interval::<f64>::from(self.length).widen(&Interval::from(error));
-        scale.length(&arc, Some(limit)).ok()
+        Some(Interval::from(self.length).widen(&Interval::from(error)))
     }
 
-    fn bearing(&self, limit: Degrees) -> Option<f64> {
-        if 60. * self.radius > self.lower * limit.get() {
+    fn heading(&self, budget: f64) -> Option<Interval<f64>> {
+        // Dispatch only. The final test includes the rounded angle.
+        if self.radius * self.length > self.lower * budget {
             return None;
         }
         // Propose the tangent after a linearised longitude step. Verify
@@ -211,8 +211,7 @@ impl Trial {
         }
         let cross = self.east * cos - self.north * sin;
         let error = 60. * (cross.abs() + UNIT + self.radius) / self.lower;
-        let angle = Interval::<f64>::from(az).widen(&Interval::from(error));
-        rounded_bearing(&angle, Some(limit)).ok()
+        Some(Interval::from(az).widen(&Interval::from(error)))
     }
 }
 
@@ -306,37 +305,46 @@ impl Polynomial {
         None
     }
 
-    pub(super) fn distance(&self, path: &Shortest, scale: Scale, limit: Metres) -> Option<f64> {
+    pub(super) fn distance(
+        &self,
+        path: &Shortest,
+        scale: Scale,
+        limit: LinearError,
+    ) -> Option<f64> {
         let budget = scale.arc_budget(limit);
         if budget < 5. * UNIT {
             return None;
         }
-        self.solve(path, |trial| trial.distance(scale, limit, budget))
+        self.solve(path, |trial| {
+            scale.distance(&trial.arc(budget)?, limit).ok()
+        })
     }
 
-    pub(super) fn bearing(&self, path: &Shortest, limit: Degrees) -> Option<f64> {
-        if limit.get() < 120. * UNIT {
+    pub(super) fn bearing(&self, path: &Shortest, scale: Scale, limit: LinearError) -> Option<f64> {
+        let budget = scale.arc_budget(limit);
+        if budget < UNIT {
             return None;
         }
-        self.solve(path, |trial| trial.bearing(limit))
+        self.solve(path, |trial| {
+            let angle = trial.heading(budget)?;
+            scale.bearing(&trial.arc(f64::MAX)?, &angle, limit).ok()
+        })
     }
 
     pub(super) fn inverse(
         &self,
         path: &Shortest,
         scale: Scale,
-        linear: Metres,
-        angular: Degrees,
+        limit: LinearError,
     ) -> Option<(f64, f64)> {
-        let budget = scale.arc_budget(linear);
-        if budget < 5. * UNIT || angular.get() < 120. * UNIT {
+        let budget = scale.arc_budget(limit);
+        if budget < 5. * UNIT {
             return None;
         }
-        let (mut distance, mut bearing) = (None, None);
         self.solve(path, |trial| {
-            distance = distance.or_else(|| trial.distance(scale, linear, budget));
-            bearing = bearing.or_else(|| trial.bearing(angular));
-            distance.zip(bearing)
+            let arc = trial.arc(budget)?;
+            let angle = trial.heading(budget)?;
+            scale.inverse(&arc, &angle, limit).ok()
         })
     }
 }

@@ -232,23 +232,17 @@ fn surface<'a>(obj: &'a Bound<'_, PyAny>) -> PyResult<skarn::Surface<'a>> {
 ///
 /// Optional measurement limits bound absolute numerical error for the
 /// supplied inputs, including final rounding. Omit a limit or pass None
-/// to keep that output's default. A limit must be positive and finite.
+/// for the default. Linear error defaults to 1 mm on WGS84 and scales
+/// with the equatorial radius. A limit must be positive and finite.
 /// An unprovable bound can raise InsufficientPrecisionError.
 #[pyclass(frozen, module = "skarn")]
 struct Spheroid(skarn::Spheroid);
 
 impl Spheroid {
-    fn measurements(
-        &self,
-        linear: Option<f64>,
-        bearing: Option<f64>,
-    ) -> PyResult<skarn::Measurements<'_>> {
+    fn measurements(&self, linear: Option<f64>) -> PyResult<skarn::Measurements<'_>> {
         let mut m = self.0.measurements();
         if let Some(limit) = linear {
             m = m.with_linear_error(skarn::Metres::new(limit).map_err(value_error)?);
-        }
-        if let Some(limit) = bearing {
-            m = m.with_bearing_error(skarn::Degrees::new(limit).map_err(value_error)?);
         }
         Ok(m)
     }
@@ -293,7 +287,7 @@ impl Spheroid {
     /// use the same unit as the equatorial radius.
     #[pyo3(signature = (start, end, *, max_error=None))]
     fn distance(&self, start: &Point, end: &Point, max_error: Option<f64>) -> PyResult<f64> {
-        self.measurements(max_error, None)?
+        self.measurements(max_error)?
             .distance(start.0, end.0)
             .map_err(value_error)
     }
@@ -302,7 +296,7 @@ impl Spheroid {
     /// to the total across all edges in the unit of the equatorial radius.
     #[pyo3(signature = (line, *, max_error=None))]
     fn length(&self, py: Python<'_>, line: &LineString, max_error: Option<f64>) -> PyResult<f64> {
-        let m = self.measurements(max_error, None)?;
+        let m = self.measurements(max_error)?;
         py.detach(|| m.length(&line.0)).map_err(value_error)
     }
 
@@ -364,7 +358,7 @@ impl Spheroid {
         geometry: &Bound<'_, PyAny>,
         max_error: Option<f64>,
     ) -> PyResult<f64> {
-        let m = self.measurements(max_error, None)?;
+        let m = self.measurements(max_error)?;
         let geometry = surface(geometry)?;
         py.detach(|| m.perimeter(geometry)).map_err(value_error)
     }
@@ -500,50 +494,42 @@ impl Spheroid {
     }
 
     /// Return the initial bearing clockwise from north in degrees.
-    /// max_error_deg measures angular error modulo 360 degrees.
+    /// The heading must reach a point within max_error of the destination
+    /// along a shortest route. max_error uses the radius unit.
     /// Coincident positions give zero. Ties raise AmbiguousGeodesicError.
-    #[pyo3(signature = (start, end, *, max_error_deg=None))]
-    fn bearing(&self, start: &Point, end: &Point, max_error_deg: Option<f64>) -> PyResult<f64> {
-        self.measurements(None, max_error_deg)?
+    #[pyo3(signature = (start, end, *, max_error=None))]
+    fn bearing(&self, start: &Point, end: &Point, max_error: Option<f64>) -> PyResult<f64> {
+        self.measurements(max_error)?
             .bearing(start.0, end.0)
             .map_err(value_error)
     }
 
     /// Follow a geodesic from start and return the resulting Point.
     /// The initial bearing is in degrees clockwise from north. Distance must
-    /// be non-negative. Both inputs must be finite. max_position_error bounds
+    /// be non-negative. Both inputs must be finite. max_error bounds
     /// the surface distance to the exact endpoint. Both distance and
-    /// max_position_error use the same unit as the equatorial radius.
-    #[pyo3(signature = (start, bearing, distance, *, max_position_error=None))]
+    /// max_error use the same unit as the equatorial radius.
+    #[pyo3(signature = (start, bearing, distance, *, max_error=None))]
     fn walk(
         &self,
         start: &Point,
         bearing: f64,
         distance: f64,
-        max_position_error: Option<f64>,
+        max_error: Option<f64>,
     ) -> PyResult<Point> {
-        let mut m = self.0.measurements();
-        if let Some(limit) = max_position_error {
-            m = m.with_position_error(skarn::Metres::new(limit).map_err(value_error)?);
-        }
-        m.walk(start.0, bearing, distance)
+        self.measurements(max_error)?
+            .walk(start.0, bearing, distance)
             .map(Point)
             .map_err(value_error)
     }
 
     /// Return (distance, initial bearing) in a single calculation.
-    /// max_distance_error uses the same unit as the equatorial radius.
-    /// max_bearing_error_deg applies independently in degrees.
+    /// Together the results must reach a point within max_error of the
+    /// destination along a shortest route. max_error uses the radius unit.
     /// Coincident positions give (0, 0). Ties raise AmbiguousGeodesicError.
-    #[pyo3(signature = (start, end, *, max_distance_error=None, max_bearing_error_deg=None))]
-    fn inverse(
-        &self,
-        start: &Point,
-        end: &Point,
-        max_distance_error: Option<f64>,
-        max_bearing_error_deg: Option<f64>,
-    ) -> PyResult<(f64, f64)> {
-        self.measurements(max_distance_error, max_bearing_error_deg)?
+    #[pyo3(signature = (start, end, *, max_error=None))]
+    fn inverse(&self, start: &Point, end: &Point, max_error: Option<f64>) -> PyResult<(f64, f64)> {
+        self.measurements(max_error)?
             .inverse(start.0, end.0)
             .map_err(value_error)
     }

@@ -6,7 +6,7 @@ rounding to a Python `float` or Rust `f64`. Every successful measurement
 meets the applicable limit. An unresolved accuracy check results in
 [insufficient precision](#when-a-calculation-fails).
 
-- [Default limits](#default-limits) and [absolute limits](#choosing-an-absolute-limit)
+- [Default limits](#default-limits), [absolute limits](#choosing-an-absolute-limit) and [bearing accuracy](#bearing-and-inverse-accuracy)
 - [How Skarn checks an answer](#how-skarn-checks-an-answer)
 - [Rounding](#tracking-rounding-errors), [corrections](#carrying-corrections-through-a-calculation) and [cancellation](#preserving-small-differences)
 - [Approximation errors](#bounding-an-approximation) and [equation solving](#checking-a-proposed-solution)
@@ -27,18 +27,23 @@ The equatorial radius sets the length unit. A radius in miles gives
 linear limits in miles and area limits in square miles. WGS84 uses
 metres and square metres.
 
-| Result | Default maximum numerical error | What an explicit limit controls |
-| --- | --- | --- |
-| `distance`, distance from `inverse` | $16 \varepsilon$ relative | Distance in the chosen length unit |
-| `length`, `perimeter` | $16 \varepsilon$ relative to the whole sum | Total length in the same unit |
-| `area`, `signed_area` | $16 \varepsilon$ relative to the magnitude of the result | Total area in square units |
-| `surface_area` | $16 \varepsilon$ relative | Uses the default only |
-| `bearing`, bearing from `inverse` | $10^{-13}$ degrees | Degrees around the compass |
-| `walk` | $10^{-13}$ degrees in each coordinate | Surface distance to the exact endpoint in the chosen length unit |
+The default linear allowance is $d = a/6\,378\,137\,000$, where $a$
+is the equatorial radius. This gives **1 mm on WGS84** at every
+distance. For a unit sphere the allowance is about $1.568\times10^{-10}$.
+An explicit linear limit replaces $d$ in the chosen length unit.
 
-The default limit allows about 3.6 nanometres of error over 1,000 km,
-or 3.6 billionths of a square metre over one square kilometre.
-Coincident points have zero distance. A full region has zero perimeter.
+| Result | Default maximum numerical error |
+| --- | --- |
+| `distance` | $d$ in shortest distance |
+| `bearing` | $d$ in the position of a destination reached by a shortest route in that direction |
+| `inverse` | $d$ in a single destination reached by the rounded distance and bearing together |
+| `walk` | $d$ in surface distance to the exact endpoint |
+| `length`, `perimeter` | $d$ for the whole sum |
+| `area`, `signed_area` | $16\varepsilon$ relative to the magnitude of the result |
+| `surface_area` | $16\varepsilon$ relative, with no override |
+
+Coincident points have zero distance and zero bearing. A full region
+has zero perimeter. Area limits remain independent and use square units.
 
 ## Choosing an absolute limit
 
@@ -48,14 +53,38 @@ output. A ten-centimetre limit on `length` applies once to the entire
 path. A looser limit can reduce the work required. A stricter limit
 can require further calculation or fail even when the default succeeds.
 
-`inverse` checks distance and bearing separately and returns the pair only if
-both pass. Calls that request different outputs can finish at different working
-precisions and return slightly different last digits.
-With explicit limits for both outputs, the [polynomial calculation](algorithms.md#polynomial-point-queries)
-can retain either result while refining the other. For example,
-on WGS84 from (−123°, 49°) to (−73°, 40°), the first trial meets
-a 1 mm distance limit. A second trial meets the bearing limit of
-$10^{-5}$ degrees.
+### Bearing and inverse accuracy
+
+Keep the start fixed. A bearing qualifies if a shortest route with
+that initial heading ends within $d$ of the target. For `inverse`, the
+route must also have the returned length. Ambiguity at the original
+target still prevents a bearing.
+
+For ordinary local and regional routes of length $s$, a heading error
+of $\eta$ radians moves the endpoint by at most $s\eta$ at the same
+distance. With a 1 mm allowance a bearing alone can pass at about
+$5.73\times10^{-6}$ degrees over 10 km and $5.73\times10^{-8}$ degrees
+over 1,000 km. These are sufficient bounds. Near opposite points,
+different headings can converge on the same neighbourhood.
+
+For a rounded distance $r$ and bearing error $\eta$, the
+[combined bound](math.md#endpoint-error) is
+
+```math
+\sqrt{(r-s)^2 + \bigl(\max(r,s)\eta\bigr)^2}.
+```
+
+For instance, 0.8 mm of distance error and 0.8 mm of transverse error
+give a bound of 1.13 mm. Separate scalar calls can pass a 1 mm test
+while the pair needs refinement. From (−123°, 49°) to (−73°, 40°) on
+WGS84 the first [polynomial trial](algorithms.md#polynomial-point-queries)
+suffices for distance. Bearing and inverse take a second trial.
+
+Near the far side of the spheroid, even rounding a distance upwards
+can extend the path beyond the last point at which the route is
+shortest. Skarn can shorten the returned distance within the budget
+to preserve this guarantee. A bearing alone needs no representable
+length and can succeed even when the distance would underflow.
 
 ### Example
 
@@ -93,7 +122,7 @@ error over the enclosure is the distance to the farther endpoint.
 
 For an absolute goal, this error must be at most the requested limit.
 For a relative goal, Skarn uses the smallest possible magnitude in the
-interval. For example, if $0 < \mathrm{lo} \le \mathrm{hi}$, the default distance check
+interval. For example, if $0 < \mathrm{lo} \le \mathrm{hi}$, the default area check
 requires $\text{error} \le 16 \varepsilon \times \mathrm{lo}$. The [interval calculation](../src/numeric/interval.rs)
 rounds the possible error upwards and the available allowance downwards.
 
@@ -174,8 +203,8 @@ The correction can be positive or negative. Discarding the correction
 and using $v$ alone would require an error allowance of at least
 $|c|+r$ to cover the same interval.
 
-With a sufficiently large absolute distance or position limit, Skarn
-can try a [single binary64 centre](math.md#explicit-limits-on-short-point-queries)
+With a sufficiently large linear limit, Skarn
+can try a [single binary64 centre](math.md#linear-limits-on-short-point-queries)
 on short arcs. The radius includes any discarded correction and a larger
 rounding allowance at each step. An inconclusive bound triggers a new
 calculation with corrections from the original inputs.
@@ -367,7 +396,7 @@ allowance. A dash indicates a precision level that Skarn skips.
 
 | Error limit | Binary64 | Double-double | 128 fractional bits | 256 fractional bits |
 | --- | --- | --- | --- | --- |
-| Default (relative) | Accepted | — | — | — |
+| Default ($a/6\,378\,137\,000$) | Accepted | — | — | — |
 | $7\times10^{-17}$ m | Retry | Accepted | — | — |
 | $6\times10^{-17}$ m | Retry | Retry | Retry | Insufficient precision |
 
@@ -408,8 +437,7 @@ on the bearing. A segment still needs a unique shortest route.
 
 ## Walk endpoints
 
-An explicit position goal changes the check from two angular limits to
-one surface distance. Skarn bounds a route from the exact endpoint to the
+Skarn bounds the length of a route from the exact endpoint to the
 returned point. The [polynomial walk](math.md#one-integral-evaluation-per-walk)
 adds the remaining distance along the line, the longitude correction
 error and the displacement of the rounded coordinates measured via the
@@ -431,7 +459,8 @@ The longitude term shrinks towards either pole, where all longitudes
 meet. The bound includes rounding the returned coordinates. Each call
 treats the supplied values as exact. Passing a rounded bearing and
 distance from `inverse` to `walk` can introduce additional error in
-the final position.
+the final position. The two limits add, giving a bound of 2 mm with
+the WGS84 defaults.
 
 ## Lengths and perimeters
 
@@ -440,8 +469,8 @@ distances between the stored vertices. A perimeter includes the closing
 edge of every ring, including holes.
 
 For a single edge, the chord or polynomial distance calculation can
-also establish a unique shortest route. For multiple edges with
-an explicit linear limit, the [first pass](../src/geodesic/length.rs)
+also establish a unique shortest route. For multiple edges,
+the [first pass](../src/geodesic/length.rs)
 divides the allowance by the edge count to screen Cartesian chords.
 For example, a 1 mm limit across 1,000 edges gives about 1 micrometre
 per edge. Edges with larger bounds go to the integral solver, which

@@ -112,12 +112,13 @@ rounding. A stricter test, needed for some constructed coordinates,
 requires both endpoints to round to the same number. Monotonicity of
 rounding then determines the rounded value throughout the interval.
 
-The default relative allowance for lengths and areas is $16 \varepsilon$, where
-$\varepsilon = 2^{-52}$ is the spacing above 1 in binary64. The default angular
-allowance is $10^{-13}$ degrees. Unwrap an angle before comparing, so that a
-rounded bearing of 0° can represent a value close to 360°. An explicit
-absolute allowance replaces the default for that output. Neither kind
-of allowance resolves an uncertain sign, branch or ordering.
+The default linear allowance is $a/6\,378\,137\,000$, equal to 1 mm
+on WGS84. The default relative allowance for areas is $16\varepsilon$,
+where $\varepsilon=2^{-52}$ is the spacing above 1 in binary64.
+An explicit limit replaces the corresponding default. No error
+allowance resolves an uncertain sign, branch or ordering.
+Internal tracks used in geometric constructions retain the relative
+length check of $16\varepsilon$ and angular check of $10^{-13}$ degrees.
 
 Skarn uses outward rounding for interval operations. If uncertainty
 prevents a decision, Skarn can narrow a root bracket, include more series
@@ -143,7 +144,13 @@ saturating overflow at the largest finite value. If the result is
 subnormal or the smallest normal number, reverse the shift and step
 down one float if rounding enlarged the allowance.
 
-For an absolute position limit, compare the exact endpoint with the
+For the default, round $1/6\,378\,137\,000$ down to binary64 and
+multiply by $m$ with downward rounding. The resulting limit remains
+normal even when the radius itself is subnormal. Explicit linear limits
+use the radius unit. The same limit applies to a distance, the whole
+length or perimeter, a walk or an [inverse endpoint](#endpoint-error).
+
+For a walk, compare the exact endpoint with the
 rounded one on the surface. Let $\delta\varphi$ and $\delta\lambda$ bound the absolute latitude
 error and wrapped longitude error in radians. Travel on a meridian to
 the returned latitude $\varphi$ and then along that parallel. The shortest
@@ -252,7 +259,7 @@ an absolute $10^{-200}$ before inflation to cover subnormal rounding, even
 after division by $10^{-60}$. Work in dimensionless quantities and pass
 finite enclosures to the usual interval rounding and range checks.
 
-For a [binary64 centre](#explicit-limits-on-short-point-queries), include
+For a [binary64 centre](#linear-limits-on-short-point-queries), include
 the absolute value of any discarded low limb in the input radius.
 Use the same propagation formulas and replace $10^{-30}$ by $2\mu$.
 The scale for addition or subtraction is $|A|+|B|$. For multiplication,
@@ -787,6 +794,141 @@ by continuity and the limiting slope is $m_{12}/(a \sin \theta_m)$.
 Retry if the cut comparison is unresolved or the prolate meridian's
 reduced length interval contains zero.
 
+### Endpoint error
+
+Fix the start and a shortest route to the target. Write $\ell$ for
+the length divided by $a$, $\alpha$ for the initial bearing and
+$C(\alpha)$ for the last minimising length in that direction, also
+divided by $a$. A rounded pair $(aq,\hat\alpha)$ must describe a shortest
+route to a single point within the linear limit of the target.
+Coincidences and ties at the supplied coordinates are resolved first.
+
+Let $\eta$ bound $|\hat\alpha-\alpha|$ in radians on a common unwrapped
+branch. Include conversion and rounding in degrees before mapping a
+full turn to zero. Require $\eta<1$. The
+[endpoint test](../src/numeric/mod.rs) uses the upper bound
+
+```math
+a\operatorname{hypot}\bigl(q-\ell,\; \max(q,\ell)\eta\bigr).
+```
+
+**Displacement.** Interpolate length and direction linearly between
+the two pairs. The radial velocity has unit scale and is orthogonal
+to the angular velocity by [Gauss' lemma](https://people.math.ethz.ch/~lang/RG.pdf#page=16).
+The angular scale at radius $t$ is the absolute reduced length $|m(t)|$
+in units of $a$. The [Jacobi equation, Karney (2013), equation (27)](https://arxiv.org/pdf/1109.4448#page=4)
+gives $m''=-Km$, $m(0)=0$, $m'(0)=1$, where
+$0<K=1/(MN)<1.1$ by the [curvature bounds](#metric-and-curvature).
+
+Any shortest route has length at most $\pi\max(1,c)<3.21$ by applying
+the axial scaling to a great-circle arc. On this whole interval
+$|m(t)|\le t$, even if an intermediate route passes a conjugate point.
+Until the first positive zero $z$, concavity gives $m(t)\le t$ and
+integration twice gives $m(t)\ge t-1.1t^3/6$. Thus $z>2.33$.
+Restarting at $z$ with unit derivative excludes another zero before
+$4.66$. After $z$, concavity of $-m$ and integration up to $z$ give
+
+```math
+|m(t)|\le |m'(z)|(t-z)
+\le \frac{1.1}{2}z^2(t-z)
+\le \frac{1.1}{2}\frac{4t^3}{27}<t
+\qquad (z<t\le3.21).
+```
+
+Integrating the speed of the interpolated endpoint gives the stated
+finite bound. No first-order approximation to the displacement is needed.
+
+**Rounding.** Subtract the proposed bearing from the degree enclosure
+at working precision. Project the absolute error upwards to binary64.
+The next binary64 number above the stored quotient $\pi/180$ exceeds
+the exact ratio. An upward product therefore bounds $\eta$. Round the
+transverse component upwards using an upper bound on the length.
+For binary64 and a scaled allowance in $[10^{-150},10^{150}]$, round
+the squared components and the sum upwards and the squared allowance
+downwards. This range keeps the squared allowance normal and finite.
+Other cases use the rescaled interval norm.
+
+**Keeping the route shortest.** The [injectivity radius](#validating-and-excluding-short-edges)
+exceeds $2.9$. A second bound, proved below, is
+$|C(\hat\alpha)-C(\alpha)|\le0.2\eta$.
+
+- For a bearing alone take $q=\min(\ell,C(\hat\alpha))$. Below
+  $\ell=2.9$ the radius stays fixed. Otherwise $\ell-q\le0.2\eta$,
+  so $1.01a\ell\eta$ bounds the displacement. No output length needs
+  to be representable.
+- For a joint result use the actual rounded distance divided by $a$.
+  Below $2.89$ the route minimises in every direction. The gap to
+  $2.9$ covers rounding in this comparison. Otherwise cap the distance
+  at a lower bound for $a(\ell-0.2\eta)$, rounding down and checking
+  again after scaling. Since $\ell\le C(\alpha)$, the corrected
+  $q$ cannot exceed $C(\hat\alpha)$. Test the displacement with this
+  final distance.
+- For distance alone set $\eta=0$ and use any minimising direction,
+  including at a tie. The displacement bound reduces to the absolute
+  distance error.
+
+**Change in cut distance.** At a pole rotational symmetry gives a
+constant cut distance. Elsewhere put $z=\sin\beta_1$, $b_1=\cos\beta_1$,
+$E=e^2$ and measure auxiliary arc $t$ from the start. Define
+
+```math
+\begin{aligned}
+Z(v)&=z\cos v+b_1\cos\alpha\sin v, &
+P(t,\alpha)&=\int_0^t w(Z(v))\,dv,\\
+x(t)&=b_1\cos t-z\cos\alpha\sin t, &
+w(Z)&=\sqrt{c^2+E Z^2}.
+\end{aligned}
+```
+
+For nonmeridional directions the [inverse branch argument](#why-the-inverse-root-is-shortest)
+makes every arc before the first limiting event uniquely shortest.
+On oblate bodies and spheres the cut is at $t=\pi$. On a prolate
+body the opposite meridian occurs first. To bound the motion of
+this crossing, put
+
+```math
+G=\int_0^t\frac{|E|}{1+w(Z(v))}\,dv,\qquad
+D=b_1\sin\alpha\,G,\qquad
+H=\sin t\cos D+x(t)b_1G\operatorname{sinc}D.
+```
+
+The [longitude drift](#one-set-of-integrals-for-spheroids) rotates
+the equatorial projection $(x(t),\sin\alpha\sin t)$ by $D$.
+The second component becomes $\sin\alpha\,H$, with
+$\operatorname{sinc}D=\sin D/D$ extended continuously at zero.
+Since $w\ge1$, $|E|<0.0405$ and $|Z|,|Z_\alpha|\le1$,
+
+```math
+0<G\le0.02025t<0.064,\quad
+|G_t|\le0.02025,\quad |G_\alpha|\le\pi(0.0405)^2/4<0.0013
+\qquad (0<t\le\pi).
+```
+
+Thus $|D|<0.064$, $|D_t|\le0.02025$, $|D_\alpha|<0.066$ and
+$\cos D>0.9979$. Integrating $\cos(vD)$ for $0\le v\le1$ gives
+$|\operatorname{sinc}D|\le1$ and $|\operatorname{sinc}'D|\le |D|/3<0.022$.
+Up to $\pi-0.1$, $\sin t/t>0.032$ gives $H>0$. At $\pi$,
+$H=-b_1^2G\operatorname{sinc}D<0$. Throughout the last $0.1$ radians,
+$|x|,|x_t|\le1$ and $|x_\alpha|\le0.1$. Differentiating gives
+
+```math
+\begin{aligned}
+H_t &\le -0.995\cdot0.9979+0.1\cdot0.064\cdot0.02025
+       +0.064+0.02025+0.064\cdot0.022\cdot0.02025<-0.9,\\
+|H_\alpha| &\le 0.1\cdot0.064\cdot0.066+0.1\cdot0.064
+          +0.0013+0.064\cdot0.022\cdot0.066<0.009.
+\end{aligned}
+```
+
+The crossing is unique and $|dt_{\rm cut}/d\alpha|<0.01$.
+For either sign of flattening, $|P_t|\le1.021$ and
+$|P_\alpha|\le 2\cdot0.0405/0.979<0.083$ since
+$|Z_\alpha(v)|\le\sin v$ on $[0,\pi]$. Hence
+$C(\alpha)=P(t_{\rm cut},\alpha)$ has $|C'|<0.094$ away from
+meridians. [Continuity of cut distance, Lang, Proposition 6.5(1)](https://people.math.ethz.ch/~lang/RG.pdf#page=84)
+extends the bound across the meridians. The implementation uses
+the looser coefficient $0.2$.
+
 ### Distance near a tie
 
 Write $d(P,Q)$ for the shortest distance. Applying the triangle
@@ -902,9 +1044,8 @@ fixed-point retries always use the general test.
 ## Polynomial point queries
 
 The [polynomial solver](../src/geodesic/polynomial.rs) works in units of
-$a$. Only measurements with explicit limits on all requested outputs
-use this calculation. Each failing check leaves the original inputs
-available to the other solvers.
+$a$. The linear limit selects eligible measurements. Each failing check
+leaves the original inputs available to the other solvers.
 
 ### Short polynomials in squared height
 
@@ -1094,9 +1235,10 @@ the proposal by $60(|\widehat{V\times A}|+\tau+R)/S_-$ degrees.
 Check the final rounded angle on the same branch before mapping a
 full turn to zero.
 
-A joint solve retains each passing result while refining the other.
-Both checks refer to the same unique exact solution. Failure to
-certify the pair returns both original inputs to the existing solvers.
+A bearing alone needs a length upper bound for the
+[endpoint test](#endpoint-error). A joint solve checks the rounded
+distance and bearing from the same trial together. If the pair fails,
+refine both estimates or return the original inputs to the other solvers.
 
 ### Binary64 allowances for the polynomials
 
@@ -1282,7 +1424,7 @@ underflow allowance of the ball arithmetic.
 
 ## Short arcs for point queries
 
-Explicit distance and bearing limits can permit a
+The linear limit can permit a
 [Cartesian chord](#cartesian-chords) before any integration.
 For short arcs, bounding a small correction can be more accurate than
 enclosing a large leading term repeatedly. Both the inverse and direct
@@ -1316,7 +1458,7 @@ k = I_3'-1 = -\frac{c d}{1+cD} = -\frac{m d}{1+m d}.
 
 For $\theta \le 0.17$, [Gauss–Legendre quadrature](../src/geodesic/local/quadrature.rs)
 integrates the two corrections $d, k$ for the inverse and for
-[walks with binary64 centres](#explicit-limits-on-short-point-queries).
+[walks with binary64 centres](#linear-limits-on-short-point-queries).
 Add one to each mean and multiply by $\theta$.
 [Compensated walks](#normalised-walks) first divide each integrand by the
 corresponding initial value. Spheres need neither correction.
@@ -1805,12 +1947,12 @@ enclosures before computing the destination. The initial Clairaut
 constant applies to the full drift. No rounded midpoint enters the solve.
 
 For a destination across a pole, measure longitude from
-the opposite meridian. Wrap before rounding. For the default local
-shortcut, require both ends of each coordinate enclosure to round to the
+the opposite meridian. Wrap before rounding. For local buffer
+construction, require both ends of each coordinate enclosure to round to the
 same binary64 value. This protects small offsets from Greenwich that could
 otherwise vanish in an addition of 180° or 360°.
-With a [position goal](#requested-accuracy-for-measurements)
-test the rounded endpoint against the full coordinate enclosures.
+For public walks, [test the rounded endpoint](#requested-accuracy-for-measurements)
+against the full coordinate enclosures.
 
 ### Cartesian chords
 
@@ -2032,14 +2174,14 @@ The norm and square errors give a relative change below 0.001 in
 the cubic factor. An absolute $0.2\mu$ error in $\nu$ costs below
 $\mu$ degrees, even on a nearly spherical body. The extra margins
 cover rounding the bound. Widen the proposed degrees on the same
-unwrapped branch and check the final bearing modulo a full turn.
+unwrapped branch. Apply the [endpoint test](#endpoint-error) with
+the chord length enclosure, including the distance correction.
 A failed check leaves the original inputs for the short-arc solver.
 
-### Explicit limits on short point queries
+### Linear limits on short point queries
 
 The [short integral solver](../src/geodesic/local.rs) can try
-[binary64 centres](#arithmetic-and-angles) for an explicit distance
-or position limit. Compare the scaled limit against $10^{-11}$
+[binary64 centres](#arithmetic-and-angles) for distance and walk queries. Compare the scaled limit against $10^{-11}$
 times the radius mantissa. This screen
 only selects a calculation. Distance still requires the same [root, branch
 and length bounds](#accepting-an-inverse-solution). For joint requests
@@ -2099,7 +2241,7 @@ Enclose $\sum_i L_i/a$ across all edges, including closing edges of rings.
 This postpones scaling and output rounding until the end. An edge too
 small to represent individually can still contribute to the total.
 
-For an explicit limit $b$ and $n$ edges, use $b/(an)$ to screen
+For linear limit $b$ and $n$ edges, use $b/(an)$ to screen
 [Cartesian chords](#cartesian-chords). This estimate may round either
 way. Only the [scaled output test](#requested-accuracy-for-measurements)
 accepts a total. Each chord supplies an interval in units of $a$.

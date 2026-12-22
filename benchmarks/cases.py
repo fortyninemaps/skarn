@@ -25,6 +25,8 @@ class Case:
     # An earlier native solver can exhaust its budget on an input that
     # the current implementation must resolve to the reference value.
     previous_error: str | None = None
+    # Convert heading differences to displacement in standalone bearing checks.
+    reference_distance: float | None = None
 
     @property
     def key(self):
@@ -89,7 +91,7 @@ def primary(scale, name, pair, distance, bearing, perimeter, area, ring, other,
 
     start, end = pair
     yield case("distance", pair, expected=distance)
-    yield case("bearing", pair, expected=bearing)
+    yield Case(scale, name, "bearing", pair, expected=bearing, reference_distance=distance)
     yield case("inverse", pair, expected=(distance, bearing))
     yield case("walk", (start,), params=(bearing, distance), expected=end)
     yield case("length", (start, end, start), expected=2 * distance)

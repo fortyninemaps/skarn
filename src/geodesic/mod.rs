@@ -13,10 +13,10 @@ pub(crate) mod topology;
 
 use crate::numeric::{
     self, Attempt, Budget, Double, Endpoint, Failure, Fixed, Interval as I, Scale, Series,
-    rounded_angle, rounded_bearing,
+    rounded_angle,
 };
 use crate::segment::Track;
-use crate::{Degrees, Error, Measurements, Metres, Point, Spheroid};
+use crate::{Error, LinearError, Measurements, Point, Spheroid};
 pub(crate) use area::Anchor;
 use inverse::Shortest;
 pub(crate) use local::area::ShortArea;
@@ -177,31 +177,34 @@ impl<T: Endpoint> Inverse<T> {
         }
     }
 
-    fn distance(&self, scale: Scale, limit: Option<Metres>) -> Attempt<f64> {
+    fn distance(&self, scale: Scale, limit: LinearError) -> Attempt<f64> {
         match self {
             Self::Coincident => Ok(0.),
-            Self::Multiple { length } | Self::Unique { length, .. } => scale.length(length, limit),
+            Self::Multiple { length } | Self::Unique { length, .. } => {
+                scale.distance(length, limit)
+            }
         }
     }
 
-    fn bearing(&self, limit: Option<Degrees>) -> Attempt<f64> {
+    fn direction(&self) -> Attempt<(&I<T>, I<T>)> {
         match self {
-            Self::Coincident => Ok(0.),
+            Self::Coincident => unreachable!("coincidence resolved before a directed solve"),
             Self::Multiple { .. } => Err(Failure::Error(Error::AmbiguousGeodesic)),
-            Self::Unique { initial, .. } => {
-                // Include rounding from the wrap in the final accuracy check.
+            Self::Unique {
+                initial, length, ..
+            } => {
                 let mut angle = initial.degrees(Series::Compensated)?;
                 if angle.midpoint() < 0. {
                     angle = angle.add(&I::from(360.));
                 }
-                rounded_bearing(&angle, limit)
+                Ok((length, angle))
             }
         }
     }
 }
 
 impl Shortest {
-    fn estimate_distance(&self, models: &Models, scale: Scale, limit: Metres) -> Option<f64> {
+    fn estimate_distance(&self, models: &Models, scale: Scale, limit: LinearError) -> Option<f64> {
         self.chord_distance(models.flattening(), scale, limit)
             .or_else(|| models.polynomial.distance(self, scale, limit))
     }
@@ -245,13 +248,9 @@ impl Shortest {
     }
 }
 
-struct Distance(Shortest, Option<Metres>);
-struct Bearing(Shortest, Option<Degrees>);
-struct DistanceAndBearing {
-    path: Shortest,
-    linear_error: Option<Metres>,
-    bearing_error: Option<Degrees>,
-}
+struct Distance(Shortest, LinearError);
+struct Bearing(Shortest, LinearError);
+struct DistanceAndBearing(Shortest, LinearError);
 struct Edge(Shortest);
 
 impl Distance {
@@ -329,7 +328,7 @@ impl Problem for Distance {
     type Output = f64;
 
     fn estimate(&self, models: &Models, scale: Scale) -> Option<Self::Output> {
-        self.0.estimate_distance(models, scale, self.1?)
+        self.0.estimate_distance(models, scale, self.1)
     }
 
     fn local(&self, f: f64, scale: Scale) -> Option<Self::Output> {
@@ -342,7 +341,7 @@ impl Problem for Distance {
 
     fn evaluate<T: Endpoint>(&self, model: &Model<T>, scale: Scale) -> Attempt<f64> {
         if let Some(arc) = self.symmetric_arc(model) {
-            match scale.length(&arc, self.1) {
+            match scale.distance(&arc, self.1) {
                 Err(Failure::Retry(_)) => {}
                 result => return result,
             }
@@ -360,7 +359,7 @@ impl Problem for Distance {
                 match route {
                     Inverse::Coincident => Err(Failure::Retry("distance near coincidence")),
                     Inverse::Multiple { length } | Inverse::Unique { length, .. } => {
-                        scale.length(&length.widen(&shift), self.1)
+                        scale.distance(&length.widen(&shift), self.1)
                     }
                 }
             }
@@ -373,25 +372,26 @@ impl Problem for Bearing {
     const NAME: &'static str = "geodesic bearing";
     type Output = f64;
 
-    fn estimate(&self, models: &Models, _scale: Scale) -> Option<Self::Output> {
-        let limit = self.1?;
+    fn estimate(&self, models: &Models, scale: Scale) -> Option<Self::Output> {
         self.0
-            .chord_bearing(models.flattening(), limit)
-            .or_else(|| models.polynomial.bearing(&self.0, limit))
+            .chord_bearing(models.flattening(), scale, self.1)
+            .or_else(|| models.polynomial.bearing(&self.0, scale, self.1))
     }
 
-    fn local(&self, f: f64, _scale: Scale) -> Option<Self::Output> {
-        self.0.local(f)?.bearing(self.1)
+    fn local(&self, f: f64, scale: Scale) -> Option<Self::Output> {
+        self.0.local(f)?.bearing(scale, self.1)
     }
 
-    fn continental(&self, model: &Model<f64>, _scale: Scale) -> Option<Self::Output> {
-        self.0.continental_inverse(model)?.bearing(self.1)
+    fn continental(&self, model: &Model<f64>, scale: Scale) -> Option<Self::Output> {
+        self.0.continental_inverse(model)?.bearing(scale, self.1)
     }
 
-    fn evaluate<T: Endpoint>(&self, model: &Model<T>, _: Scale) -> Attempt<f64> {
-        self.0
-            .directed(model, Series::Compensated, Error::AmbiguousGeodesic)?
-            .bearing(self.1)
+    fn evaluate<T: Endpoint>(&self, model: &Model<T>, scale: Scale) -> Attempt<f64> {
+        let route = self
+            .0
+            .directed(model, Series::Compensated, Error::AmbiguousGeodesic)?;
+        let (length, angle) = route.direction()?;
+        scale.bearing(length, &angle, self.1)
     }
 }
 
@@ -400,39 +400,25 @@ impl Problem for DistanceAndBearing {
     type Output = (f64, f64);
 
     fn estimate(&self, models: &Models, scale: Scale) -> Option<Self::Output> {
-        let (linear, angular) = (self.linear_error?, self.bearing_error?);
-        self.path
-            .chord_inverse(models.flattening(), scale, linear, angular)
-            .or_else(|| {
-                models
-                    .polynomial
-                    .inverse(&self.path, scale, linear, angular)
-            })
+        self.0
+            .chord_inverse(models.flattening(), scale, self.1)
+            .or_else(|| models.polynomial.inverse(&self.0, scale, self.1))
     }
 
     fn local(&self, f: f64, scale: Scale) -> Option<Self::Output> {
-        self.result(self.path.local(f)?, scale)
+        self.0.local(f)?.inverse(scale, self.1)
     }
 
     fn continental(&self, model: &Model<f64>, scale: Scale) -> Option<Self::Output> {
-        self.result(self.path.continental_inverse(model)?, scale)
+        self.0.continental_inverse(model)?.inverse(scale, self.1)
     }
 
     fn evaluate<T: Endpoint>(&self, model: &Model<T>, scale: Scale) -> Attempt<Self::Output> {
         let route = self
-            .path
+            .0
             .directed(model, Series::Compensated, Error::AmbiguousGeodesic)?;
-        let bearing = route.bearing(self.bearing_error)?;
-        Ok((route.distance(scale, self.linear_error)?, bearing))
-    }
-}
-
-impl DistanceAndBearing {
-    fn result(&self, solution: local::Solution, scale: Scale) -> Option<(f64, f64)> {
-        Some((
-            solution.length(scale, self.linear_error)?,
-            solution.bearing(self.bearing_error)?,
-        ))
+        let (length, angle) = route.direction()?;
+        scale.inverse(length, &angle, self.1)
     }
 }
 
@@ -538,25 +524,23 @@ impl Measurements<'_> {
         })
     }
 
-    /// Initial bearing in degrees, with the same tie rules as [`Spheroid::bearing`].
+    /// Initial bearing in degrees for a shortest route to a point within
+    /// the linear limit of `end`. The tie rules of [`Spheroid::bearing`] apply.
     pub fn bearing(&self, start: Point, end: Point) -> Result<f64, Error> {
         Shortest::distinct(start, end).map_or(Ok(0.), |path| {
-            self.spheroid.solve(Bearing(path, self.bearing_error))
+            self.spheroid.solve(Bearing(path, self.linear_error))
         })
     }
 
-    /// Solve once, checking the distance and initial bearing independently.
+    /// Bound the endpoint displacement of the rounded distance and bearing together.
     pub fn inverse(&self, start: Point, end: Point) -> Result<(f64, f64), Error> {
         Shortest::distinct(start, end).map_or(Ok((0., 0.)), |path| {
-            self.spheroid.solve(DistanceAndBearing {
-                path,
-                linear_error: self.linear_error,
-                bearing_error: self.bearing_error,
-            })
+            self.spheroid
+                .solve(DistanceAndBearing(path, self.linear_error))
         })
     }
 
-    /// Follow a geodesic as in [`Spheroid::walk`]. The position limit applies
+    /// Follow a geodesic as in [`Spheroid::walk`]. The linear limit applies
     /// to the endpoint of this walk with the supplied bearing and distance.
     pub fn walk(&self, start: Point, bearing: f64, distance: f64) -> Result<Point, Error> {
         if !bearing.is_finite() {
@@ -569,7 +553,7 @@ impl Measurements<'_> {
             return Ok(start);
         }
         let s = self.spheroid;
-        if let Some(point) = s.short_walk(start, bearing, distance, self.position_error) {
+        if let Some(point) = s.short_walk(start, bearing, distance, self.linear_error) {
             #[cfg(feature = "bench-counters")]
             {
                 crate::bench_counters::attempt::<f64>(false);
@@ -577,32 +561,31 @@ impl Measurements<'_> {
             }
             return Ok(point);
         }
-        if let Some(limit) = self.position_error {
-            let radius = s.equatorial_radius();
-            if let Some(point) =
-                s.0.models
-                    .polynomial
-                    .walk(start, bearing, distance / radius, limit.get() / radius)
-            {
-                #[cfg(feature = "bench-counters")]
-                crate::bench_counters::attempt::<f64>(false);
-                return Ok(point);
-            }
-        }
-        if let Some(point) = s.local_walk(start, bearing, distance, self.position_error) {
-            #[cfg(feature = "bench-counters")]
-            {
-                crate::bench_counters::attempt::<f64>(false);
-                crate::bench_counters::local();
-            }
-            return Ok(point);
-        }
-        if let Some(point) = s.continental_walk(start, bearing, distance, self.position_error) {
+        let radius = s.equatorial_radius();
+        if let Some(point) = s.0.models.polynomial.walk(
+            start,
+            bearing,
+            distance / radius,
+            self.linear_error.arc_budget(radius),
+        ) {
             #[cfg(feature = "bench-counters")]
             crate::bench_counters::attempt::<f64>(false);
             return Ok(point);
         }
-        let output = PositionOnly(self.position_error);
+        if let Some(point) = s.local_walk(start, bearing, distance, Some(self.linear_error)) {
+            #[cfg(feature = "bench-counters")]
+            {
+                crate::bench_counters::attempt::<f64>(false);
+                crate::bench_counters::local();
+            }
+            return Ok(point);
+        }
+        if let Some(point) = s.continental_walk(start, bearing, distance, self.linear_error) {
+            #[cfg(feature = "bench-counters")]
+            crate::bench_counters::attempt::<f64>(false);
+            return Ok(point);
+        }
+        let output = PositionOnly(self.linear_error);
         let series = Series::Compensated;
         if let Some(sphere) = s.spherical() {
             return sphere.direct(start, bearing, distance, output, series);
@@ -655,7 +638,7 @@ impl WalkOutput for WithHeading {
     }
 }
 
-struct PositionOnly(Option<Metres>);
+struct PositionOnly(LinearError);
 
 impl WalkOutput for PositionOnly {
     type Output = Point;
@@ -667,10 +650,7 @@ impl WalkOutput for PositionOnly {
         lat: I<T>,
         _: impl FnOnce() -> Attempt<I<T>>,
     ) -> Attempt<Point> {
-        match self.0 {
-            Some(limit) => scale.position(&lon, &lat, limit),
-            None => rounded_point(&lon, &lat),
-        }
+        scale.position(&lon, &lat, self.0)
     }
 }
 
@@ -688,10 +668,11 @@ mod tests {
             start: Point::new(0., 0.).unwrap(),
             end: Point::new(10.5, 2_f64.powi(-44)).unwrap(),
         };
-        let query = Distance(path, None);
+        let limit = LinearError::Absolute(crate::Metres::new(4e-9).unwrap());
+        let query = Distance(path, limit);
         let projected = query.symmetric_arc(model).unwrap();
         assert!(matches!(
-            scale.length(&projected, None),
+            scale.distance(&projected, limit),
             Err(Failure::Retry(_))
         ));
         assert!(query.evaluate(model, scale).is_ok());

@@ -73,7 +73,10 @@ fn tiny_spherical_arcs_resolve_in_both_directions() {
     let a = p(0., 0.);
     let east = p(1e-198, 0.);
     let s = Spheroid::sphere(1e200).unwrap();
-    assert_eq!(s.walk(a, 90., 1.745_329_251_994_329_5), Ok(east));
+    let m = s
+        .measurements()
+        .with_linear_error(skarn::Metres::new(5e-15).unwrap());
+    assert_eq!(m.walk(a, 90., 1.745_329_251_994_329_5), Ok(east));
 
     // atan2(|p × q|, p · q) and the two local azimuths evaluated at
     // 2048 bits on the stored inputs. Leave room for rounding these

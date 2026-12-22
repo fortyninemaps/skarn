@@ -416,7 +416,7 @@ impl Spheroid {
     }
 
     /// Total length of all closed boundaries in the unit of the equatorial radius.
-    /// The 16ε relative error bound applies to the sum including all holes.
+    /// The default linear limit applies to the sum including all holes.
     pub fn perimeter<'a>(&self, surface: impl Into<Surface<'a>>) -> Result<f64, Error> {
         self.measurements().perimeter(surface)
     }

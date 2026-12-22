@@ -54,6 +54,8 @@ def build(side, tmp, native):
     ]
     if side == "legacy":
         rustc += ["--cfg", "legacy"]
+    if side == "current":
+        rustc += ["--cfg", "linear_limits"]
 
     def run(*cmd):
         subprocess.run(cmd, cwd=source, env=env, check=True)
@@ -77,7 +79,7 @@ def build(side, tmp, native):
     return {
         "rust": ([base / "timer"], env),
         "python": ([sys.executable, "-S", HERE / "python_worker.py"],
-                   dict(env, PYTHONPATH=str(wheel))),
+                   dict(env, PYTHONPATH=str(wheel), SKARN_BENCH_SIDE=side)),
         "probe": ([base / "probe"], env),
     }
 

@@ -132,9 +132,8 @@ from the distance calculation but retains the accumulated longitude drift. A ful
 turn on the auxiliary sphere can finish at a different longitude on the
 spheroid.
 
-`walk` checks longitude and latitude separately by default. An explicit
-position limit applies to the distance from the exact endpoint to the
-returned point. Neither check requires the final bearing. Internal
+`walk` checks the surface distance from the exact endpoint to the
+returned point. This check requires no final bearing. Internal
 calculations that follow a geodesic past a point also compute the
 bearing at that point.
 
@@ -218,9 +217,9 @@ the argument for both signs of flattening.
 
 ## Polynomial point queries
 
-An explicit limit on each requested output can permit a shorter
-calculation. Skarn first tries [coordinate increments or a Cartesian
-chord](#short-arcs-and-path-lengths) where applicable. The next
+The linear limit can permit a shorter calculation. Skarn first tries
+[coordinate increments or a Cartesian chord](#short-arcs-and-path-lengths)
+where applicable. The next
 option is to integrate [two short polynomials](../src/geodesic/polynomial.rs)
 along the great circle. One gives distance, the other the longitude
 correction. Both use the same powers of height on the auxiliary sphere.
@@ -241,13 +240,15 @@ of the longitude mismatch. The direction can remain sensitive to a
 much smaller mismatch, especially near opposite points.
 
 - `distance` can finish without computing an angle in degrees.
-- `bearing` checks the direction independently of the distance limit.
-- `inverse` keeps each passing result and refines the remaining one
-  using the same sequence of trials.
+- `bearing` uses the route length to bound the displacement caused
+  by angular uncertainty. The length only needs an upper bound.
+- `inverse` checks the rounded distance and direction from one trial
+  against a [shared endpoint limit](precision.md#bearing-and-inverse-accuracy).
+  A failed check refines both estimates.
 
 If the [error or uniqueness checks](math.md#polynomial-point-queries)
-fail, the other solvers start from the original inputs. Default
-accuracy and geometry construction retain the existing calculations.
+fail, the other solvers start from the original inputs. Geometric
+constructions retain separate coordinate and topology checks.
 
 ## Continental point queries
 
@@ -271,7 +272,7 @@ lengths retain their separate checks.
 
 ## Short arcs and path lengths
 
-With an explicit error limit, Skarn can measure a short arc using the
+Skarn can measure a short arc using the
 [Cartesian chord](../src/geodesic/chord.rs), the straight line through
 the spheroid joining the two positions. The surface distance exceeds
 the chord length. Skarn adds a correction proportional to the cube of
@@ -281,11 +282,11 @@ projects the result onto the local east and north directions.
 
 The [error bounds](math.md#cartesian-chords) depend on the length,
 the shape of the spheroid and the requested output. A 1 mm limit on
-WGS84 can permit a distance of about 110 km. A bearing limit of
-$10^{-5}$ degrees can permit about 319 km. Very short bearings can
-require a more accurate calculation because subtracting nearly equal
-coordinates loses significant digits. For `inverse`, both limits must
-be explicit and both checks must pass.
+WGS84 can permit a distance of about 110 km. The bearing alone
+can sometimes pass over a longer arc. The [shared endpoint
+check](math.md#endpoint-error) uses a length enclosure to convert
+angular uncertainty to displacement. Very short arcs still need a
+well-resolved direction after subtracting nearly equal coordinates.
 
 If the chord and [polynomial](#polynomial-point-queries) calculations
 are unavailable or inconclusive, Skarn can still use the
@@ -326,14 +327,14 @@ The second step continues on the same
 auxiliary great circle. Skarn carries the uncertainty in the midpoint
 through the calculation and rounds the coordinates only at the destination.
 
-An explicit distance or endpoint limit can permit a [cheaper first
-pass](math.md#explicit-limits-on-short-point-queries). Skarn uses a single
+The linear limit can permit a [cheaper first
+pass](math.md#linear-limits-on-short-point-queries). Skarn uses a single
 binary64 value for each centre, carries the rounding error in a radius
 and samples each integral at up to three points. For a walk, the distance
 mismatch bounds corrections to both the arc angle and the longitude
 drift. If the final bound exceeds the limit, Skarn retries with compensated
-arithmetic. A request for both distance and bearing keeps the independent
-accuracy checks for both results.
+arithmetic. A joint request uses the same endpoint check as the
+other inverse solvers.
 
 `length` uses consecutive pairs of vertices. `perimeter` validates the
 boundaries first and includes every closing edge and the rims of holes.

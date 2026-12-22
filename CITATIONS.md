@@ -22,6 +22,9 @@ and [author's addenda](https://geographiclib.sourceforge.io/geod-addenda.html).
   I₃ to bound the arc and longitude drift of a walk.
   [Two-step walks](src/geodesic/local/quadrature.rs) advance height and
   slope in the same auxiliary frame and add the two sets of integrals.
+- Equation (27) gives the Jacobi equation for the
+  [endpoint error bound](docs/math.md#endpoint-error) used to check
+  [rounded bearings and inverse results](src/numeric/mod.rs).
 - Equations (15)–(21) supply the sixth-order distance series and its
   reversion for the [initial arc estimate](src/geodesic/line.rs).
   The bounded power moments independently check the distance residual.
@@ -58,6 +61,11 @@ guarantees a shortest path on a compact connected spheroid.
 [Theorem 3.16](https://people.math.ethz.ch/~lang/RG.pdf#page=45) excludes
 a conjugate point strictly inside a shortest path. The [inverse branch
 argument](docs/math.md#why-the-inverse-root-is-shortest) uses both results.
+[Proposition 1.20](https://people.math.ethz.ch/~lang/RG.pdf#page=16)
+gives radial and transverse orthogonality and
+[Proposition 6.5(1)](https://people.math.ethz.ch/~lang/RG.pdf#page=84)
+gives continuity of the cut distance for the
+[inverse endpoint test](docs/math.md#endpoint-error).
 
 ## Directed area
 

@@ -1,5 +1,5 @@
 //! Explicit error limits on regional and longer geodesics.
-use skarn::{Degrees, Error, LineString, Measurements, Metres, Point, Spheroid};
+use skarn::{Error, LineString, Measurements, Metres, Point, Spheroid};
 
 const A: f64 = 6_378_137.;
 const F: f64 = 1. / 298.257223563;
@@ -8,12 +8,9 @@ fn p(x: f64, y: f64) -> Point {
     Point::new(x, y).unwrap()
 }
 
-fn goals(s: &Spheroid, linear: f64, angular: f64) -> Measurements<'_> {
+fn goals(s: &Spheroid, linear: f64) -> Measurements<'_> {
     let limit = Metres::new(linear).unwrap();
-    s.measurements()
-        .with_linear_error(limit)
-        .with_position_error(limit)
-        .with_bearing_error(Degrees::new(angular).unwrap())
+    s.measurements().with_linear_error(limit)
 }
 
 fn gap(a: f64, b: f64) -> f64 {
@@ -44,8 +41,8 @@ fn inverse_on_both_sides_of_the_degree_and_tangent_cutoffs() {
     for (f, a, b, length, initial) in cases {
         let s = Spheroid::new(A, f).unwrap();
         let line = LineString::new([a, b]).unwrap();
-        for (linear, angular) in [(0.001, 1e-5), (0.0001, 1.), (1., 1e-9), (1e-7, 1e-12)] {
-            let m = goals(&s, linear, angular);
+        for linear in [0.001, 0.0001, 1., 1e-7] {
+            let m = goals(&s, linear);
             let (d, az) = m.inverse(a, b).unwrap();
             for value in [
                 d,
@@ -55,9 +52,13 @@ fn inverse_on_both_sides_of_the_degree_and_tangent_cutoffs() {
             ] {
                 assert!((value - length).abs() <= linear, "{a:?} {b:?} {value}");
             }
+            assert!((d - length).hypot(length * gap(az, initial).to_radians()) <= linear);
             for value in [az, m.bearing(a, b).unwrap()] {
                 assert!((0. ..360.).contains(&value));
-                assert!(gap(value, initial) <= angular, "{a:?} {b:?} {value}");
+                assert!(
+                    length * gap(value, initial).to_radians() <= linear,
+                    "{a:?} {b:?} {value}"
+                );
             }
         }
     }
@@ -80,7 +81,7 @@ fn walk_checks_include_wrap_polar_displacement_and_complete_turns() {
     for (f, start, az, length, end) in cases {
         let s = Spheroid::new(A, f).unwrap();
         for cap in [0.001, 1e-7] {
-            let actual = goals(&s, cap, 1e-5).walk(start, az, length).unwrap();
+            let actual = goals(&s, cap).walk(start, az, length).unwrap();
             let dx = gap(actual.longitude(), end.longitude());
             let dy = (actual.latitude() - end.latitude()).abs();
             // A meridian and parallel, including reference rounding.
@@ -96,18 +97,18 @@ fn goals_scale_with_radius_and_an_unrepresentable_length_still_has_a_bearing() {
     for radius in [f64::MIN_POSITIVE, 1., A, 2.8e307] {
         let s = Spheroid::sphere(radius).unwrap();
         let cap = radius * (0.001 / A);
-        let m = goals(&s, cap, 1e-5);
+        let m = goals(&s, cap);
         let (d, az) = m.inverse(a, b).unwrap();
         let length = radius * std::f64::consts::FRAC_PI_2;
         assert!((d - length).abs() < cap);
-        assert!((az - 45.).abs() < 1e-5);
+        assert!((az - 45.).to_radians().abs() * length < cap);
         let q = m.walk(a, 45., length).unwrap();
         let angle = gap(q.longitude(), b.longitude()) + (q.latitude() - b.latitude()).abs();
         assert!(angle.to_radians() < cap / radius);
     }
     let unit = f64::from_bits(1);
     let s = Spheroid::sphere(unit).unwrap();
-    let m = goals(&s, unit, 1e-5);
+    let m = goals(&s, unit);
     let (a, b) = (p(0., 0.), p(15., 0.));
     assert_eq!(m.distance(a, b), Err(Error::LengthOverflow));
     assert_eq!(m.inverse(a, b), Err(Error::LengthOverflow));
@@ -123,7 +124,7 @@ fn a_relaxed_direction_still_requires_one_shortest_route() {
         (0., p(180., -20.)),
     ] {
         let s = Spheroid::new(A, f).unwrap();
-        let m = goals(&s, 1e6, 360.);
+        let m = goals(&s, 1e6);
         assert!(m.distance(a, b).is_ok());
         assert_eq!(m.bearing(a, b), Err(Error::AmbiguousGeodesic));
         assert_eq!(m.inverse(a, b), Err(Error::AmbiguousGeodesic));
@@ -134,46 +135,32 @@ fn a_relaxed_direction_still_requires_one_shortest_route() {
 
 #[cfg(feature = "bench-counters")]
 #[test]
-fn either_output_can_finish_first_and_a_joint_solve_keeps_that_result() {
+fn scalar_distance_can_finish_before_the_joint_result() {
     use skarn::bench_counters::take_polynomial;
     let s = Spheroid::wgs84();
-    for (a, b, m, nd, nb) in [
-        (p(-123., 49.), p(-73., 40.), goals(&s, 0.001, 1e-5), 1, 2),
-        (p(179.95, 62.), p(-151., -3.), goals(&s, 0.0001, 1.), 2, 1),
-    ] {
-        take_polynomial();
-        let d = m.distance(a, b).unwrap();
-        assert_eq!(take_polynomial(), [1, nd]);
-        let az = m.bearing(a, b).unwrap();
-        assert_eq!(take_polynomial(), [1, nb]);
-        assert_eq!(m.inverse(a, b), Ok((d, az)));
-        assert_eq!(take_polynomial(), [1, nd.max(nb)]);
-        m.walk(a, az, d).unwrap();
-        assert_eq!(take_polynomial(), [1, 1]);
-    }
+    let (a, b) = (p(-123., 49.), p(-73., 40.));
+    take_polynomial();
+    s.distance(a, b).unwrap();
+    assert_eq!(take_polynomial(), [1, 1]);
+    s.bearing(a, b).unwrap();
+    assert_eq!(take_polynomial(), [1, 2]);
+    let (d, az) = s.inverse(a, b).unwrap();
+    assert_eq!(take_polynomial(), [1, 2]);
+    s.walk(a, az, d).unwrap();
+    assert_eq!(take_polynomial(), [1, 1]);
 }
 
 #[cfg(feature = "bench-counters")]
 #[test]
-fn defaults_tight_limits_and_sensitive_branches_keep_the_existing_solvers() {
+fn tight_limits_and_sensitive_branches_keep_the_existing_solvers() {
     use skarn::bench_counters::take_polynomial;
     let s = Spheroid::wgs84();
     let (a, b) = (p(-123., 49.), p(-73., 40.));
-    let m = goals(&s, 0.001, 1e-5);
+    let m = goals(&s, 0.001);
     take_polynomial();
     let (d, az) = s.inverse(a, b).unwrap();
-    s.distance(a, b).unwrap();
-    s.bearing(a, b).unwrap();
-    s.walk(a, az, d).unwrap();
-    s.measurements()
-        .with_linear_error(Metres::new(0.001).unwrap())
-        .inverse(a, b)
-        .unwrap();
-    s.measurements()
-        .with_bearing_error(Degrees::new(1e-5).unwrap())
-        .inverse(a, b)
-        .unwrap();
-    let tight = goals(&s, 1e-7, 1e-12);
+    take_polynomial();
+    let tight = goals(&s, 1e-7);
     tight.inverse(a, b).unwrap();
     tight.walk(a, az, d).unwrap();
     m.inverse(p(16., -40.), p(-163.8, 40.2)).unwrap();

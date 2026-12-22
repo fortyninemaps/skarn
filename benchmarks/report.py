@@ -6,7 +6,7 @@ import json
 import math
 from statistics import median
 
-from cases import PROFILES
+from cases import EARTH, PROFILES
 
 
 @dataclass(frozen=True)
@@ -41,12 +41,35 @@ def numbers(signature):
     return values if all(map(math.isfinite, values)) else ()
 
 
-def equivalent(op, a, b, *, reference=False):
-    """Use the tighter numerical targets for Skarn's reference checks."""
+def equivalent(case, a, b, *, reference=False, current=True):
+    """Screen rounded measurements against the applicable error model."""
+    op = case.op
     if len(a) != len(b) or not a:
         return False
     if op in ("point", "spheroid"):
         return a == b
+    if current and op in ("distance", "bearing", "inverse", "walk", "length", "perimeter"):
+        radius = case.shape[0]
+        # Allow for rounding the independent reference and walk inputs.
+        limit = radius * (0.001 / EARTH[0] + 32 * math.ulp(1.))
+        if op == "walk":
+            if len(a) != 2 or abs(a[0]) > 180 or abs(a[1]) > 90:
+                return False
+            lon = math.remainder(a[0] - b[0], 360) * math.cos(math.radians(a[1]))
+            return 1.05 * radius * math.radians(abs(lon) + abs(a[1] - b[1])) <= limit
+        if op == "bearing":
+            a, b = (case.reference_distance, a[0]), (case.reference_distance, b[0])
+        if b[0] == 0:
+            return a == b
+        if a[0] <= 0:
+            return False
+        radial = abs(a[0] - b[0])
+        if op in ("bearing", "inverse"):
+            if not 0 <= a[1] < 360:
+                return False
+            angle = math.radians(math.remainder(a[1] - b[1], 360))
+            return math.hypot(radial, max(a[0], b[0]) * angle) <= limit
+        return radial <= limit
     if op == "walk":
         return all(abs(x - y) <= 1e-13 for x, y in zip(a, b))
     if op in ("inverse", "bearing"):
@@ -82,7 +105,7 @@ def status(case, signature, current, *, previous=False):
                       and values[1] >= 3 * expected and values[2] > 0)
         else:
             ref = expected if isinstance(expected, tuple) else (expected,)
-            ok = equivalent(case.op, values, ref, reference=current)
+            ok = equivalent(case, values, ref, reference=current, current=current and not previous)
     return "ok" if ok else "different"
 
 
@@ -95,7 +118,7 @@ def comparison(case, row, baseline="legacy"):
     if outcome != "ok":
         return f"{baseline}_{outcome}"
     a, b = row["current_result"], row[f"{baseline}_result"]
-    if a == b or equivalent(case.op, numbers(a), numbers(b), reference=baseline == "initial"):
+    if a == b or equivalent(case, numbers(a), numbers(b), reference=baseline == "initial"):
         return "matched"
     return "different"
 

@@ -2,6 +2,7 @@
 
 import gc
 import operator
+import os
 import sys
 from time import perf_counter_ns
 
@@ -80,7 +81,13 @@ def describe(op, s, value):
             rings = (value,)
         return f"{len(rings)},{sum(map(len, rings))},{s.area(value)}"
     if op == "overlap":
-        return f"{len(value)},{sum(map(s.length, value))}"
+        def length(line):
+            d = s.length(line)
+            if os.environ.get("SKARN_BENCH_SIDE") == "current":
+                return s.length(line, max_error=12 * sys.float_info.epsilon * d)
+            return d
+
+        return f"{len(value)},{sum(map(length, value))}"
     return str(value).lower()
 
 

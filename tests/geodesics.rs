@@ -1,8 +1,15 @@
-use skarn::{Error, Metres, Point, Spheroid};
+use skarn::{Error, Measurements, Metres, Point, Spheroid};
 use std::f64::consts::{FRAC_PI_2, PI};
 
 fn point(lon: f64, lat: f64) -> Point {
     Point::new(lon, lat).unwrap()
+}
+
+// Tighten the budget for fixtures that check individual coordinates,
+// quadrature cutoffs and rounding against high-precision integrals.
+fn precise(s: &Spheroid) -> Measurements<'_> {
+    s.measurements()
+        .with_linear_error(Metres::new(s.equatorial_radius() * 1.6e-15).unwrap())
 }
 
 fn assert_close(actual: f64, expected: f64, tolerance: f64) {
@@ -23,13 +30,16 @@ fn local_inverse_matches_elliptic_integrals_across_scales() {
         (2_f64.powi(-13), 16.250353014774145, 33.343322702979215),
         (2., 264644.0974559194, 32.04265558230711),
     ] {
+        let m = earth
+            .measurements()
+            .with_linear_error(Metres::new(12. * f64::EPSILON * length).unwrap());
         let b = point(-123. + step, 49. + step);
-        let (d, az) = earth.inverse(a, b).unwrap();
-        for value in [d, earth.distance(b, a).unwrap()] {
+        let (d, az) = m.inverse(a, b).unwrap();
+        for value in [d, m.distance(b, a).unwrap()] {
             assert_close(value, length, 16. * f64::EPSILON * length);
         }
         assert_close(az, initial, 1e-13);
-        let p = earth.walk(a, initial, length).unwrap();
+        let p = precise(&earth).walk(a, initial, length).unwrap();
         assert_close(p.longitude(), b.longitude(), 1e-13);
         assert_close(p.latitude(), b.latitude(), 1e-13);
     }
@@ -60,28 +70,29 @@ fn almost_due_east_across_each_quadrature_threshold() {
     ];
     for (i, (f, x, y, length, bearing)) in pairs.into_iter().enumerate() {
         let s = Spheroid::new(6_378_137., f).unwrap();
+        let m = precise(&s);
         let b = point(x, y);
         let local = i + 1 < pairs.len();
         #[cfg(feature = "bench-counters")]
         skarn::bench_counters::take_local();
-        let (d, az) = s.inverse(a, b).unwrap();
+        let (d, az) = m.inverse(a, b).unwrap();
         #[cfg(feature = "bench-counters")]
         assert_eq!(skarn::bench_counters::take_local(), u64::from(local));
         assert_close(d, length, 16. * f64::EPSILON * length);
         assert_close(az, bearing, 1e-13);
         if local {
-            assert_eq!(s.distance(a, b), Ok(d));
-            assert_eq!(s.bearing(a, b), Ok(az));
+            assert_eq!(m.distance(a, b), Ok(d));
+            assert_eq!(m.bearing(a, b), Ok(az));
         } else {
             // Above the cap the general solves can finish at different precisions.
             assert_close(
-                s.distance(a, b).unwrap(),
+                m.distance(a, b).unwrap(),
                 length,
                 16. * f64::EPSILON * length,
             );
-            assert_close(s.bearing(a, b).unwrap(), bearing, 1e-13);
+            assert_close(m.bearing(a, b).unwrap(), bearing, 1e-13);
         }
-        let p = s.walk(a, bearing, length).unwrap();
+        let p = m.walk(a, bearing, length).unwrap();
         assert_close(p.longitude(), x, 1e-13);
         assert_close(p.latitude(), y, 1e-13);
     }
@@ -143,11 +154,12 @@ fn short_arcs_match_elliptic_integrals_across_the_date_line_and_near_poles() {
         ),
     ] {
         let s = Spheroid::new(6_378_137., f).unwrap();
-        let (d, az) = s.inverse(a, b).unwrap();
+        let m = precise(&s);
+        let (d, az) = m.inverse(a, b).unwrap();
         assert_close(d, length, 16. * f64::EPSILON * length);
         assert_close(az, bearing, 1e-13);
-        assert_eq!(s.distance(a, b), Ok(d));
-        assert_eq!(s.bearing(a, b), Ok(az));
+        assert_eq!(m.distance(a, b), Ok(d));
+        assert_eq!(m.bearing(a, b), Ok(az));
         for limit in [0.001, 0.1] {
             let m = s
                 .measurements()
@@ -155,7 +167,7 @@ fn short_arcs_match_elliptic_integrals_across_the_date_line_and_near_poles() {
             assert_close(m.distance(a, b).unwrap(), length, limit);
             let (d, az) = m.inverse(a, b).unwrap();
             assert_close(d, length, limit);
-            assert_close(az, bearing, 1e-13);
+            assert!((d - length).hypot(length * (az - bearing).to_radians()) <= limit);
         }
     }
 
@@ -204,13 +216,14 @@ fn short_arcs_match_elliptic_integrals_across_the_date_line_and_near_poles() {
         ),
     ] {
         let s = Spheroid::new(6_378_137., f).unwrap();
-        let p = s.walk(start, az, distance).unwrap();
+        let m = precise(&s);
+        let p = m.walk(start, az, distance).unwrap();
         assert_close(p.longitude(), end.longitude(), 1e-13);
         assert_close(p.latitude(), end.latitude(), 1e-13);
         for limit in [0.001, 0.1] {
             let m = s
                 .measurements()
-                .with_position_error(Metres::new(limit).unwrap());
+                .with_linear_error(Metres::new(limit).unwrap());
             let p = m.walk(start, az, distance).unwrap();
             let dx = (p.longitude() - end.longitude()).abs();
             let dy = (p.latitude() - end.latitude()).abs();
@@ -261,9 +274,10 @@ fn short_walks_round_both_coordinates_near_the_equator_and_poles() {
     ];
     for (f, start, bearing, distance, end) in walks {
         let spheroid = Spheroid::new(6_378_137., f).unwrap();
+        let m = precise(&spheroid);
         #[cfg(feature = "bench-counters")]
         skarn::bench_counters::take_local();
-        assert_eq!(spheroid.walk(start, bearing, distance), Ok(end));
+        assert_eq!(m.walk(start, bearing, distance), Ok(end));
         #[cfg(feature = "bench-counters")]
         assert_eq!(skarn::bench_counters::take_local(), 1);
     }
@@ -274,6 +288,7 @@ fn regional_walk_at_the_split_and_the_outer_limit() {
     // WGS84 elliptic integrals at 320 bits on the stored distances.
     // Test adjacent binary64 distances on both sides of each cut.
     let s = Spheroid::wgs84();
+    let m = precise(&s);
     let start = point(27., 43.);
     for (cut, expected) in [
         (0.12, point(34.63852521066035, 47.27528067465351)),
@@ -283,7 +298,7 @@ fn regional_walk_at_the_split_and_the_outer_limit() {
         for i in [bits - 1, bits, bits + 1] {
             #[cfg(feature = "bench-counters")]
             skarn::bench_counters::take_local();
-            let end = s.walk(start, 49., f64::from_bits(i)).unwrap();
+            let end = m.walk(start, 49., f64::from_bits(i)).unwrap();
             let local = cut == 0.12 || i <= bits;
             #[cfg(feature = "bench-counters")]
             assert_eq!(skarn::bench_counters::take_local(), u64::from(local));
@@ -347,10 +362,11 @@ fn continental_walks_and_inverses_match_elliptic_integrals() {
     ];
     for (f, start, bearing, length, end, (distance, initial)) in cases {
         let s = Spheroid::new(6_378_137., f).unwrap();
+        let m = precise(&s);
         #[cfg(feature = "bench-counters")]
         skarn::bench_counters::take();
-        let walked = s.walk(start, bearing, length).unwrap();
-        let (d, az) = s.inverse(start, end).unwrap();
+        let walked = m.walk(start, bearing, length).unwrap();
+        let (d, az) = m.inverse(start, end).unwrap();
         #[cfg(feature = "bench-counters")]
         if f == wgs {
             assert_eq!(skarn::bench_counters::take(), [2, 0, 0, 0, 0]);
@@ -368,13 +384,16 @@ fn walk_skips_a_retry_for_the_final_bearing() {
     // continental limit. At both distances the original general solver
     // retried only for the final bearing. References use 256-bit integrals.
     let s = Spheroid::wgs84();
+    let m = s
+        .measurements()
+        .with_linear_error(Metres::new(3e-8).unwrap());
     for (az, length, x, y) in [
         (211., 1_100_000., 144.14600016554732, -42.311266366071266),
         (113., 8_000_000., -122.37775603504929, -28.809529636191694),
     ] {
         #[cfg(feature = "bench-counters")]
         skarn::bench_counters::take();
-        let end = s.walk(point(151., -34.), az, length).unwrap();
+        let end = m.walk(point(151., -34.), az, length).unwrap();
         #[cfg(feature = "bench-counters")]
         assert_eq!(skarn::bench_counters::take(), [1, 0, 0, 0, 0]);
         assert_close(end.longitude(), x, 1e-13);
@@ -385,8 +404,9 @@ fn walk_skips_a_retry_for_the_final_bearing() {
 #[test]
 fn walk_preserves_small_offsets_from_the_opposite_meridian() {
     let s = Spheroid::sphere(1.).unwrap();
+    let m = precise(&s);
     for sign in [-1., 1.] {
-        let p = s.walk(point(-180., 89.), sign * 1e-14, 0.04).unwrap();
+        let p = m.walk(point(-180., 89.), sign * 1e-14, 0.04).unwrap();
         assert_close(p.longitude(), -sign * 1.7737721814186065e-14, 1e-27);
         assert_close(p.latitude(), 88.70816881947671, 1e-13);
     }
@@ -397,17 +417,18 @@ fn walk_preserves_small_offsets_from_the_opposite_meridian() {
 fn normal_point_queries_take_the_short_path_and_antipodes_do_not() {
     use skarn::bench_counters;
     let s = Spheroid::wgs84();
+    let m = precise(&s);
     let (a, b) = (point(-123., 49.), point(-121., 51.));
     bench_counters::take();
     bench_counters::take_local();
-    let (d, az) = s.inverse(a, b).unwrap();
-    s.distance(a, b).unwrap();
-    s.bearing(a, b).unwrap();
-    s.walk(a, az, d).unwrap();
+    let (d, az) = m.inverse(a, b).unwrap();
+    m.distance(a, b).unwrap();
+    m.bearing(a, b).unwrap();
+    m.walk(a, az, d).unwrap();
     assert_eq!(bench_counters::take_local(), 4);
     assert_eq!(bench_counters::take(), [4, 0, 0, 0, 0]);
     assert_eq!(
-        s.inverse(a, point(57., -49.)),
+        m.inverse(a, point(57., -49.)),
         Err(Error::AmbiguousGeodesic)
     );
     assert_eq!(bench_counters::take_local(), 0);
@@ -418,13 +439,14 @@ fn wgs84_nearly_antipodal() {
     // Wellington to Salamanca, from GeographicLib's inverse example.
     // https://geographiclib.sourceforge.io/html/python/examples.html
     let earth = Spheroid::wgs84();
+    let m = precise(&earth);
     let start = point(174.81, -41.32);
     let end = point(-5.50, 40.96);
-    let (distance, bearing) = earth.inverse(start, end).unwrap();
+    let (distance, bearing) = m.inverse(start, end).unwrap();
     assert_close(distance, 19_959_679.267_354, 1e-6);
     assert_close(bearing, 161.067_669_986, 1e-9);
-    assert_close(earth.distance(end, start).unwrap(), distance, 1e-8);
-    assert_eq!(earth.bearing(start, end), Ok(bearing));
+    assert_close(m.distance(end, start).unwrap(), distance, 1e-8);
+    assert_eq!(m.bearing(start, end), Ok(bearing));
 }
 
 #[test]
@@ -448,8 +470,9 @@ fn walk_recovers_the_endpoint_on_each_spheroid() {
         Spheroid::new(6_400_000.0, -0.02).unwrap(),
         Spheroid::new(6_400_000.0, 0.02).unwrap(),
     ] {
-        let (distance, bearing) = spheroid.inverse(start, end).unwrap();
-        let result = spheroid.walk(start, bearing, distance).unwrap();
+        let m = precise(&spheroid);
+        let (distance, bearing) = m.inverse(start, end).unwrap();
+        let result = m.walk(start, bearing, distance).unwrap();
         assert_close(result.longitude(), end.longitude(), 1e-10);
         assert_close(result.latitude(), end.latitude(), 1e-10);
     }
@@ -632,18 +655,19 @@ fn same_angle(actual: f64, expected: f64, tolerance: f64) {
 fn reference_geodesics_in_both_directions() {
     for (f, [lat1, lon1, az1, lat2, lon2, az2, distance, ..]) in reference::cases() {
         let s = Spheroid::new(6_378_137., f).unwrap();
+        let m = precise(&s);
         let a = point(lon1, lat1);
         let b = point(lon2, lat2);
         for (start, end, expected) in [(a, b, az1), (b, a, az2 + 180.)] {
-            let (length, heading) = s.inverse(start, end).unwrap();
+            let (length, heading) = m.inverse(start, end).unwrap();
             assert_close(length, distance, 3e-8);
             // Rounding the reference endpoints matters for the sub-metre case.
             let tolerance = if distance < 1. { 3e-6 } else { 5e-11 };
             same_angle(heading, expected, tolerance);
-            let recovered = s.walk(start, heading, length).unwrap();
+            let recovered = m.walk(start, heading, length).unwrap();
             same_angle(recovered.longitude(), end.longitude(), 2e-12);
             assert_close(recovered.latitude(), end.latitude(), 3e-13);
-            let direct = s.walk(start, expected, distance).unwrap();
+            let direct = m.walk(start, expected, distance).unwrap();
             same_angle(direct.longitude(), end.longitude(), 3e-12);
             assert_close(direct.latitude(), end.latitude(), 4e-13);
         }
@@ -774,14 +798,15 @@ fn general_point_queries_cross_quadrants_and_octants() {
     ];
     for (f, a, heading, walk, b, distance) in cases {
         let s = Spheroid::new(6_378_137., f).unwrap();
-        let end = s.walk(a, heading, walk).unwrap();
+        let m = precise(&s);
+        let end = m.walk(a, heading, walk).unwrap();
         assert_close(end.longitude(), b.longitude(), 8e-14);
         assert_close(end.latitude(), b.latitude(), 8e-14);
-        let (d, az) = s.inverse(a, b).unwrap();
-        for length in [d, s.distance(a, b).unwrap()] {
+        let (d, az) = m.inverse(a, b).unwrap();
+        for length in [d, m.distance(a, b).unwrap()] {
             assert_close(length, distance, 15. * f64::EPSILON * distance);
         }
-        for bearing in [az, s.bearing(a, b).unwrap()] {
+        for bearing in [az, m.bearing(a, b).unwrap()] {
             assert_close(bearing, heading, 7e-14);
         }
     }
@@ -804,18 +829,18 @@ fn long_arcs_on_both_sides_of_the_moment_degree_threshold() {
     ];
     for (f, azimuth, end) in cases {
         let s = Spheroid::new(6_378_137., f).unwrap();
-        let p = s.walk(start, azimuth, distance).unwrap();
+        let m = precise(&s);
+        let p = m.walk(start, azimuth, distance).unwrap();
         assert_close(p.longitude(), end.longitude(), 9e-14);
         assert_close(p.latitude(), end.latitude(), 9e-14);
-        let (d, bearing) = s.inverse(start, end).unwrap();
+        let (d, bearing) = m.inverse(start, end).unwrap();
         assert_close(d, distance, 15. * f64::EPSILON * distance);
         assert_close(bearing, azimuth, 9e-14);
 
-        // Only the nearest representable values meet both limits.
+        // Check the nearest representable pair under one endpoint budget.
         let strict = s
             .measurements()
-            .with_linear_error(Metres::new(4e-10).unwrap())
-            .with_bearing_error(skarn::Degrees::new(3e-15).unwrap());
+            .with_linear_error(Metres::new(9e-10).unwrap());
         assert_eq!(strict.inverse(start, end), Ok((distance, azimuth)));
     }
 }
@@ -832,16 +857,18 @@ fn multi_turn_walk_keeps_the_drift_of_complete_periods() {
         (0.02, 211e6, 112.167_714_616_168_15, 6.193_903_121_237_04),
     ] {
         let s = Spheroid::new(6_378_137., f).unwrap();
-        let end = s.walk(point(2., 33.), 55., distance).unwrap();
+        let m = precise(&s);
+        let end = m.walk(point(2., 33.), 55., distance).unwrap();
         assert_close(end.longitude(), lon, 1e-13);
         assert_close(end.latitude(), lat, 1e-13);
     }
     let s = Spheroid::new(1., 0.02).unwrap();
-    let end = s.walk(point(20., 10.), 25., 2_f64.powi(50)).unwrap();
+    let m = precise(&s);
+    let end = m.walk(point(20., 10.), 25., 2_f64.powi(50)).unwrap();
     assert_close(end.longitude(), 44.520_263_730_496_985, 1e-13);
     assert_close(end.latitude(), 11.421_813_485_520_392, 1e-13);
     assert!(matches!(
-        s.walk(point(20., 10.), 25., 2_f64.powi(51)),
+        m.walk(point(20., 10.), 25., 2_f64.powi(51)),
         Err(Error::InsufficientPrecision { .. })
     ));
 }
@@ -892,7 +919,11 @@ fn distances_near_symmetries_resolve_without_precision_retries() {
         for (start, end) in [(a, b), (b, a)] {
             #[cfg(feature = "bench-counters")]
             skarn::bench_counters::take();
-            let length = s.distance(start, end).unwrap();
+            let length = s
+                .measurements()
+                .with_linear_error(Metres::new(16. * f64::EPSILON * expected).unwrap())
+                .distance(start, end)
+                .unwrap();
             assert_close(length, expected, 16. * f64::EPSILON * expected);
             #[cfg(feature = "bench-counters")]
             assert_eq!(skarn::bench_counters::take(), [1, 0, 0, 0, 0]);
@@ -977,7 +1008,10 @@ fn a_loose_equatorial_projection_falls_back_to_the_original_pair() {
             skarn::bench_counters::take_local();
         }
         assert_close(
-            s.distance(a, b).unwrap(),
+            s.measurements()
+                .with_linear_error(Metres::new(16. * f64::EPSILON * expected).unwrap())
+                .distance(a, b)
+                .unwrap(),
             expected,
             16. * f64::EPSILON * expected,
         );
@@ -995,11 +1029,13 @@ fn half_turn_latitude_shift_matters_at_the_subnormal_rounding_limit() {
     let a = point(0., 0.);
     let b = point(180., 2_f64.powi(-44));
     // The 512-bit meridian integral is 136490477788566.51262… in units
-    // of 2⁻¹⁰⁷⁴ m. Even rounding to the nearest value costs 16.081 ε.
-    assert!(matches!(
-        s.distance(a, b),
-        Err(Error::InsufficientPrecision { .. })
-    ));
+    // of 2⁻¹⁰⁷⁴ m. A shortest prefix rounds down on this side of the cut.
+    let expected = f64::from_bits(136_490_477_788_566);
+    let m = s
+        .measurements()
+        .with_linear_error(Metres::new(f64::from_bits(1)).unwrap());
+    assert_eq!(m.distance(a, b), Ok(expected));
+    assert_eq!(m.inverse(a, b), Ok((expected, 0.)));
 }
 
 #[test]
@@ -1016,12 +1052,13 @@ fn inverse_across_the_chord_refinement_threshold() {
     ];
     for (f, lon, distance, bearing) in cases {
         let s = Spheroid::new(6_378_137., f).unwrap();
+        let m = precise(&s);
         let b = point(lon, 34.01);
-        let (length, azimuth) = s.inverse(a, b).unwrap();
+        let (length, azimuth) = m.inverse(a, b).unwrap();
         assert_close(length, distance, 16. * f64::EPSILON * distance);
         assert_close(azimuth, bearing, 1e-13);
-        assert_eq!(s.distance(a, b), Ok(length));
-        assert_eq!(s.bearing(a, b), Ok(azimuth));
+        assert_eq!(m.distance(a, b), Ok(length));
+        assert_eq!(m.bearing(a, b), Ok(azimuth));
     }
 }
 
@@ -1045,7 +1082,8 @@ fn walks_near_one_kilometre_round_to_elliptic_integral_endpoints() {
     ];
     for (f, start, bearing, distance, end) in walks {
         let spheroid = Spheroid::new(6_378_137., f).unwrap();
-        assert_eq!(spheroid.walk(start, bearing, distance), Ok(end));
+        let m = precise(&spheroid);
+        assert_eq!(m.walk(start, bearing, distance), Ok(end));
     }
 }
 

@@ -1,6 +1,6 @@
 //! Carry one absolute error radius through each operation. By default the
 //! centre has the precision of a double-double interval endpoint. A first
-//! pass for explicit measurement limits can use just the leading limb.
+//! pass for linear measurement limits can use just the leading limb.
 //! All arguments are dimensionless. See docs/math.md for the rounding budget.
 use super::{Endpoint, Interval, interval::two_sum, lanes::Lanes};
 use std::ops::{Add, Mul, Neg, Sub};

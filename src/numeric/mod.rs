@@ -10,7 +10,7 @@ mod interval;
 pub(crate) mod lanes;
 mod rotation;
 
-use crate::{Error, Metres, Point, SquareMetres};
+use crate::{Error, LinearError, Point, SquareMetres};
 pub(crate) use angle::{Angle, Degrees, atan2, atan2_degrees, longitude_delta};
 pub(crate) use double::Double;
 pub(crate) use interval::{Endpoint, Fixed, Interval, Sum};
@@ -42,35 +42,36 @@ pub(crate) enum Failure {
 
 pub(crate) type Attempt<T> = Result<T, Failure>;
 
-const DEFAULT_ANGLE_ERROR: f64 = 1e-13;
-
+// Internal tracks and constructed vertices retain their angular checks.
 pub(crate) fn rounded_angle<T: Endpoint>(degrees: &Interval<T>) -> Attempt<f64> {
-    angle_with_limit(degrees, DEFAULT_ANGLE_ERROR)
-}
-
-pub(crate) fn rounded_bearing<T: Endpoint>(
-    degrees: &Interval<T>,
-    limit: Option<crate::Degrees>,
-) -> Attempt<f64> {
-    // Callers add a turn before rounding a negative heading. Compare on
-    // this unwrapped branch so that a rounded full turn can become zero.
-    let value = angle_with_limit(
-        degrees,
-        limit.map_or(DEFAULT_ANGLE_ERROR, crate::Degrees::get),
-    )?;
-    if !(0.0..=360.0).contains(&value) {
-        return Err(Failure::Retry("bearing range"));
-    }
-    Ok(if value == 360. { 0. } else { value })
-}
-
-fn angle_with_limit<T: Endpoint>(degrees: &Interval<T>, limit: f64) -> Attempt<f64> {
     let value = degrees.midpoint();
-    if degrees.accepts(value, limit, 0.0) {
+    if degrees.accepts(value, 1e-13, 0.) {
         Ok(value)
     } else {
         Err(Failure::Retry("angular accuracy"))
     }
+}
+
+// Measure the angular uncertainty on the unwrapped branch, including
+// output rounding. Only then can a rounded full turn become zero.
+fn heading<T: Endpoint>(degrees: &Interval<T>) -> Attempt<(f64, f64)> {
+    let value = degrees.midpoint();
+    if !(0. ..=360.).contains(&value) {
+        return Err(Failure::Retry("bearing range"));
+    }
+    // Only an upper bound is needed. Subtract at working precision
+    // before projecting the rounding error into binary64.
+    let error = degrees.sub(&Interval::from(value));
+    let radians = interval::adjacent(std::f64::consts::PI / 180., true);
+    let error = if error.is_zero() {
+        0.
+    } else {
+        error.abs_upper().mul(&radians, true)
+    };
+    if !(0. ..1.).contains(&error) {
+        return Err(Failure::Retry("bearing enclosure"));
+    }
+    Ok((if value == 360. { 0. } else { value }, error))
 }
 
 #[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
@@ -148,15 +149,24 @@ impl Scale {
         Self { mantissa, exponent }
     }
 
+    // Express the limit in the common mantissa scale. In particular,
+    // never materialise the default as a possibly subnormal length.
+    fn linear_limit(self, limit: LinearError) -> f64 {
+        match limit {
+            LinearError::Default => self.mantissa.mul(&LinearError::DEFAULT_ARC, false),
+            LinearError::Absolute(cap) => scaled_limit(cap.get(), self.exponent),
+        }
+    }
+
     // Screen out requests unlikely to benefit from an uncompensated
     // centre. The complete scaled interval still has to pass the limit.
-    pub(crate) fn allows_binary64_centre(self, limit: Metres) -> bool {
-        scaled_limit(limit.get(), self.exponent) >= self.mantissa * 1e-11
+    pub(crate) fn allows_binary64_centre(self, limit: LinearError) -> bool {
+        self.linear_limit(limit) >= self.mantissa * 1e-11
     }
 
     // Dispatch only. Acceptance uses the rounded result in measure().
-    pub(crate) fn arc_budget(self, limit: Metres) -> f64 {
-        scaled_limit(limit.get(), self.exponent) / self.mantissa
+    pub(crate) fn arc_budget(self, limit: LinearError) -> f64 {
+        self.linear_limit(limit) / self.mantissa
     }
 
     pub(crate) fn arc<T: Endpoint>(self, distance: f64) -> Attempt<Interval<T>> {
@@ -172,7 +182,7 @@ impl Scale {
     pub(crate) fn length<T: Endpoint>(
         self,
         arc: &Interval<T>,
-        limit: Option<Metres>,
+        limit: Option<LinearError>,
     ) -> Attempt<f64> {
         let scaled = arc.times(self.mantissa);
         if !arc.positive() {
@@ -188,8 +198,108 @@ impl Scale {
             self.exponent,
             Error::LengthOverflow,
             false,
-            limit.map(Metres::get),
+            limit.map(|cap| self.linear_limit(cap)),
         )
+    }
+
+    // In geodesic polar coordinates the exponential map on this body
+    // does not expand tangent vectors out to any shortest distance.
+    // At the cut, changing heading by e can shorten the minimising
+    // interval by at most 0.2 a e. See docs/math.md, “Endpoint error”,
+    // Karney (2013), Eq. (27), and Lang, Propositions 1.20 and 6.5.
+    pub(crate) fn bearing<T: Endpoint>(
+        self,
+        arc: &Interval<T>,
+        degrees: &Interval<T>,
+        limit: LinearError,
+    ) -> Attempt<f64> {
+        let (value, angle) = heading(degrees)?;
+        // A witness may stop short of the cut. Above 2.9, a factor
+        // of 1.01 bounds hypot(s, 0.2) / s. No length is rounded.
+        let length = arc.abs_upper();
+        let mut error = length.mul(&angle, true).mul(&self.mantissa, true);
+        if length >= 2.9 {
+            error = error.mul(&1.01, true);
+        }
+        if error <= self.linear_limit(limit) {
+            Ok(value)
+        } else {
+            Err(Failure::Retry("bearing endpoint accuracy"))
+        }
+    }
+
+    pub(crate) fn inverse<T: Endpoint>(
+        self,
+        arc: &Interval<T>,
+        degrees: &Interval<T>,
+        limit: LinearError,
+    ) -> Attempt<(f64, f64)> {
+        let (bearing, angle) = heading(degrees)?;
+        let length = self.endpoint_length(arc, angle, limit)?;
+        Ok((length, bearing))
+    }
+
+    pub(crate) fn distance<T: Endpoint>(
+        self,
+        arc: &Interval<T>,
+        limit: LinearError,
+    ) -> Attempt<f64> {
+        self.endpoint_length(arc, 0., limit)
+    }
+
+    fn endpoint_length<T: Endpoint>(
+        self,
+        arc: &Interval<T>,
+        angle: f64,
+        limit: LinearError,
+    ) -> Attempt<f64> {
+        let mut distance = self.length(arc, Some(limit))?;
+        let mut returned = libm::scalbn(distance, -self.exponent);
+        if angle == 0. && returned < 2.89 * self.mantissa {
+            return Ok(distance);
+        }
+        let scaled = arc.times(self.mantissa);
+
+        // Below 2.9 a every direction minimises. Otherwise stop no
+        // later than the lower bound on the cut in the rounded heading.
+        if returned >= 2.89 * self.mantissa {
+            let safe = scaled.sub(&Interval::from(angle).times(0.2).times(self.mantissa));
+            if !safe.at_least(returned) {
+                distance = safe.scaled_endpoints(self.exponent).0;
+                returned = libm::scalbn(distance, -self.exponent);
+                if !safe.at_least(returned) {
+                    distance = interval::adjacent(distance, false);
+                    returned = libm::scalbn(distance, -self.exponent);
+                }
+                if distance <= 0. || !safe.at_least(returned) {
+                    return Err(Failure::Retry("shortest endpoint range"));
+                }
+            }
+        }
+
+        // Simultaneously change radius and heading. The radial and
+        // transverse components are orthogonal (Gauss' lemma).
+        let radial = scaled.sub(&Interval::from(returned));
+        let transverse = scaled.abs_upper().max(returned).mul(&angle, true);
+        let cap = self.linear_limit(limit);
+        // Compare squares directly for ordinary binary64 tolerances.
+        // At tiny scales or on a fixed grid keep the rescaled norm.
+        let fits = if T::BITS == 53 && (1e-150..=1e150).contains(&cap) {
+            let x = radial.abs_upper();
+            let square = x
+                .mul(&x, true)
+                .add(&transverse.mul(&transverse, true), true);
+            square <= cap.mul(&cap, false)
+        } else {
+            radial
+                .hypot(&Interval::from(transverse))?
+                .accepts(0., cap, 0.)
+        };
+        if fits {
+            Ok(distance)
+        } else {
+            Err(Failure::Retry("inverse endpoint accuracy"))
+        }
     }
 
     /// Only overflow of the preceding edges takes priority over a
@@ -220,7 +330,7 @@ impl Scale {
             2 * self.exponent,
             Error::AreaOverflow,
             !angle.abs().below(&total.over(2)),
-            limit.map(SquareMetres::get),
+            limit.map(|cap| scaled_limit(cap.get(), 2 * self.exponent)),
         )
     }
 
@@ -246,7 +356,7 @@ impl Scale {
         }
         // Scaling back includes the rounding of a subnormal output.
         let (absolute, relative) = match limit {
-            Some(limit) => (scaled_limit(limit, exp), 0.),
+            Some(limit) => (limit, 0.),
             None => (0., 16. * f64::EPSILON),
         };
         if !scaled.accepts(libm::scalbn(value, -exp), absolute, relative) {
@@ -263,7 +373,7 @@ impl Scale {
         self,
         longitude: &Interval<T>,
         latitude: &Interval<T>,
-        limit: Metres,
+        limit: LinearError,
     ) -> Attempt<Point> {
         let point = Point::new(longitude.midpoint(), latitude.midpoint().clamp(-90., 90.))
             .map_err(Failure::Error)?;
@@ -283,7 +393,7 @@ impl Scale {
             .over(180)
             .times(1.05)
             .times(self.mantissa);
-        if error.accepts(0., scaled_limit(limit.get(), self.exponent), 0.) {
+        if error.accepts(0., self.linear_limit(limit), 0.) {
             Ok(point)
         } else {
             Err(Failure::Retry("endpoint position accuracy"))

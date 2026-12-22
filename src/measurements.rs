@@ -33,22 +33,41 @@ tolerance!(
     SquareMetres,
     "the square of the radius unit (square metres for WGS84)"
 );
-tolerance!(Degrees, "degrees");
 
-/// An immutable view of a spheroid with per-output numerical error limits.
+// The default is relative to the body, never to the measured length.
+// Preserve the ratio even when the limit in output units would underflow.
+#[derive(Clone, Copy, Debug)]
+pub(crate) enum LinearError {
+    Default,
+    Absolute(Metres),
+}
+
+impl LinearError {
+    // 1 / 6_378_137_000 rounds up in binary64. Use its lower neighbour.
+    pub(crate) const DEFAULT_ARC: f64 = f64::from_bits((1_f64 / 6_378_137_000.).to_bits() - 1);
+
+    pub(crate) fn arc_budget(self, radius: f64) -> f64 {
+        match self {
+            Self::Default => Self::DEFAULT_ARC,
+            Self::Absolute(limit) => limit.get() / radius,
+        }
+    }
+}
+
+/// An immutable view of a spheroid with linear and area error limits.
 /// Each limit applies to the final rounded result for the supplied inputs.
-/// Linear and position limits use the same unit as the spheroid's radius.
+/// The default linear allowance scales with the radius, giving 1 mm on WGS84.
+/// Explicit linear limits use the unit of the equatorial radius.
 /// Area limits use the square of that unit. No unit conversion takes place.
 /// An omitted limit keeps the corresponding [`Spheroid`] default.
 /// An unprovable limit can produce [`Error::InsufficientPrecision`].
 ///
 /// ```
-/// use skarn::{Degrees, Metres, Point, Spheroid};
+/// use skarn::{Metres, Point, Spheroid};
 ///
 /// let earth = Spheroid::wgs84();
 /// let survey = earth.measurements()
-///     .with_linear_error(Metres::new(0.1)?)
-///     .with_bearing_error(Degrees::new(0.001)?);
+///     .with_linear_error(Metres::new(0.1)?);
 /// let a = Point::new(179., 0.)?;
 /// let b = Point::new(-179., 0.)?;
 /// let (distance, bearing) = survey.inverse(a, b)?;
@@ -60,9 +79,7 @@ tolerance!(Degrees, "degrees");
 #[must_use]
 pub struct Measurements<'a> {
     pub(crate) spheroid: &'a Spheroid,
-    pub(crate) linear_error: Option<Metres>,
-    pub(crate) bearing_error: Option<Degrees>,
-    pub(crate) position_error: Option<Metres>,
+    pub(crate) linear_error: LinearError,
     pub(crate) area_error: Option<SquareMetres>,
 }
 
@@ -71,35 +88,20 @@ impl Spheroid {
     pub fn measurements(&self) -> Measurements<'_> {
         Measurements {
             spheroid: self,
-            linear_error: None,
-            bearing_error: None,
-            position_error: None,
+            linear_error: LinearError::Default,
             area_error: None,
         }
     }
 }
 
 impl Measurements<'_> {
-    /// Limit distance (also in `inverse`), total length and perimeter.
+    /// Limit distance, total length, perimeter and walk endpoint error.
+    /// A bearing must lead to a destination within this distance of the target.
+    /// In an inverse, the rounded distance and bearing must reach the same
+    /// acceptable destination together.
     pub fn with_linear_error(self, limit: Metres) -> Self {
         Self {
-            linear_error: Some(limit),
-            ..self
-        }
-    }
-
-    /// Limit the initial bearing error modulo 360°, including in `inverse`.
-    pub fn with_bearing_error(self, limit: Degrees) -> Self {
-        Self {
-            bearing_error: Some(limit),
-            ..self
-        }
-    }
-
-    /// Limit the surface distance from a `walk` result to the exact endpoint.
-    pub fn with_position_error(self, limit: Metres) -> Self {
-        Self {
-            position_error: Some(limit),
+            linear_error: LinearError::Absolute(limit),
             ..self
         }
     }

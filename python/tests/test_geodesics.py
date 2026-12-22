@@ -119,7 +119,7 @@ class GeodesicTests(unittest.TestCase):
     def test_metre_scale_inverse_on_a_large_sphere(self):
         s = Spheroid.sphere(1e200)
         a, b = Point(0, 0), Point(1e-198, 0)
-        self.assertEqual(s.walk(a, 90, 1.7453292519943295), b)
+        self.assertEqual(s.walk(a, 90, 1.7453292519943295, max_error=5e-15), b)
         # Inclusive binary64 bounds for a * Δλ * π/180 ± 16 epsilons relative.
         for start, end, expected in [(a, b, 90), (b, a, 270)]:
             with self.subTest(start=start, end=end):
@@ -157,9 +157,9 @@ class GeodesicTests(unittest.TestCase):
     def test_nearly_antipodal_paths_are_unique(self):
         a = Point(0, 0)
         b = Point(179.8, 1e-12)
-        distance, bearing = WGS84.inverse(a, b)
+        distance, bearing = WGS84.inverse(a, b, max_error=1e-8)
         self.assertLess(bearing, 90)
-        walked = WGS84.walk(a, bearing, distance)
+        walked = WGS84.walk(a, bearing, distance, max_error=1e-8)
         self.assertAlmostEqual(walked.longitude, b.longitude, places=12)
         self.assertAlmostEqual(walked.latitude, b.latitude, places=12)
 

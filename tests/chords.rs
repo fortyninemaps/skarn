@@ -1,5 +1,5 @@
 //! Absolute goals for measurements that can use Cartesian chords.
-use skarn::{Degrees, Error, LineString, Measurements, Metres, Point, Ring, Spheroid};
+use skarn::{Error, LineString, Measurements, Metres, Point, Ring, Spheroid};
 
 const A: f64 = 6_378_137.;
 const F: f64 = 1. / 298.257223563;
@@ -11,7 +11,6 @@ fn p(x: f64, y: f64) -> Point {
 fn relaxed(s: &Spheroid) -> Measurements<'_> {
     s.measurements()
         .with_linear_error(Metres::new(0.001).unwrap())
-        .with_bearing_error(Degrees::new(1e-5).unwrap())
 }
 
 fn angle_error(a: f64, b: f64) -> f64 {
@@ -40,11 +39,10 @@ fn point_goals_match_elliptic_integrals() {
     ];
     for (f, a, b, length, initial) in cases {
         let s = Spheroid::new(A, f).unwrap();
-        for (linear, angular) in [(1., 1e-4), (0.001, 1e-5), (1e-8, 1e-12)] {
+        for linear in [1., 0.001, 1e-8] {
             let m = s
                 .measurements()
-                .with_linear_error(Metres::new(linear).unwrap())
-                .with_bearing_error(Degrees::new(angular).unwrap());
+                .with_linear_error(Metres::new(linear).unwrap());
             let (d, az) = m.inverse(a, b).unwrap();
             let line = LineString::new([a, b]).unwrap();
             for value in [
@@ -55,30 +53,33 @@ fn point_goals_match_elliptic_integrals() {
             ] {
                 assert!((value - length).abs() <= linear);
             }
+            assert!((d - length).hypot(length * angle_error(az, initial).to_radians()) <= linear);
             for value in [az, m.bearing(a, b).unwrap()] {
-                assert!(angle_error(value, initial) <= angular);
+                assert!(length * angle_error(value, initial).to_radians() <= linear);
             }
         }
     }
 }
 
 #[test]
-fn each_inverse_output_retains_its_own_default() {
-    let s = Spheroid::wgs84();
+fn the_default_scales_with_the_radius_for_every_linear_result() {
     let a = p(179.7, 45.);
     let b = p(-179.4, 45.7);
-    let (_, az) = s
-        .measurements()
-        .with_linear_error(Metres::new(1.).unwrap())
-        .inverse(a, b)
-        .unwrap();
-    assert!(angle_error(az, 41.875258880522296) <= 1e-13);
-    let (d, _) = s
-        .measurements()
-        .with_bearing_error(Degrees::new(1e-4).unwrap())
-        .inverse(a, b)
-        .unwrap();
-    assert!((d - 105006.59373426932).abs() <= 16. * f64::EPSILON * d);
+    let line = LineString::new([a, b]).unwrap();
+    let ring = Ring::new([a, b, p(-179.4, 45.)]).unwrap();
+    for radius in [f64::MIN_POSITIVE, 1., A, 2.8e307] {
+        let s = Spheroid::new(radius, F).unwrap();
+        let cap = Metres::new(radius * (0.001 / A)).unwrap();
+        let m = s.measurements().with_linear_error(cap);
+        assert_eq!(s.distance(a, b), m.distance(a, b));
+        assert_eq!(s.bearing(a, b), m.bearing(a, b));
+        assert_eq!(s.inverse(a, b), m.inverse(a, b));
+        assert_eq!(s.length(&line), m.length(&line));
+        assert_eq!(s.perimeter(&ring).unwrap(), m.perimeter(&ring).unwrap());
+        let (d, az) = s.inverse(a, b).unwrap();
+        assert_eq!(s.walk(a, az, d), m.walk(a, az, d));
+        assert!((d / radius - 105006.59373426932 / A).abs() <= 0.001 / A);
+    }
 }
 
 #[test]
@@ -112,7 +113,11 @@ fn length_preserves_errors_and_resets_the_cached_vertex_between_rings() {
     let inner = Ring::new([p(0.02, 0.02), p(0.05, 0.02), p(0.04, 0.08)]).unwrap();
     let region = s.difference(&outer, &inner).unwrap();
     assert_eq!(region.rings().len(), 2);
-    let perimeter = s.perimeter(&region).unwrap();
+    let perimeter = s
+        .measurements()
+        .with_linear_error(Metres::new(1e-8).unwrap())
+        .perimeter(&region)
+        .unwrap();
     assert!((m.perimeter(&region).unwrap() - perimeter).abs() < 0.001);
 }
 
@@ -145,6 +150,12 @@ fn dispatch_is_conditional_on_the_requested_outputs() {
     s.bearing(a, b).unwrap();
     s.inverse(a, b).unwrap();
     s.length(&line).unwrap();
+    assert_eq!(take_chord(), 4);
+    let strict = m.with_linear_error(Metres::new(1e-8).unwrap());
+    strict.distance(a, b).unwrap();
+    strict.bearing(a, b).unwrap();
+    strict.inverse(a, b).unwrap();
+    strict.length(&line).unwrap();
     assert_eq!(take_chord(), 0);
     m.distance(a, b).unwrap();
     m.bearing(a, b).unwrap();
@@ -152,9 +163,20 @@ fn dispatch_is_conditional_on_the_requested_outputs() {
     m.length(&line).unwrap();
     assert_eq!(take_chord(), 4);
 
+    // Each individual chord bound fits at 0.98°, but the combined
+    // displacement exceeds 1 mm. Refine the pair from the original inputs.
+    let (west, east) = (p(0., 0.), p(0.98, 0.));
+    s.distance(west, east).unwrap();
+    s.bearing(west, east).unwrap();
+    assert_eq!(take_chord(), 2);
+    let (d, az) = s.inverse(west, east).unwrap();
+    assert_eq!(take_chord(), 0);
+    assert!((d - A * 0.98_f64.to_radians()).abs() <= 0.001);
+    assert_eq!(az, 90.);
+
     // The direction passes at this separation, but the distance needs
     // a larger allowance. An unverified pair must fall back together.
-    let c = p(-178., 45.);
+    let c = p(-178.8, 45.);
     m.distance(a, c).unwrap();
     m.inverse(a, c).unwrap();
     assert_eq!(take_chord(), 0);
@@ -164,7 +186,7 @@ fn dispatch_is_conditional_on_the_requested_outputs() {
         .unwrap();
     assert_eq!(take_chord(), 2);
 
-    let close = p(179.7000001, 45.);
+    let close = p(179.7000000001, 45.);
     m.bearing(a, close).unwrap();
     m.inverse(a, close).unwrap();
     m.bearing(a, p(0., 90.)).unwrap();

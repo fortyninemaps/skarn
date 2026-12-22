@@ -356,31 +356,37 @@ fn main() -> Result<(), skarn::Error> {
 
 ## Accuracy goals
 
-A maximum numerical error must be positive and finite. Limits use
-the same units as the measurement. For example,
-`WGS84.length(route, max_error=0.10)` allows ten centimetres of
-error over the whole route.
+The default linear limit is **1 mm on WGS84**. The limit scales with
+the equatorial radius on other spheroids. An explicit limit must be
+positive and finite. For example, `WGS84.length(route, max_error=0.10)`
+allows ten centimetres of error over the whole route.
 
-In Python, pass limits by keyword. Omit a keyword or pass `None` to keep
-the default. In Rust, call `s.measurements()` to get a `Measurements<'_>`
-view that borrows `s`. Each `with_…` method returns a new view and leaves the
-original unchanged.
+In Python, pass `max_error` by keyword. Omit the keyword or pass `None`
+to keep the default. In Rust, `s.measurements()` returns a
+`Measurements<'_>` view that borrows `s`. Each setter returns a new view
+and leaves the original unchanged.
 
-| Result | Python keyword | Rust method on the view |
+| Methods | Python keyword | Rust method on the view |
 | --- | --- | --- |
-| `distance`, `length`, `perimeter` | `max_error` | `with_linear_error(Metres)` |
-| `inverse` distance | `max_distance_error` | `with_linear_error(Metres)` |
-| `bearing` | `max_error_deg` | `with_bearing_error(Degrees)` |
-| `inverse` bearing | `max_bearing_error_deg` | `with_bearing_error(Degrees)` |
-| `walk` destination on the surface | `max_position_error` | `with_position_error(Metres)` |
+| `distance`, `bearing`, `inverse`, `walk`, `length`, `perimeter` | `max_error` | `with_linear_error(Metres)` |
 | `area`, `signed_area` | `max_error` | `with_area_error(SquareMetres)` |
 
-The Rust view supports the eight measurement methods in the table with the same
-arguments and return types as on `Spheroid`. Create limits with
-`Metres::new(value)?`, `Degrees::new(value)?` or `SquareMetres::new(value)?`.
-All three accept an `f64` value, accessible through `.get()`. The names `Metres` and
-`SquareMetres` reflect WGS84's units. For a custom spheroid, pass values in the
-unit of the equatorial radius and the square of that unit respectively.
+The linear limit uses the unit of the equatorial radius. The area
+limit uses the square of that unit. In Rust, `Metres::new(value)?`
+and `SquareMetres::new(value)?` validate an `f64` and `.get()` returns
+the supplied value.
+
+Bearings still use degrees. The error limit measures how closely the
+route reaches the target from the supplied start.
+
+- `bearing` gives a direction for a shortest route to a point within
+  the limit of the target. A longer route generally requires a more
+  precise direction.
+- `inverse` gives a distance and bearing that reach **one such point
+  together**. Separate `distance` and `bearing` calls can choose
+  different nearby points.
+- `walk` bounds the surface distance between the returned point and
+  the exact endpoint for the supplied inputs.
 
 ### Examples
 
@@ -388,21 +394,17 @@ unit of the equatorial radius and the square of that unit respectively.
 from skarn import Point, WGS84
 
 a, b = Point(-123, 49), Point(-73, 40)
-distance, bearing = WGS84.inverse(
-    a, b, max_distance_error=0.10, max_bearing_error_deg=0.001
-)
-end = WGS84.walk(a, bearing, distance, max_position_error=0.10)
+distance, bearing = WGS84.inverse(a, b, max_error=0.10)
+end = WGS84.walk(a, bearing, distance, max_error=0.10)
 ```
 
 ```rust
-use skarn::{Degrees, Metres, Point, Spheroid};
+use skarn::{Metres, Point, Spheroid};
 
 fn main() -> Result<(), skarn::Error> {
     let s = Spheroid::wgs84();
     let survey = s.measurements()
-        .with_linear_error(Metres::new(0.10)?)
-        .with_bearing_error(Degrees::new(0.001)?)
-        .with_position_error(Metres::new(0.10)?);
+        .with_linear_error(Metres::new(0.10)?);
     let a = Point::new(-123.0, 49.0)?;
     let b = Point::new(-73.0, 40.0)?;
     let (distance, bearing) = survey.inverse(a, b)?;
@@ -412,10 +414,9 @@ fn main() -> Result<(), skarn::Error> {
 }
 ```
 
-Here `walk` checks the destination for the **supplied** bearing and
-distance. Those numbers have already been rounded, so `end` could be more
-than ten centimetres from `b`. See [Precision and error](precision.md)
-for default limits, error checks and the scope of each guarantee.
+Each call has a separate ten-centimetre allowance. The final point
+`end` can be up to twenty centimetres from `b` by the triangle
+inequality. See [Precision and error](precision.md) for details.
 
 ## Errors
 

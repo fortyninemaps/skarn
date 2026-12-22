@@ -163,7 +163,20 @@ fn benchmark(settings: &Settings, line: &str) {
                 time!(s.overlaps(&l, &r))
             } else {
                 time!(s.overlap(&l, &r), |lines| {
-                    let length: Result<f64, Error> = lines.iter().map(|l| s.length(l)).sum();
+                    // The untimed geometry summary needs comparable lengths
+                    // even for overlaps far shorter than a millimetre.
+                    let length: Result<f64, Error> = lines
+                        .iter()
+                        .map(|line| {
+                            let d = s.length(line)?;
+                            #[cfg(linear_limits)]
+                            let d = s
+                                .measurements()
+                                .with_linear_error(skarn::Metres::new(12. * f64::EPSILON * d)?)
+                                .length(line)?;
+                            Ok(d)
+                        })
+                        .sum();
                     format!("{},{}", lines.len(), area(length))
                 })
             }

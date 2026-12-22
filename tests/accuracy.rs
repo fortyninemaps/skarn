@@ -1,5 +1,5 @@
 //! Requested bounds apply to the rounded result for the stored inputs.
-use skarn::{Degrees, Error, LineString, Metres, Point, Ring, Spheroid, SquareMetres};
+use skarn::{Error, LineString, Metres, Point, Ring, Spheroid, SquareMetres};
 use std::f64::consts::{FRAC_PI_2, PI};
 
 fn p(x: f64, y: f64) -> Point {
@@ -21,12 +21,10 @@ fn insufficient<T: std::fmt::Debug>(result: Result<T, Error>) {
 fn goals_are_positive_finite_and_keep_their_units() {
     for x in [-1., -0., 0., f64::NEG_INFINITY, f64::INFINITY, f64::NAN] {
         assert_eq!(Metres::new(x), Err(Error::InvalidTolerance));
-        assert_eq!(Degrees::new(x), Err(Error::InvalidTolerance));
         assert_eq!(SquareMetres::new(x), Err(Error::InvalidTolerance));
     }
     for x in [f64::from_bits(1), 0.1, f64::MAX] {
         assert_eq!(Metres::new(x).unwrap().get(), x);
-        assert_eq!(Degrees::new(x).unwrap().get(), x);
         assert_eq!(SquareMetres::new(x).unwrap().get(), x);
     }
 }
@@ -64,32 +62,49 @@ fn the_linear_goal_includes_rounding_and_applies_once_to_the_sum() {
 fn inverse_checks_both_outputs_including_the_wrap_to_zero() {
     let s = Spheroid::sphere(1.).unwrap();
     // From the south pole the bearing is exactly -gap modulo 360°.
+    // At ten degrees, rounding the arc costs 9.89e-18 and rounding
+    // the heading costs 2.15e-17 transversely. The endpoint misses
+    // by 2.37e-17, even though each component fits in 2.2e-17.
     let gap = 2_f64.powi(-47);
-    let (a, b) = (p(0., -90.), p(-gap, 0.));
-    let m = s
-        .measurements()
-        .with_linear_error(Metres::new(7e-17).unwrap())
-        .with_bearing_error(Degrees::new(gap).unwrap());
+    let (a, b) = (p(0., -90.), p(-gap, -80.));
+    let measure = |e| s.measurements().with_linear_error(Metres::new(e).unwrap());
+    let m = measure(2.2e-17);
+    assert_eq!(m.distance(a, b), Ok(PI / 18.));
     assert_eq!(m.bearing(a, b), Ok(0.));
-    assert_eq!(m.inverse(a, b), Ok((FRAC_PI_2, 0.)));
-    let smaller = f64::from_bits(gap.to_bits() - 1);
-    let angular = m.with_bearing_error(Degrees::new(smaller).unwrap());
-    insufficient(angular.bearing(a, b));
-    insufficient(angular.inverse(a, b));
-    assert_eq!(angular.distance(a, b), Ok(FRAC_PI_2));
-    let linear = m.with_linear_error(Metres::new(6e-17).unwrap());
-    insufficient(linear.inverse(a, b));
-    assert_eq!(linear.bearing(a, b), Ok(0.));
+    insufficient(m.inverse(a, b));
+    assert_eq!(measure(2.4e-17).inverse(a, b), Ok((PI / 18., 0.)));
+    insufficient(measure(2.1e-17).bearing(a, b));
+    insufficient(m.bearing(a, p(-gap, -70.)));
     assert_eq!(s.inverse(a, b), s.measurements().inverse(a, b));
+}
+
+#[test]
+fn rounded_lengths_remain_shortest_on_each_side_of_the_cut() {
+    // In units of the least subnormal, 4π rounds to 13 and the
+    // oblate equatorial cusp at 6π(1−f) rounds to 19. Both rounded
+    // paths would extend past the last minimising endpoint.
+    let unit = f64::from_bits(1);
+    let a = p(0., 0.);
+    for (radius, f, longitude, expected) in [
+        (4., 0., 179.99999999999997, 12.),
+        (4., -0.02, 179.99999999999997, 12.),
+        (6., 1. / 64., 177.1875, 18.),
+    ] {
+        let s = Spheroid::new(radius * unit, f).unwrap();
+        let m = s
+            .measurements()
+            .with_linear_error(Metres::new(unit).unwrap());
+        let b = p(longitude, 0.);
+        assert_eq!(m.distance(a, b), Ok(expected * unit));
+        assert_eq!(m.inverse(a, b), Ok((expected * unit, 90.)));
+        assert_eq!(m.bearing(a, b), Ok(90.));
+    }
 }
 
 #[test]
 fn walk_checks_the_stored_endpoint_at_the_antimeridian_and_pole() {
     let s = Spheroid::sphere(1.).unwrap();
-    let measure = |e| {
-        s.measurements()
-            .with_position_error(Metres::new(e).unwrap())
-    };
+    let measure = |e| s.measurements().with_linear_error(Metres::new(e).unwrap());
     // The supplied length falls 6.12323… × 10⁻¹⁷ m short of a quarter turn.
     // The closest representable latitude or longitude rounds to the turn.
     for (bearing, expected) in [(90., p(-180., 0.)), (0., p(90., 90.))] {
@@ -108,6 +123,13 @@ fn area_checks_signed_results_and_full_coverage_even_with_a_warm_cache() {
     };
     let ring = octant();
     let reverse = ring.reversed();
+    // Configuring either limit preserves the other.
+    let tiny = Metres::new(f64::from_bits(1)).unwrap();
+    let mixed = measure(7e-17).with_linear_error(tiny);
+    assert_eq!(mixed.area(&ring), Ok(FRAC_PI_2));
+    insufficient(mixed.distance(p(0., 0.), p(90., 0.)));
+    let mixed = mixed.with_area_error(SquareMetres::new(1.).unwrap());
+    insufficient(mixed.distance(p(0., 0.), p(90., 0.)));
     insufficient(measure(6e-17).area(&ring));
     insufficient(measure(6e-17).signed_area(&reverse));
     assert_eq!(measure(7e-17).area(&ring), Ok(FRAC_PI_2));
@@ -171,9 +193,7 @@ fn short_arcs_cannot_bypass_tight_goals() {
     let tiny = f64::from_bits(1);
     let m = s
         .measurements()
-        .with_linear_error(Metres::new(tiny).unwrap())
-        .with_bearing_error(Degrees::new(tiny).unwrap())
-        .with_position_error(Metres::new(tiny).unwrap());
+        .with_linear_error(Metres::new(tiny).unwrap());
     insufficient(m.distance(a, b));
     insufficient(m.bearing(a, b));
     insufficient(m.inverse(a, b));
@@ -196,7 +216,7 @@ fn regional_position_limit_across_the_antimeridian() {
     for cap in [0.001, 0.1] {
         let m = earth
             .measurements()
-            .with_position_error(Metres::new(cap).unwrap());
+            .with_linear_error(Metres::new(cap).unwrap());
         let q = m.walk(p(179., 47.), 63., 1_000_000.).unwrap();
         let dx = (q.longitude() - end.longitude()).abs();
         let dy = (q.latitude() - end.latitude()).abs();
@@ -210,10 +230,7 @@ fn short_point_limits_scale_to_subnormal_lengths_and_large_radii() {
     for radius in [f64::MIN_POSITIVE, 1., 2.8e307] {
         let s = Spheroid::sphere(radius).unwrap();
         let limit = Metres::new(radius * 1e-8).unwrap();
-        let m = s
-            .measurements()
-            .with_linear_error(limit)
-            .with_position_error(limit);
+        let m = s.measurements().with_linear_error(limit);
         let start = p(179., 0.);
         let end = p(-179., 0.);
         let angle = 2_f64.to_radians();
@@ -232,7 +249,7 @@ fn short_walk_limits_cover_crossing_and_approaching_a_pole() {
     let s = Spheroid::sphere(1.).unwrap();
     let m = s
         .measurements()
-        .with_position_error(Metres::new(1e-8).unwrap());
+        .with_linear_error(Metres::new(1e-8).unwrap());
     let start = p(179., 85.);
     let pole = m.walk(start, 0., 5_f64.to_radians()).unwrap();
     assert!((90. - pole.latitude()).to_radians() < 1e-8);
@@ -249,8 +266,6 @@ fn relaxed_goals_preserve_ambiguity_and_validation_errors() {
     let m = s
         .measurements()
         .with_linear_error(Metres::new(f64::MAX).unwrap())
-        .with_bearing_error(Degrees::new(f64::MAX).unwrap())
-        .with_position_error(Metres::new(f64::MAX).unwrap())
         .with_area_error(SquareMetres::new(f64::MAX).unwrap());
     assert!(m.distance(a, b).is_ok());
     assert_eq!(m.bearing(a, b), Err(Error::AmbiguousGeodesic));
@@ -274,17 +289,10 @@ fn continental_trials_still_check_the_rounded_results() {
     let linear = s
         .measurements()
         .with_linear_error(Metres::new(1e-12).unwrap());
-    let angular = s
-        .measurements()
-        .with_bearing_error(Degrees::new(1e-16).unwrap());
-    let position = s
-        .measurements()
-        .with_position_error(Metres::new(1e-12).unwrap());
     insufficient(linear.distance(a, b));
     insufficient(linear.inverse(a, b));
-    insufficient(angular.bearing(a, b));
-    insufficient(angular.inverse(a, b));
-    insufficient(position.walk(a, 85., 4e6));
+    insufficient(linear.bearing(a, b));
+    insufficient(linear.walk(a, 85., 4e6));
 }
 
 #[cfg(feature = "bench-counters")]
@@ -293,23 +301,18 @@ fn relaxed_goals_can_avoid_retries_on_long_wgs84_arcs() {
     use skarn::bench_counters::take;
     let s = Spheroid::wgs84();
     let a = p(-123., 49.);
-    let m = s
+    let precise = s
         .measurements()
-        .with_linear_error(Metres::new(1.).unwrap())
-        .with_bearing_error(Degrees::new(0.001).unwrap())
-        .with_position_error(Metres::new(1.).unwrap());
-    // The continental pair now meets the defaults on the first pass.
-    // The longer pair still exercises both general precision retries.
+        .with_linear_error(Metres::new(1e-8).unwrap());
     for (b, length, retries) in [(p(-73., 40.), 4e6, 0), (p(-43., 40.), 6e6, 2)] {
         take();
-        let (distance, bearing) = s.inverse(a, b).unwrap();
-        let end = s.walk(a, 85., length).unwrap();
+        let (distance, bearing) = precise.inverse(a, b).unwrap();
+        let end = precise.walk(a, 85., length).unwrap();
         assert_eq!(take()[4], retries);
-        let (d, az) = m.inverse(a, b).unwrap();
-        let walked = m.walk(a, 85., length).unwrap();
+        let (d, az) = s.inverse(a, b).unwrap();
+        let walked = s.walk(a, 85., length).unwrap();
         assert_eq!(take(), [2, 0, 0, 0, 0]);
-        assert!((distance - d).abs() <= 1.);
-        assert!((bearing - az).abs() <= 0.001);
-        assert!(s.distance(end, walked).unwrap() <= 1.);
+        assert!((distance - d).hypot(distance * (bearing - az).to_radians()) <= 0.001);
+        assert!(precise.distance(end, walked).unwrap() <= 0.001);
     }
 }

@@ -5,7 +5,7 @@ use crate::numeric::{
     ball::{Ball, exact},
     direction,
 };
-use crate::{Metres, Point, Spheroid};
+use crate::{LinearError, Point, Spheroid};
 use std::f64::consts::PI;
 
 const DEG: f64 = 180. / PI;
@@ -95,7 +95,7 @@ impl Spheroid {
         start: Point,
         bearing: f64,
         distance: f64,
-        limit: Option<Metres>,
+        limit: LinearError,
     ) -> Option<Point> {
         let radius = self.equatorial_radius();
         let length = distance / radius;
@@ -103,7 +103,7 @@ impl Spheroid {
         // in surface distance. Tighter goals need a separate endpoint check.
         if !(1e-30..=0.00016).contains(&length)
             || start.latitude.abs() > 75.
-            || limit.is_some_and(|l| l.get() / radius < 4e-16)
+            || limit.arc_budget(radius) < 4e-16
         {
             return None;
         }
@@ -191,12 +191,21 @@ mod tests {
         let earth = Spheroid::wgs84();
         let start = Point::new(-123., 49.).unwrap();
         let walk = |d, limit| earth.short_walk(start, 85., d, limit);
-        assert!(walk(500., None).is_some());
+        assert!(walk(500., LinearError::Default).is_some());
         assert_eq!(
-            walk(500., Some(Metres::new(0.1).unwrap())),
-            walk(500., None)
+            walk(
+                500.,
+                LinearError::Absolute(crate::Metres::new(0.1).unwrap())
+            ),
+            walk(500., LinearError::Default)
         );
-        assert!(walk(500., Some(Metres::new(1e-12).unwrap())).is_none());
-        assert!(walk(447., None).is_none());
+        assert!(
+            walk(
+                500.,
+                LinearError::Absolute(crate::Metres::new(1e-12).unwrap())
+            )
+            .is_none()
+        );
+        assert!(walk(447., LinearError::Default).is_none());
     }
 }

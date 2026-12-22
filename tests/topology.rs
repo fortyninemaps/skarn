@@ -23,13 +23,16 @@ fn shapes() -> [Spheroid; 4] {
 #[test]
 fn spatial_exclusion_keeps_bowed_arcs_and_close_points() {
     for s in shapes() {
+        let m = s
+            .measurements()
+            .with_linear_error(skarn::Metres::new(s.equatorial_radius() * 2e-15).unwrap());
         for (west, east, lat) in [(179., -179., 70.), (-35., 35., 89.9), (-40., 40., -45.)] {
             let a = p(west, lat);
             let b = p(east, lat);
-            let (d, bearing) = s.inverse(a, b).unwrap();
+            let (d, bearing) = m.inverse(a, b).unwrap();
             let r = rect(west, lat, east, lat - lat.signum());
             for fraction in [0.125, 0.5, 0.875] {
-                let q = s.walk(a, bearing, d * fraction).unwrap();
+                let q = m.walk(a, bearing, d * fraction).unwrap();
                 assert!(q.latitude().abs() > lat.abs());
                 assert_eq!(s.covers(&r, q), Ok(true));
                 assert_eq!(s.contains(&r, q), Ok(false));

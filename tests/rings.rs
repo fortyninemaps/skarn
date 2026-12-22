@@ -276,7 +276,11 @@ fn spheroidal_buffers_preserve_the_radius_across_the_date_line() {
         let ring = s.buffer_point(origin, 1., 12).unwrap();
         assert!(s.contains(&ring, origin).unwrap());
         for &vertex in &ring {
-            let radius = s.distance(origin, vertex).unwrap();
+            let radius = s
+                .measurements()
+                .with_linear_error(skarn::Metres::new(4e-15).unwrap())
+                .distance(origin, vertex)
+                .unwrap();
             assert!((radius - 1.).abs() <= 64. * f64::EPSILON);
         }
     }

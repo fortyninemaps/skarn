@@ -16,14 +16,14 @@ use crate::numeric::{
     Degrees, Double, Interval, Scale,
     ball::{Ball, by_order, exact},
     lanes::Lanes,
-    longitude_delta, rounded_angle, rounded_bearing,
+    longitude_delta,
 };
-use crate::{Metres, Point, Spheroid};
+use crate::{LinearError, Point, Spheroid};
 
 const ONE: Ball = exact(1.);
 
 // C selects the centre precision throughout a calculation. Only distance
-// and walk with explicit limits can try an uncompensated centre.
+// and walk measurements can try an uncompensated centre.
 type Scalar<const C: bool> = Ball<f64, C>;
 
 #[derive(Clone, Copy)]
@@ -333,8 +333,10 @@ fn local_arc(length: Ball) -> Option<Interval<f64>> {
 }
 
 impl<const C: bool> Solution<f64, C> {
-    pub fn length(&self, scale: Scale, limit: Option<Metres>) -> Option<f64> {
-        scale.length(&self.length.interval::<Double>()?, limit).ok()
+    pub fn length(&self, scale: Scale, limit: LinearError) -> Option<f64> {
+        scale
+            .distance(&self.length.interval::<Double>()?, limit)
+            .ok()
     }
 }
 
@@ -343,12 +345,24 @@ impl Solution {
         local_arc(self.length)
     }
 
-    pub fn bearing(&self, limit: Option<crate::Degrees>) -> Option<f64> {
+    fn heading(&self) -> Option<Interval<Double>> {
         let mut angle = degrees(atan2(self.east, self.north, rotation)?)?;
         if angle.value < 0. {
             angle = angle + exact(360.);
         }
-        rounded_bearing(&angle.interval::<Double>()?, limit).ok()
+        angle.interval()
+    }
+
+    pub fn bearing(&self, scale: Scale, limit: LinearError) -> Option<f64> {
+        scale
+            .bearing(&self.length.interval()?, &self.heading()?, limit)
+            .ok()
+    }
+
+    pub fn inverse(&self, scale: Scale, limit: LinearError) -> Option<(f64, f64)> {
+        scale
+            .inverse(&self.length.interval()?, &self.heading()?, limit)
+            .ok()
     }
 }
 
@@ -378,13 +392,8 @@ impl Input {
 }
 
 impl Shortest {
-    pub(super) fn local_distance(
-        &self,
-        f: f64,
-        scale: Scale,
-        limit: Option<Metres>,
-    ) -> Option<f64> {
-        if limit.is_some_and(|cap| scale.allows_binary64_centre(cap)) {
+    pub(super) fn local_distance(&self, f: f64, scale: Scale, limit: LinearError) -> Option<f64> {
+        if scale.allows_binary64_centre(limit) {
             let input = Input::new(self.start, self.end)?;
             let model = Model::new(f)?;
             if let Some(result) = model
@@ -476,7 +485,7 @@ impl Spheroid {
         start: Point,
         bearing: f64,
         distance: f64,
-        limit: Option<Metres>,
+        limit: Option<LinearError>,
     ) -> Option<Point> {
         let radius = self.equatorial_radius();
         if !(1e-30..=0.17).contains(&(distance / radius)) || start.latitude.abs() == 90. {
@@ -484,25 +493,17 @@ impl Spheroid {
         }
         let m = Model::new(self.flattening())?;
         let target = m.walk_target(distance, radius)?;
-        let goal = limit.map_or(WalkGoal::Unique, WalkGoal::Position);
         if limit.is_some_and(|cap| Scale::new(radius).allows_binary64_centre(cap)) {
-            if let Some(point) = m.walk(start, bearing, radius, goal, |z, rate, norm| {
+            if let Some(point) = m.walk(start, bearing, radius, limit, |z, rate, norm| {
                 m.binary_walk_arc(z, rate, norm, Ball::splat(target))
             }) {
                 return Some(point);
             }
         }
-        m.walk(start, bearing, radius, goal, |z, rate, norm| {
+        m.walk(start, bearing, radius, limit, |z, rate, norm| {
             m.walk_arc(z, rate, norm, target)
         })
     }
-}
-
-#[derive(Clone, Copy)]
-enum WalkGoal {
-    Unique,
-    AngularLimit,
-    Position(Metres),
 }
 
 impl Model {
@@ -518,7 +519,7 @@ impl Model {
         start: Point,
         bearing: f64,
         radius: f64,
-        goal: WalkGoal,
+        limit: Option<LinearError>,
         integrate: impl FnOnce(Scalar<C>, Scalar<C>, Scalar<C>) -> Option<(Scalar<C>, Scalar<C>)>,
     ) -> Option<Point> {
         let (p, norm) = self.reduced_latitude(rotation(radians(Ball::exact(start.latitude))?)?)?;
@@ -546,27 +547,18 @@ impl Model {
             (x * x + y * y).sqrt()? * Ball::splat(self.b),
             rotation,
         )?)?;
-        if let WalkGoal::Position(limit) = goal {
-            return Scale::new(radius)
-                .position(
-                    &lon.interval::<Double>()?,
-                    &lat.interval::<Double>()?,
-                    limit,
-                )
-                .ok();
+        let (lon, lat) = (lon.interval::<Double>()?, lat.interval::<Double>()?);
+        if let Some(limit) = limit {
+            return Scale::new(radius).position(&lon, &lat, limit).ok();
         }
-        let output = |value: Scalar<C>| {
-            let range = value.interval::<Double>()?;
-            if matches!(goal, WalkGoal::Unique) {
-                // Ziv's rounding test (1991) for the short walk.
-                let (a, b) = range.scaled_endpoints(0);
-                if a != b {
-                    return None;
-                }
-            }
-            rounded_angle(&range).ok()
+        // Buffer construction still needs unique coordinate rounding
+        // (Ziv, 1991), independently of public measurement limits.
+        let unique = |range: Interval<Double>| {
+            let (a, b) = range.scaled_endpoints(0);
+            (a == b).then_some(())?;
+            crate::numeric::rounded_angle(&range).ok()
         };
-        Point::new(output(lon)?, output(lat)?).ok()
+        Point::new(unique(lon)?, unique(lat)?).ok()
     }
 }
 
@@ -593,8 +585,8 @@ mod tests {
                 let input = Input::new(a, b).unwrap();
                 let result = model.solve(|_| input, rotation::<false>).unwrap();
                 let scale = Scale::new(6_378_137.);
-                let cap = Metres::new(0.1).unwrap();
-                assert!(result.length(scale, Some(cap)).is_some());
+                let cap = LinearError::Absolute(crate::Metres::new(0.1).unwrap());
+                assert!(result.length(scale, cap).is_some());
                 let path = Shortest { start: a, end: b };
                 let crate::geodesic::Inverse::Unique { length, .. } =
                     path.solve(&reference).unwrap()

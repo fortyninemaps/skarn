@@ -322,6 +322,10 @@ impl<T: Endpoint> Interval<T> {
         self.lo <= inner.lo && inner.hi <= self.hi
     }
 
+    pub(crate) fn at_least(&self, value: f64) -> bool {
+        self.lo >= T::input(value, true)
+    }
+
     pub(crate) fn positive(&self) -> bool {
         self.lo > T::input(0.0, false)
     }

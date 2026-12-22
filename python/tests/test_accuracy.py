@@ -21,29 +21,28 @@ class AccuracyTests(unittest.TestCase):
 
     def test_goals_are_optional_validated_keywords(self):
         s, a, b, ring = self.s, self.a, self.b, self.octant
-        for method, args, name in [
-            (s.distance, (a, b), "max_error"),
-            (s.length, (self.route,), "max_error"),
-            (s.perimeter, (ring,), "max_error"),
-            (s.area, (ring,), "max_error"),
-            (s.signed_area, (ring,), "max_error"),
-            (s.walk, (a, 90, 1), "max_position_error"),
-            (s.bearing, (a, b), "max_error_deg"),
-            (s.inverse, (a, b), "max_distance_error"),
-            (s.inverse, (a, b), "max_bearing_error_deg"),
+        for method, args in [
+            (s.distance, (a, b)),
+            (s.length, (self.route,)),
+            (s.perimeter, (ring,)),
+            (s.area, (ring,)),
+            (s.signed_area, (ring,)),
+            (s.walk, (a, 90, 1)),
+            (s.bearing, (a, b)),
+            (s.inverse, (a, b)),
         ]:
-            with self.subTest(method=method, name=name):
-                self.assertEqual(method(*args), method(*args, **{name: None}))
+            with self.subTest(method=method):
+                self.assertEqual(method(*args), method(*args, max_error=None))
                 with self.assertRaises(TypeError):
                     method(*args, 1)
                 for error in (0, -0.0, -1, math.inf, -math.inf, math.nan):
                     with self.assertRaisesRegex(ValueError, "positive and finite"):
-                        method(*args, **{name: error})
+                        method(*args, max_error=error)
 
         with self.assertRaises(ValueError):
-            s.inverse(a, a, max_bearing_error_deg=0)
+            s.inverse(a, a, max_error=0)
         with self.assertRaises(ValueError):
-            s.walk(a, 90, 0, max_position_error=0)
+            s.walk(a, 90, 0, max_error=0)
 
     def test_absolute_error_applies_to_the_rounded_total(self):
         s, a, b, ring = self.s, self.a, self.b, self.octant
@@ -63,33 +62,26 @@ class AccuracyTests(unittest.TestCase):
         with self.assertRaises(InsufficientPrecisionError):
             s.signed_area(ring, max_error=6e-17)
 
-    def test_inverse_keeps_separate_goals_and_tie_rules(self):
-        gap = 2.0**-47
-        a, b = Point(0, -90), Point(-gap, 0)
+    def test_inverse_shares_one_endpoint_budget_and_preserves_ties(self):
+        a, b = Point(0, -90), Point(-(2.0**-47), -80)
         s = self.s
-        self.assertEqual(s.bearing(a, b, max_error_deg=gap), 0)
-        self.assertEqual(
-            s.inverse(a, b, max_distance_error=7e-17, max_bearing_error_deg=gap),
-            (math.pi / 2, 0),
-        )
+        self.assertEqual(s.bearing(a, b, max_error=2.2e-17), 0)
+        self.assertEqual(s.distance(a, b, max_error=2.2e-17), math.pi / 18)
+        self.assertEqual(s.inverse(a, b, max_error=2.4e-17), (math.pi / 18, 0))
         with self.assertRaises(InsufficientPrecisionError):
-            s.inverse(a, b, max_distance_error=6e-17)
+            s.inverse(a, b, max_error=2.2e-17)
         with self.assertRaises(InsufficientPrecisionError):
-            s.inverse(a, b, max_bearing_error_deg=gap / 2)
-        with self.assertRaises(InsufficientPrecisionError):
-            s.bearing(a, b, max_error_deg=gap / 2)
+            s.bearing(a, b, max_error=2.1e-17)
         with self.assertRaises(AmbiguousGeodesicError):
-            WGS84.inverse(
-                self.a, Point(179.8, 0), max_bearing_error_deg=360, max_distance_error=1
-            )
+            WGS84.inverse(self.a, Point(179.8, 0), max_error=1)
 
     def test_walk_checks_endpoint_in_radius_units(self):
         end = self.s.walk(
-            self.b, bearing=90, distance=math.pi / 2, max_position_error=7e-17
+            self.b, bearing=90, distance=math.pi / 2, max_error=7e-17
         )
         self.assertEqual(end, Point(-180, 0))
         with self.assertRaises(InsufficientPrecisionError):
-            self.s.walk(self.b, 90, math.pi / 2, max_position_error=6e-17)
+            self.s.walk(self.b, 90, math.pi / 2, max_error=6e-17)
 
     def test_error_limits_scale_with_the_result_units(self):
         # Doubling the radius doubles the quarter-circle distance and
@@ -98,10 +90,10 @@ class AccuracyTests(unittest.TestCase):
         a, b = self.a, self.b
         self.assertEqual(s.distance(a, b, max_error=1.3e-16), math.pi)
         with self.assertRaises(InsufficientPrecisionError):
-            s.inverse(a, b, max_distance_error=7e-17)
-        self.assertEqual(s.walk(a, 90, math.pi, max_position_error=1.3e-16), b)
+            s.inverse(a, b, max_error=7e-17)
+        self.assertEqual(s.walk(a, 90, math.pi, max_error=1.3e-16), b)
         with self.assertRaises(InsufficientPrecisionError):
-            s.walk(a, 90, math.pi, max_position_error=7e-17)
+            s.walk(a, 90, math.pi, max_error=7e-17)
         self.assertEqual(s.area(self.octant, max_error=2.6e-16), math.tau)
         with self.assertRaises(InsufficientPrecisionError):
             s.area(self.octant, max_error=1.3e-16)

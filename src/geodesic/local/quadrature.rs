@@ -49,7 +49,7 @@ impl Rule {
         }
     }
 
-    // For an explicit limit the quadrature can spend up to 2e-12
+    // For a linear limit the quadrature can spend up to 2e-12
     // radians on either integral. Always charge the actual tail below.
     fn for_binary64(a: f64) -> Self {
         if a < 0.001 {
