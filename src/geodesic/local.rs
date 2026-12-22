@@ -95,6 +95,52 @@ struct Model {
     f: Ball,
 }
 
+pub(super) struct LongitudeEstimate {
+    // The short solver also uses the chord geometry for quadrature.
+    b: f64,
+    m: f64,
+    n: f64,
+    g0: f64,
+    pub(super) drift: f64,
+}
+
+#[inline]
+pub(super) fn longitude_estimate(
+    c: f64,
+    e2: f64,
+    (sin1, cos1): (f64, f64),
+    (sin2, cos2): (f64, f64),
+    target: f64,
+) -> LongitudeEstimate {
+    let b = cos1 * cos2;
+    let m = (sin1 + sin2) * 0.5;
+    let n = (sin2 - sin1) * 0.5;
+    let dc = (cos2 - cos1) * 0.5;
+    let g0 = n * n + dc * dc;
+
+    // Expand the longitude integral about the mean endpoint height.
+    // g is the squared half chord of the auxiliary arc.
+    let d = (c * c + e2 * m * m).sqrt();
+    let a = e2 * b / (1. + d);
+    let t0 = target / (1. - a);
+    let h1 = -e2 / (2. * d * (1. + d));
+    let h2 = h1 * h1 * (1. + 3. * d) / d;
+    let tt = t0 * t0;
+    let g = g0 + b * tt * (0.25 - tt / 48.);
+    let avg = 1.
+        + (2. * g * (1. + h1 * m * m) + n * n * (h1 + 2. * h2 * m * m)) / 3.
+        + (8. / 15.) * g * g;
+    let k = a * (1. - tt * (1. / 6. - tt / 120.)) * avg;
+    let guess = target * k / (1. - k);
+    LongitudeEstimate {
+        b,
+        m,
+        n,
+        g0,
+        drift: guess,
+    }
+}
+
 impl Model {
     fn new(f: f64) -> Option<Self> {
         let f = exact(f);
@@ -135,26 +181,13 @@ impl Model {
         }
         let c = self.b.value;
         let e2 = self.f.value * (2. - self.f.value);
-        let b = cos1 * cos2;
-        let m = (sin1 + sin2) * 0.5;
-        let n = (sin2 - sin1) * 0.5;
-        let dc = (cos2 - cos1) * 0.5;
-        let g0 = n * n + dc * dc;
-
-        // Expand the longitude integral about the mean endpoint height.
-        // g is the squared half chord of the auxiliary arc.
-        let d = (c * c + e2 * m * m).sqrt();
-        let a = e2 * b / (1. + d);
-        let t0 = target / (1. - a);
-        let h1 = -e2 / (2. * d * (1. + d));
-        let h2 = h1 * h1 * (1. + 3. * d) / d;
-        let tt = t0 * t0;
-        let g = g0 + b * tt * (0.25 - tt / 48.);
-        let avg = 1.
-            + (2. * g * (1. + h1 * m * m) + n * n * (h1 + 2. * h2 * m * m)) / 3.
-            + (8. / 15.) * g * g;
-        let k = a * (1. - tt * (1. / 6. - tt / 120.)) * avg;
-        let guess = target * k / (1. - k);
+        let LongitudeEstimate {
+            b,
+            m,
+            n,
+            g0,
+            drift: guess,
+        } = longitude_estimate(c, e2, (sin1, cos1), (sin2, cos2), target);
         let t = target + guess;
         if t.abs() < 0.0016 && g0 < 6.4e-7 {
             return guess;

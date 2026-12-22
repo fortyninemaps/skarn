@@ -1,6 +1,6 @@
 //! Lengths and perimeters share one sum in units of the equatorial
 //! radius. Only the total needs to be representable in the output unit.
-use super::{Inverse, Model, Problem, Shortest, chord};
+use super::{Inverse, Model, Models, Problem, Shortest, chord};
 use crate::numeric::{Attempt, Endpoint, Failure, Interval, Scale, Series, Sum, longitude_delta};
 use crate::{Error, Metres, Point, Spheroid};
 
@@ -90,15 +90,21 @@ impl<E: ExactSizeIterator<Item = (Point, Point)> + Clone> Problem for Length<'_,
     const NAME: &'static str = "total length";
     type Output = f64;
 
+    fn estimate(&self, models: &Models, scale: Scale) -> Option<f64> {
+        let limit = self.limit?;
+        if self.edges.len() != 1 {
+            return None;
+        }
+        let (start, end) = self.edges.clone().next()?;
+        Shortest { start, end }.estimate_distance(models, scale, limit)
+    }
+
     fn local(&self, f: f64, scale: Scale) -> Option<f64> {
         if self.edges.len() != 1 {
             return None;
         }
         let (start, end) = self.edges.clone().next()?;
-        let path = Shortest { start, end };
-        self.limit
-            .and_then(|limit| path.chord_distance(f, scale, limit))
-            .or_else(|| path.local(f)?.length(scale, self.limit))
+        Shortest { start, end }.local(f)?.length(scale, self.limit)
     }
 
     fn evaluate<T: Endpoint>(&self, model: &Model<T>, scale: Scale) -> Attempt<f64> {

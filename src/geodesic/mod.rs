@@ -6,6 +6,7 @@ mod inverse;
 mod length;
 mod line;
 mod local;
+mod polynomial;
 mod series;
 mod short_walk;
 pub(crate) mod topology;
@@ -24,6 +25,7 @@ use std::sync::OnceLock;
 
 pub(super) struct Models {
     binary: Model<f64>,
+    polynomial: polynomial::Polynomial,
     double: OnceLock<Model<Double>>,
     wide: OnceLock<Model<Fixed<128>>>,
     extended: OnceLock<Model<Fixed<256>>>,
@@ -33,6 +35,7 @@ impl Models {
     pub fn new(flattening: f64) -> Self {
         Self {
             binary: Model::new(flattening),
+            polynomial: polynomial::Polynomial::new(flattening),
             double: OnceLock::new(),
             wide: OnceLock::new(),
             extended: OnceLock::new(),
@@ -51,6 +54,9 @@ impl Models {
     ) -> Result<P::Output, Error> {
         #[cfg(feature = "bench-counters")]
         crate::bench_counters::attempt::<f64>(false);
+        if let Some(value) = problem.estimate(self, scale) {
+            return Ok(value);
+        }
         if let Some(value) = problem.local(self.flattening(), scale) {
             #[cfg(feature = "bench-counters")]
             crate::bench_counters::local();
@@ -93,6 +99,9 @@ impl Models {
 pub(crate) trait Problem {
     const NAME: &'static str;
     type Output;
+    fn estimate(&self, _models: &Models, _scale: Scale) -> Option<Self::Output> {
+        None
+    }
     fn local(&self, _f: f64, _scale: Scale) -> Option<Self::Output> {
         None
     }
@@ -192,6 +201,11 @@ impl<T: Endpoint> Inverse<T> {
 }
 
 impl Shortest {
+    fn estimate_distance(&self, models: &Models, scale: Scale, limit: Metres) -> Option<f64> {
+        self.chord_distance(models.flattening(), scale, limit)
+            .or_else(|| models.polynomial.distance(self, scale, limit))
+    }
+
     // Resolve the exact identity before choosing a solver or scaling
     // a length. A pair of equal points has different semantics as an edge.
     fn distinct(start: Point, end: Point) -> Option<Self> {
@@ -314,10 +328,12 @@ impl Problem for Distance {
     const NAME: &'static str = "geodesic distance";
     type Output = f64;
 
+    fn estimate(&self, models: &Models, scale: Scale) -> Option<Self::Output> {
+        self.0.estimate_distance(models, scale, self.1?)
+    }
+
     fn local(&self, f: f64, scale: Scale) -> Option<Self::Output> {
-        self.1
-            .and_then(|limit| self.0.chord_distance(f, scale, limit))
-            .or_else(|| self.0.local_distance(f, scale, self.1))
+        self.0.local_distance(f, scale, self.1)
     }
 
     fn continental(&self, model: &Model<f64>, scale: Scale) -> Option<Self::Output> {
@@ -357,10 +373,15 @@ impl Problem for Bearing {
     const NAME: &'static str = "geodesic bearing";
     type Output = f64;
 
+    fn estimate(&self, models: &Models, _scale: Scale) -> Option<Self::Output> {
+        let limit = self.1?;
+        self.0
+            .chord_bearing(models.flattening(), limit)
+            .or_else(|| models.polynomial.bearing(&self.0, limit))
+    }
+
     fn local(&self, f: f64, _scale: Scale) -> Option<Self::Output> {
-        self.1
-            .and_then(|limit| self.0.chord_bearing(f, limit))
-            .or_else(|| self.0.local(f)?.bearing(self.1))
+        self.0.local(f)?.bearing(self.1)
     }
 
     fn continental(&self, model: &Model<f64>, _scale: Scale) -> Option<Self::Output> {
@@ -378,11 +399,19 @@ impl Problem for DistanceAndBearing {
     const NAME: &'static str = "geodesic inverse";
     type Output = (f64, f64);
 
+    fn estimate(&self, models: &Models, scale: Scale) -> Option<Self::Output> {
+        let (linear, angular) = (self.linear_error?, self.bearing_error?);
+        self.path
+            .chord_inverse(models.flattening(), scale, linear, angular)
+            .or_else(|| {
+                models
+                    .polynomial
+                    .inverse(&self.path, scale, linear, angular)
+            })
+    }
+
     fn local(&self, f: f64, scale: Scale) -> Option<Self::Output> {
-        self.linear_error
-            .zip(self.bearing_error)
-            .and_then(|(linear, angular)| self.path.chord_inverse(f, scale, linear, angular))
-            .or_else(|| self.result(self.path.local(f)?, scale))
+        self.result(self.path.local(f)?, scale)
     }
 
     fn continental(&self, model: &Model<f64>, scale: Scale) -> Option<Self::Output> {
@@ -540,10 +569,27 @@ impl Measurements<'_> {
             return Ok(start);
         }
         let s = self.spheroid;
-        if let Some(point) = s
-            .short_walk(start, bearing, distance, self.position_error)
-            .or_else(|| s.local_walk(start, bearing, distance, self.position_error))
-        {
+        if let Some(point) = s.short_walk(start, bearing, distance, self.position_error) {
+            #[cfg(feature = "bench-counters")]
+            {
+                crate::bench_counters::attempt::<f64>(false);
+                crate::bench_counters::local();
+            }
+            return Ok(point);
+        }
+        if let Some(limit) = self.position_error {
+            let radius = s.equatorial_radius();
+            if let Some(point) =
+                s.0.models
+                    .polynomial
+                    .walk(start, bearing, distance / radius, limit.get() / radius)
+            {
+                #[cfg(feature = "bench-counters")]
+                crate::bench_counters::attempt::<f64>(false);
+                return Ok(point);
+            }
+        }
+        if let Some(point) = s.local_walk(start, bearing, distance, self.position_error) {
             #[cfg(feature = "bench-counters")]
             {
                 crate::bench_counters::attempt::<f64>(false);

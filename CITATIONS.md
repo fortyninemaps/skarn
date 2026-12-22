@@ -32,6 +32,11 @@ and [author's addenda](https://geographiclib.sourceforge.io/geod-addenda.html).
   gives the slope in this variable.
 - [Walks by coordinate increments](src/geodesic/short_walk.rs) use the
   line frame and integrands from equations (5)–(14) with two Gauss nodes.
+- [Polynomial point queries](src/geodesic/polynomial.rs) integrate the
+  same distance and longitude rates in squared auxiliary height. The
+  inverse uses equations (38)–(40) and (46) to propose longitude steps.
+  The [residual bounds](docs/math.md#polynomial-point-queries) cover
+  the walk correction, inverse distance and initial direction.
 - Section 6 supplies the area decomposition and pole correction discussed
   below. Skarn uses a separate series expansion and truncation bounds.
 
@@ -46,7 +51,8 @@ integral solver is outside the production implementation.
 
 **Lang.** Urs Lang, [Riemannian and Metric Geometry](https://people.math.ethz.ch/~lang/RG.pdf#page=14),
 ETH Zürich lecture notes. The first variation of arc length (Theorem 1.15)
-gives the distance correction for the [short inverse](src/geodesic/local.rs)
+gives the distance correction for the [short](src/geodesic/local.rs)
+and [polynomial](src/geodesic/polynomial.rs) inverse calculations
 when the trial endpoint moves along a parallel. [Theorem 1.23](https://people.math.ethz.ch/~lang/RG.pdf#page=18)
 guarantees a shortest path on a compact connected spheroid.
 [Theorem 3.16](https://people.math.ethz.ch/~lang/RG.pdf#page=45) excludes

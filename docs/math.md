@@ -13,6 +13,7 @@ floating-point arithmetic.
 - [How does a geodesic on a spheroid reduce to integrals on a sphere?](#geodesic-kernel)
 - [Why is the inverse root shortest?](#why-the-inverse-root-is-shortest)
 - [How accurate is a distance near a tie?](#distance-near-a-tie)
+- [When do short polynomials suffice for a walk or inverse?](#polynomial-point-queries)
 - [When does one trial suffice on a continental arc?](#continental-point-queries)
 - [What bounds the errors on short arcs?](#short-arcs-for-point-queries)
 - [When does a Cartesian chord suffice?](#cartesian-chords)
@@ -897,6 +898,272 @@ on the window, widen north component $i$ by $r \min(1,x+r) |\sin \beta_i|$.
 Keeping this factor matters when comparing areas near the equator.
 If the window test fails, use the general interval Newton test. The
 fixed-point retries always use the general test.
+
+## Polynomial point queries
+
+The [polynomial solver](../src/geodesic/polynomial.rs) works in units of
+$a$. Only measurements with explicit limits on all requested outputs
+use this calculation. Each failing check leaves the original inputs
+available to the other solvers.
+
+### Short polynomials in squared height
+
+Put $c=1-f$, $E=f(2-f)$, $z=\sin\beta_1$, $b_1=\cos\beta_1$,
+$r=b_1\cos\alpha_1$ and $u=b_1\sin\alpha_1$. Along an auxiliary arc
+$v$, the height and its rate are $z(v)=z\cos v+r\sin v$ and
+$r(v)=r\cos v-z\sin v$. For $y=z(v)^2$ the
+[geodesic integrals](#geodesic-kernel) take the form
+
+```math
+\begin{aligned}
+ w(y)&=\sqrt{c^2+Ey}, &g(y)&=\frac{E}{1+w(y)},\\
+ P(t)&=\int_0^t w(y)\,dv=c\Delta I_1, &
+ G(t)&=\int_0^t g(y)\,dv=f\Delta I_3.
+\end{aligned}
+```
+
+Distance is $aP$ and geographic longitude changes by $\Delta\omega-uG$.
+Expand at $y=0$. The identity $(1-y)g=1-w$ gives the drift coefficients
+without division by $1-y$ at a pole.
+
+```math
+ w_0=c,\qquad g_0=f,\qquad
+ w_j=w_{j-1}\frac{E}{c^2}\frac{3/2-j}{j},\qquad
+ g_j=g_{j-1}-w_j.
+```
+
+Write $w_*=\min(c,1)$. On $[0,1]$ the absolute $j$th derivative of
+$w$ divided by $j!$ is at most
+$B_j=|\binom{1/2}{j}|\,|E|^j w_*^{1-2j}$ for $j\ge1$.
+Since $g(y)=\int_0^1 w'(y+p(1-y))\,dp$, the corresponding bound
+for $g$ is $B_{j+1}$. Differentiation contributes $(1-p)^j$,
+with integral $1/(j+1)$. Taylor's theorem therefore gives the following
+upper bounds $D_w,D_g$ on the two omitted tails. The bounds include
+rounding of the flattening cutoffs, using $0.004001$ and $0.020001$
+as upper bounds on $|f|$.
+
+| Stored $\lvert f\rvert$ | Degree $n$ | $D_w\ge B_{n+1}$ | $D_g\ge B_{n+2}$ |
+| --- | ---: | ---: | ---: |
+| Up to 0.004 | 4 | $10^{-12}$ | $6\times10^{-15}$ |
+| Above 0.004 | 6 | $3.8\times10^{-12}$ | $1.4\times10^{-13}$ |
+
+Multiply these errors by the full trial arc $t$. The two polynomials
+share the moments $M_j=\int_0^t z(v)^{2j}\,dv$. Differentiating
+$z(v)^{2j-1}r(v)$ gives a recurrence with $Q=z^2+r^2$,
+$z_2=z(t)$ and $r_2=r(t)$.
+
+```math
+ M_0=t,\qquad 2j M_j=(2j-1)Q M_{j-1}+z^{2j-1}r-z_2^{2j-1}r_2.
+```
+
+This form also covers the equator with $Q=0$. The weighted sum
+$\sum 2j w_j M_j$ estimates the integral of $2yw'(y)=Ey/w$ in
+[Karney's reduced length](#uniqueness-of-the-interior-root).
+Only the proposal for the next longitude uses this estimate.
+
+### One integral evaluation per walk
+
+For a requested distance $a\ell$, try $t=\ell/\sqrt{c^2+EQ/2}$
+and form $R=P(t)-\ell$. Dots denote derivatives along the arc at $t$.
+
+```math
+\begin{aligned}
+ \dot w&=Ez_2r_2/w,&
+ \ddot w&=(E(r_2^2-z_2^2)-\dot w^2)/w,\\
+ \dot g&=-g\dot w/(1+w),&
+ \ddot g&=-(2\dot g\dot w+g\ddot w)/(1+w).
+\end{aligned}
+```
+
+For $p=w,g$ put $T_p(h)=h(p+h(\dot p/2+h\ddot p/6))$.
+Take one Newton step from $-R/w$ on $R+T_w(h)=0$. Treat the rounded
+shift $h$ as a proposal and require $t\le20$, $|h|\le0.012$.
+Since $|zr|\le1/2$ along the arc, $|\dot w|<0.021$ and
+$|\ddot w|<0.042$. Differentiating again gives
+
+```math
+ w\dddot w=-4Ez_2r_2-3\dot w\ddot w,\qquad
+ (1+w)\dddot g=-g\dddot w-3\dot g\ddot w-3\ddot g\dot w.
+```
+
+Thus $|\dddot w|<0.09$ and $|\dddot g|<0.002$. The two integrated
+remainders together cost less than $0.004 h^4$. The distance residual
+bounds travel along the line to the desired station, even after complete
+turns. The drift error costs at most the same angle along the final
+parallel since its radius is at most $a$.
+
+Rotate the initial frame through $t+h$, giving an auxiliary unit vector
+in the initial meridian frame. Convert the proposed **stored** endpoint
+back to a unit vector using reduced latitude and longitude relative
+to the start plus the estimated drift $u(G+T_g)$. Let $d$ be the
+sum of absolute component differences. This bounds the Euclidean chord.
+Mapping the shorter spherical arc by $\operatorname{diag}(1,1,c)$
+costs at most $2\max(1,c)\arcsin(d/2)\le1.03d$ for $d\le0.001$.
+This check includes longitude wrapping and stays finite at either pole.
+
+The resulting acceptance test uses the computed values with a roundoff
+allowance. The factor 0.999 covers rounding of the normalised limit and
+the comparison. An overflowed quotient permits every bounded candidate.
+An underflowed quotient cannot pass the arithmetic allowance.
+
+```math
+ |R+T_w(h)|+t(D_w+D_g)+0.004h^4+1.03d+3\times10^{-12}
+ \ \le\ 0.999\,\mathrm{limit}/a .
+```
+
+### Separate inverse checks
+
+Reflect westward travel eastward and take $L=|\Delta\lambda|$.
+Leave poles and differences rounding to zero or a half-turn to the
+existing solvers. At a trial auxiliary longitude $0<\omega<\pi$, put
+$b_2=\cos\beta_2$ and $z_2=\sin\beta_2$. The unnormalised initial
+tangent $V$ and arc $t$ give the longitude residual $F$.
+
+```math
+\begin{aligned}
+ V&=(b_2\sin\omega,\ b_1z_2-zb_2\cos\omega),&
+ S&=\|V\|=\sin t,\\
+ K&=zz_2+b_1b_2\cos\omega,&t&=\operatorname{atan2}(S,K),\\
+ (u,r)&=b_1V/S,&r_2&=rK-zS,\\
+ F&=\omega-L-uG(t).
+\end{aligned}
+```
+
+For $L<1.6$ the [short solver's longitude estimate](../src/geodesic/local.rs)
+supplies the initial proposal. Else start at $L$. Try at most five
+longitudes using the [reduced-length derivative](#uniqueness-of-the-interior-root)
+to propose Newton steps. The following test stands independently at
+each trial.
+
+Write hats for computed quantities, $\tau=10^{-13}$ and $s=\widehat S$.
+Require $s\ge0.005$ to limit amplification near coincidence and antipodes.
+Use the bounds
+
+```math
+ M=|\widehat F|+\widehat t D_g+\tau(1+0.15/s),\qquad
+ R=2M,\qquad S_-=s-R-10^{-12}.
+```
+
+Require $R<0.1s$ and $[\omega-R,\omega+R]\subset(0,\pi)$.
+Both $t$ and $S$ are 1-Lipschitz in $\omega$ because the second point
+moves along a parallel at speed at most one. Hence $S\ge S_->0$
+throughout this window. For $f\ge0$ the
+[interior slope](#uniqueness-of-the-interior-root) exceeds 0.8.
+For $f<0$, rationalise the difference of endpoint speeds in the same
+derivative. Writing $z(v)=\sqrt Q\sin\sigma$ gives
+
+```math
+ F'=w_1+\frac{E r z_2\sin(\sigma_1+\sigma_2)}{w_1+w_2}
+ -\frac{E r r_2}{S}\int_{\sigma_1}^{\sigma_2}
+       \frac{\sin^2\sigma}{w}\,d\sigma .
+```
+
+Here $w_1,w_2$ denote endpoint speeds. Since $w\ge1$ on a prolate
+spheroid, the integral is at most $(t+S)/2$ by integration of
+$\sin^2\sigma$. Thus $F'\ge1-0.021(2+t/S)$. Requiring
+$0.021(\widehat t+R+\tau)<0.45 S_-$ gives $F'>1/2$ with margin.
+This includes the equatorial limit by continuity.
+
+Since $|F|\le M$, integrating the slope to both ends brackets a zero.
+The [shortest path argument](#why-the-inverse-root-is-shortest) gives
+a unique minimiser. In particular an oblate half-turn tie on opposite
+latitudes precludes an interior root. The same test proves uniqueness
+for a single edge.
+
+**Distance.** The [first variation of length](../CITATIONS.md#geodesics)
+along the terminal parallel gives $dP/d\lambda=u$. Normalising
+$V$ shows $|du/d\omega|\le1/S_-$, since $\|V'\|\le1$. Thus
+$|du/d\lambda|\le2/S_-$. Integrating the change in $u$ to the root
+bounds the error of $P-uF$ by $M^2/S_-$. Widen the computed result by
+
+```math
+ \widehat t(D_w+D_g)+\tau(4+1/s)+M^2/S_- .
+```
+
+Check the [scaled, rounded length](#requested-accuracy-for-measurements).
+No conversion of the tangent to degrees is necessary.
+
+**Bearing.** The direction of $V$ changes by at most $R/S_-$ radians
+between the trial and the root. A linearised Newton correction to $V$
+proposes a heading. Restore the original east sign. Form the unit
+direction $A$ from the proposed wrapped degrees and require a computed
+dot product with $V$ of at least $0.99 S_-$. The exact dot product
+exceeds $0.98 S_-$. The angle to $V$ is bounded by the absolute cross
+product divided by that dot product. Since $180/(0.98\pi)<60$, widen
+the proposal by $60(|\widehat{V\times A}|+\tau+R)/S_-$ degrees.
+Check the final rounded angle on the same branch before mapping a
+full turn to zero.
+
+A joint solve retains each passing result while refining the other.
+Both checks refer to the same unique exact solution. Failure to
+certify the pair returns both original inputs to the existing solvers.
+
+### Binary64 allowances for the polynomials
+
+Use $\mu=2^{-53}$, so $\tau>900\mu$. The following are absolute
+bounds. Products use the sum of the input errors weighted by the
+opposite magnitudes, the product of errors and one rounding. Terms
+below the normal range contribute less than $10^{-300}$ in total
+to these bounded expressions. Proposed steps and library angles
+have no assumed accuracy.
+
+* The [degree rotation](#distance-and-drift) costs $7\mu$ per
+  component. Converting radians to degrees adds at most $3\mu$
+  times the magnitude in radians. Reduction modulo 360 is exact
+  for a binary64 input. Allow $20\mu$ per component through $\pi$,
+  $70\mu$ through 20 and $100\mu$ after adding the walk shift.
+  For reduced latitude the input vector $(c\sin\varphi,\cos\varphi)$
+  has perturbation below $13\mu$ in norm. Its norm exceeds 0.979.
+  Normalisation amplifies perturbations by at most $1/0.979$
+  and costs less than $8\mu$ for the squares, sum, square root,
+  reciprocal and final products. Allow $32\mu$ per component.
+* The coefficient ratio $E/c^2$ costs at most $7\mu$ relative
+  plus underflow. Each new $w_j$ adds at most $11\mu$ relative
+  including this ratio. With $|w_j|\le B_j$ and $|g_j|\le B_{j+1}$
+  for $j\ge1$, summing the errors through degree six, including
+  the subtractions for $g_j$, costs less than $5\mu$ per polynomial
+  in the sum of absolute coefficient errors. The same majorants give
+  $\sum j|w_j|<0.022$ and $\sum j|g_j|<0.00024$.
+* For an inverse trial the two tangent components cost at most
+  $55\mu$ and $160\mu$ respectively. Allow $200\mu$ each for
+  $V$ in norm, $s$ and $\widehat K$. Require $0\le\widehat t\le\pi$
+  and verify its sine and cosine against $(s,\widehat K)$ with a
+  summed discrepancy of at most $10^{-14}$. The chord of the two
+  angle directions is then below $540\mu$, giving arc error below
+  $\tau$. Normalising the tangent costs at most $210\mu/s$ before
+  multiplication by $b_1$. Allow $\tau/s$ for each of $r,u$,
+  $2\tau/s$ for $r_2$ and $3\tau/s$ for $Q$.
+* In the recurrence the previous error has multiplier at most
+  $1+3\tau/s$. The $Q$ error adds at most $3\pi\tau/s$ per step.
+  Each endpoint power product costs less than $3\tau/s$ including
+  up to eleven factors of height and the rate. Including the division
+  by $2j$ and less than $0.1\tau$ of operation rounding per step
+  gives a moment error below $20j\tau/s$ for $1\le j\le6$.
+  The coefficient sums above bound the arithmetic errors of $P,G$
+  by $(1.1+0.45/s)\tau$ and $(0.09+0.005/s)\tau$ respectively.
+  With $|G|<0.067$, less than $16\mu$ for the longitude difference
+  including its discarded low part, and $|\widehat F|<0.051s$
+  on accepted trials, the allowances in $M$ and the distance
+  check cover the remaining products, subtractions and evaluation
+  of the bounds. Tangent, rotation and product errors in the final
+  dot and cross products are below $\tau$ each.
+* On a walk the rounded trial $t$ is fixed. The initial $r,u$
+  cost less than $42\mu$ each, $Q$ costs less than $0.2\tau$,
+  and the rotated height and rate cost less than $0.3\tau$ each.
+  The same recurrence with $M_j\le20$ adds at most $4\tau$ from
+  $Q$ and less than $\tau$ from the divided boundary terms and
+  rounding per step. The moment errors are below $6j\tau$ and
+  the two integral errors below $\tau$ each before truncation.
+  In the derivative formulas $w>0.979$, $1+w>1.979$ and
+  $|E|<0.0405$. Substituting the height and rate errors bounds
+  each value and each of the first two derivatives by less than
+  $\tau$ of arithmetic error. Each cubic increment then costs
+  less than $0.02\tau$. Allow $2\tau$ more for $\ell$, both
+  residuals and the drift product. The two Cartesian vectors
+  cost less than $3\tau$ each in summed component error, including
+  addition of the estimated drift to the wrapped longitude difference.
+  The $30\tau$ walk allowance covers these contributions, the
+  factor 1.03 and rounding the final bound.
 
 ## Continental point queries
 

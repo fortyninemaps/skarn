@@ -51,6 +51,11 @@ can require further calculation or fail even when the default succeeds.
 `inverse` checks distance and bearing separately and returns the pair only if
 both pass. Calls that request different outputs can finish at different working
 precisions and return slightly different last digits.
+With explicit limits for both outputs, the [polynomial calculation](algorithms.md#polynomial-point-queries)
+can retain either result while refining the other. For example,
+on WGS84 from (−123°, 49°) to (−73°, 40°), the first trial meets
+a 1 mm distance limit. A second trial meets the bearing limit of
+$10^{-5}$ degrees.
 
 ### Example
 
@@ -405,9 +410,12 @@ on the bearing. A segment still needs a unique shortest route.
 
 An explicit position goal changes the check from two angular limits to
 one surface distance. Skarn bounds a route from the exact endpoint to the
-returned point. The route follows a meridian to the returned latitude,
-then runs east or west along that latitude. The shortest distance can be
-no longer than this route.
+returned point. The [polynomial walk](math.md#one-integral-evaluation-per-walk)
+adds the remaining distance along the line, the longitude correction
+error and the displacement of the rounded coordinates measured via the
+auxiliary sphere. The other solvers can bound a route along a meridian
+to the returned latitude and then along that parallel. The shortest
+distance can be no longer than either route.
 
 Let $\delta\varphi$ and $\delta\lambda$ bound the latitude and wrapped longitude differences in
 radians, and let $\varphi$ be the returned latitude. Across the supported range
@@ -431,7 +439,9 @@ For `length` and `perimeter` the target is the sum of the exact shortest
 distances between the stored vertices. A perimeter includes the closing
 edge of every ring, including holes.
 
-For an explicit linear limit, the [first pass](../src/geodesic/length.rs)
+For a single edge, the chord or polynomial distance calculation can
+also establish a unique shortest route. For multiple edges with
+an explicit linear limit, the [first pass](../src/geodesic/length.rs)
 divides the allowance by the edge count to screen Cartesian chords.
 For example, a 1 mm limit across 1,000 edges gives about 1 micrometre
 per edge. Edges with larger bounds go to the integral solver, which

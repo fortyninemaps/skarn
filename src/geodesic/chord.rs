@@ -179,7 +179,7 @@ impl Shortest {
         let (chord, _) = self.chord(f, Some(budget))?;
         let distance = scale.length(&chord.arc(budget)?, Some(limit)).ok()?;
         #[cfg(feature = "bench-counters")]
-        crate::bench_counters::chord();
+        crate::bench_counters::point_chord();
         Some(distance)
     }
 
@@ -190,7 +190,7 @@ impl Shortest {
         let (chord, frame) = self.chord(f, None)?;
         let bearing = chord.bearing(frame, limit)?;
         #[cfg(feature = "bench-counters")]
-        crate::bench_counters::chord();
+        crate::bench_counters::point_chord();
         Some(bearing)
     }
 
@@ -209,7 +209,7 @@ impl Shortest {
         let distance = scale.length(&chord.arc(budget)?, Some(linear)).ok()?;
         let bearing = chord.bearing(frame, angular)?;
         #[cfg(feature = "bench-counters")]
-        crate::bench_counters::chord();
+        crate::bench_counters::point_chord();
         Some((distance, bearing))
     }
 }

@@ -4,6 +4,7 @@
 | --- | --- |
 | Which endpoint follows from a heading and distance? | [Following a geodesic](#following-a-geodesic) |
 | Which way is shortest? | [Finding the shortest route](#finding-the-shortest-route) |
+| How can a larger error limit save work? | [Polynomial point queries](#polynomial-point-queries) |
 | How can one trial suffice over thousands of kilometres? | [Continental point queries](#continental-point-queries) |
 | How does Skarn measure a route with many stops? | [Short arcs and path lengths](#short-arcs-and-path-lengths) |
 | Do two paths meet or run together? | [Finite segments](#finite-segments) |
@@ -215,6 +216,39 @@ range crosses zero in the same direction. That leaves at most one root.
 The [branch analysis](math.md#why-the-inverse-root-is-shortest) gives
 the argument for both signs of flattening.
 
+## Polynomial point queries
+
+An explicit limit on each requested output can permit a shorter
+calculation. Skarn first tries [coordinate increments or a Cartesian
+chord](#short-arcs-and-path-lengths) where applicable. The next
+option is to integrate [two short polynomials](../src/geodesic/polynomial.rs)
+along the great circle. One gives distance, the other the longitude
+correction. Both use the same powers of height on the auxiliary sphere.
+The spheroid stores the coefficients once. Degree four suffices for
+the WGS84 model at millimetre accuracy on ordinary arcs. Larger
+flattenings can require degree six.
+
+For a walk, Skarn evaluates both integrals once at a trial arc.
+A cubic correction advances the distance and longitude together.
+Skarn checks the remaining travel along the line and compares the
+rounded endpoint with the predicted position in three dimensions.
+This comparison remains useful close to a pole.
+
+For an inverse, each trial longitude must locate a unique shortest
+route within a bounded interval before either result can pass.
+The distance correction leaves an error proportional to the square
+of the longitude mismatch. The direction can remain sensitive to a
+much smaller mismatch, especially near opposite points.
+
+- `distance` can finish without computing an angle in degrees.
+- `bearing` checks the direction independently of the distance limit.
+- `inverse` keeps each passing result and refines the remaining one
+  using the same sequence of trials.
+
+If the [error or uniqueness checks](math.md#polynomial-point-queries)
+fail, the other solvers start from the original inputs. Default
+accuracy and geometry construction retain the existing calculations.
+
 ## Continental point queries
 
 After the short-arc calculation, Skarn can verify a single trial with
@@ -253,8 +287,9 @@ require a more accurate calculation because subtracting nearly equal
 coordinates loses significant digits. For `inverse`, both limits must
 be explicit and both checks must pass.
 
-If the chord calculation is unavailable or inconclusive, Skarn can
-still use the [short-arc solver](../src/geodesic/local.rs).
+If the chord and [polynomial](#polynomial-point-queries) calculations
+are unavailable or inconclusive, Skarn can still use the
+[short-arc solver](../src/geodesic/local.rs).
 
 For an inverse query, a straight chord between trial points on the
 auxiliary sphere gives a quick estimate of the longitude correction.

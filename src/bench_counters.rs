@@ -2,6 +2,7 @@
 use std::cell::Cell;
 
 thread_local! {
+    static POLYNOMIAL: Cell<[u64; 2]> = const { Cell::new([0; 2]) };
     static CHORD: Cell<u64> = const { Cell::new(0) };
     static VECTOR: Cell<u64> = const { Cell::new(0) };
     static LOCAL: Cell<u64> = const { Cell::new(0) };
@@ -36,6 +37,22 @@ pub(crate) fn local() {
 /// Short-arc solves that passed the accuracy checks.
 pub fn take_local() -> u64 {
     LOCAL.replace(0)
+}
+
+pub(crate) fn polynomial(trials: u64) {
+    let [count, total] = POLYNOMIAL.get();
+    POLYNOMIAL.set([count + 1, total + trials]);
+}
+
+/// Accepted polynomial solves and the number of integral evaluations
+/// in those solves. A walk uses one evaluation.
+pub fn take_polynomial() -> [u64; 2] {
+    POLYNOMIAL.replace([0; 2])
+}
+
+pub(crate) fn point_chord() {
+    local();
+    chord();
 }
 
 pub(crate) fn chord() {
