@@ -1,5 +1,6 @@
 #[path = "support/polar.rs"]
 mod fixture;
+mod support;
 use skarn::{Orientation, Point, Ring, Spheroid};
 
 fn rotate(r: &Ring, n: usize) -> Ring {
@@ -58,7 +59,7 @@ fn southern_band_uses_the_metric_of_the_chosen_spheroid() {
         (Spheroid::wgs84().flattening(), 0.0258835562014306),
         (0.02, 0.026770388059234373),
     ] {
-        let s = Spheroid::new(6_378_137.0, f).unwrap();
+        let s = Spheroid::new(6_378_137.0, f, support::linear_limit()).unwrap();
         let band = s.difference(&outer, &inner).unwrap();
         let area = s.area(&band).unwrap();
         assert!((area - expected).abs() < 1e-16, "{area} vs {expected}");

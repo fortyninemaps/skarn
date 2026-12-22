@@ -19,10 +19,13 @@ def prepare(line):
         coords = iter(numbers(text))
         return [Point(x, next(coords)) for x in coords]
 
-    s = Spheroid(*numbers(shape))
+    args = numbers(shape)
+    if os.environ.get("SKARN_BENCH_SIDE") in ("legacy", "initial"):
+        args = args[:2]
+    s = Spheroid(*args)
     a, b = points(left), points(right)
     if op == "spheroid":
-        return s, Spheroid, numbers(shape)
+        return s, Spheroid, args
     if op == "point":
         return s, Point, numbers(left)
     if op in ("ring", "line_string"):

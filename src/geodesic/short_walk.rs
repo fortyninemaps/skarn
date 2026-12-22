@@ -191,12 +191,13 @@ mod tests {
         let earth = Spheroid::wgs84();
         let start = Point::new(-123., 49.).unwrap();
         let walk = |d, limit| earth.short_walk(start, 85., d, limit);
-        assert!(walk(500., LinearUnits::DEFAULT).is_some());
+        let limit = earth.default_linear_error();
+        assert!(walk(500., limit).is_some());
         assert_eq!(
             walk(500., LinearUnits::new(0.1).unwrap()),
-            walk(500., LinearUnits::DEFAULT)
+            walk(500., limit)
         );
         assert!(walk(500., LinearUnits::new(1e-12).unwrap()).is_none());
-        assert!(walk(447., LinearUnits::DEFAULT).is_none());
+        assert!(walk(447., limit).is_none());
     }
 }

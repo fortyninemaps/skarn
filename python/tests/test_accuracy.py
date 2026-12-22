@@ -14,10 +14,40 @@ from skarn import (
 
 class AccuracyTests(unittest.TestCase):
     def setUp(self):
-        self.s = Spheroid.sphere(1)
+        self.s = Spheroid.sphere(1, 0.001)
         self.a, self.b = Point(0, 0), Point(90, 0)
         self.route = LineString([self.a, self.b, self.a])
         self.octant = Ring([self.a, self.b, Point(0, 90)])
+
+    def test_custom_spheroids_require_a_valid_default_linear_error(self):
+        for constructor, args in ((Spheroid, (1, 0.02)), (Spheroid.sphere, (1,))):
+            with self.assertRaises(TypeError):
+                constructor(*args)
+            with self.assertRaises(TypeError):
+                constructor(*args, None)
+            for error in (0, -0.0, -1, math.inf, -math.inf, math.nan):
+                with self.assertRaisesRegex(ValueError, "positive and finite"):
+                    constructor(*args, default_linear_error=error)
+
+    def test_measurement_overrides_leave_the_spheroid_default_unchanged(self):
+        a, b = self.a, Point(10, 10)
+        for s in (Spheroid.sphere(1, default_linear_error=1e-20), Spheroid(1, 0.02, 1e-20)):
+            other = Spheroid(1, s.flattening, 0.01)
+            self.assertEqual(s.default_linear_error, 1e-20)
+            with self.assertRaises(AttributeError):
+                s.default_linear_error = 0.01
+            for name, args in (
+                ("distance", (a, b)), ("bearing", (a, b)), ("inverse", (a, b)),
+                ("walk", (a, 50, 0.2)), ("length", (self.route,)), ("perimeter", (self.octant,)),
+            ):
+                with self.subTest(s=s, method=name):
+                    measure = getattr(s, name)
+                    with self.assertRaises(InsufficientPrecisionError):
+                        measure(*args)
+                    self.assertEqual(measure(*args, max_error=0.01), getattr(other, name)(*args))
+                    with self.assertRaises(InsufficientPrecisionError):
+                        measure(*args, max_error=None)
+            self.assertEqual(s.area(self.octant), other.area(self.octant))
 
     def test_goals_are_optional_validated_keywords(self):
         s, a, b, ring = self.s, self.a, self.b, self.octant
@@ -47,10 +77,10 @@ class AccuracyTests(unittest.TestCase):
     def test_default_linear_error_is_in_radius_units(self):
         a, b = self.a, self.b
         for radius in (1, 6378.137, 6378137, 2**43):
-            s = Spheroid.sphere(radius)
+            s = Spheroid.sphere(radius, 0.001)
             self.assertEqual(s.inverse(a, b), s.inverse(a, b, max_error=0.001))
         # Rounding the quarter circumference now costs more than 0.001.
-        s = Spheroid.sphere(2**44)
+        s = Spheroid.sphere(2**44, 0.001)
         for limit in (None, 0.001):
             with self.assertRaises(InsufficientPrecisionError):
                 s.inverse(a, b, max_error=limit)
@@ -98,7 +128,7 @@ class AccuracyTests(unittest.TestCase):
     def test_error_limits_scale_with_the_result_units(self):
         # Doubling the radius doubles the quarter-circle distance and
         # quadruples the octant area, including their final rounding errors.
-        s = Spheroid.sphere(2)
+        s = Spheroid.sphere(2, 0.001)
         a, b = self.a, self.b
         self.assertEqual(s.distance(a, b, max_error=1.3e-16), math.pi)
         with self.assertRaises(InsufficientPrecisionError):

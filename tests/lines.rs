@@ -1,3 +1,4 @@
+mod support;
 use skarn::{Error, LineString, LinearUnits, Point, Spheroid};
 use std::f64::consts::PI;
 
@@ -48,7 +49,7 @@ fn length_counts_only_explicit_edges_and_scales_with_radius() {
     let open = LineString::new([a, b, c]).unwrap();
     let closed = LineString::new([a, b, c, a]).unwrap();
     for radius in [1.0, 6_371_000.0] {
-        let sphere = Spheroid::sphere(radius).unwrap();
+        let sphere = Spheroid::sphere(radius, support::linear_limit()).unwrap();
         let m = sphere
             .measurements()
             .with_linear_error(LinearUnits::new(radius * 5e-15).unwrap());
@@ -77,7 +78,7 @@ fn tiny_edges_are_distinct_in_both_directions() {
 
 #[test]
 fn a_finite_edge_can_belong_to_a_path_too_long_to_represent() {
-    let sphere = Spheroid::sphere(2e307).unwrap();
+    let sphere = Spheroid::sphere(2e307, support::linear_limit()).unwrap();
     let a = p(0.0, 0.0);
     let b = p(100.0, 0.0);
     let line = LineString::new([a, b, a, b, a, b, a]).unwrap();
@@ -90,7 +91,7 @@ fn a_finite_edge_can_belong_to_a_path_too_long_to_represent() {
 
 #[test]
 fn rounded_longitude_differences_do_not_create_prolate_ties() {
-    let s = Spheroid::new(1.0, -0.02).unwrap();
+    let s = Spheroid::new(1.0, -0.02, support::linear_limit()).unwrap();
     let a = p(0.1, 45.0);
     let b = p(-179.9, 45.0);
     for points in [[a, b], [b, a]] {
@@ -104,8 +105,8 @@ fn rounded_longitude_differences_do_not_create_prolate_ties() {
 #[test]
 fn ambiguity_depends_on_the_spheroid() {
     let earth = Spheroid::wgs84();
-    let sphere = Spheroid::sphere(1.0).unwrap();
-    let prolate = Spheroid::new(1.0, -0.02).unwrap();
+    let sphere = Spheroid::sphere(1.0, support::linear_limit()).unwrap();
+    let prolate = Spheroid::new(1.0, -0.02, support::linear_limit()).unwrap();
     let a = p(0.0, 0.0);
     let b = p(179.8, 0.0);
     let c = p(180.0, 0.1);
@@ -238,7 +239,10 @@ fn high_latitude_crossing_depends_on_flattening() {
     let midpoint = p(0.0, 73.90894412305497);
     for (s, expected) in [
         (Spheroid::wgs84(), true),
-        (Spheroid::sphere(6_378_137.0).unwrap(), false),
+        (
+            Spheroid::sphere(6_378_137.0, support::linear_limit()).unwrap(),
+            false,
+        ),
     ] {
         assert_eq!(s.point_on_segment(midpoint, a, b), Ok(expected));
         assert_intersection(&s, a, b, c, d, expected);

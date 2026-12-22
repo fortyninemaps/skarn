@@ -112,8 +112,10 @@ rounding. A stricter test, needed for some constructed coordinates,
 requires both endpoints to round to the same number. Monotonicity of
 rounding then determines the rounded value throughout the interval.
 
-The default linear allowance is the binary64 value of $0.001$ in the
-unit of the equatorial radius, independent of radius and flattening.
+Each spheroid stores a positive, finite binary64 linear allowance in
+the unit of the equatorial radius. The allowance is an absolute limit
+independent of distance. The [reference spheroids](precision.md#default-limits)
+specify the allowance in metres.
 The default relative allowance for areas is $16\varepsilon$,
 where $\varepsilon=2^{-52}$ is the spacing above 1 in binary64.
 An explicit limit replaces the corresponding default. No error

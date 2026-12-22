@@ -51,7 +51,7 @@ def equivalent(case, a, b, *, reference=False, current=True):
     if current and op in ("distance", "bearing", "inverse", "walk", "length", "perimeter"):
         radius = case.shape[0]
         # Allow for rounding the independent reference and walk inputs.
-        limit = 0.001 + 32 * math.ulp(1.) * radius
+        limit = case.default_linear_error + 32 * math.ulp(1.) * radius
         if op == "walk":
             if len(a) != 2 or abs(a[0]) > 180 or abs(a[1]) > 90:
                 return False

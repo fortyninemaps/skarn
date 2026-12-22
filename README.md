@@ -5,12 +5,6 @@ and latitude on a curved surface. Skarn finds shortest routes,
 measures paths and areas, tests whether points lie inside boundaries,
 builds buffers and combines regions.
 
-The default linear error is 0.001 in the unit of the equatorial radius.
-This equals 1 mm for any radius in metres, including WGS84.
-A single [linear limit](docs/api.md#accuracy-goals) controls
-distances, bearings, inverse results, walks, lengths and perimeters.
-Area limits are independent.
-
 ## Documentation
 
 The [documentation index](docs/index.md) links the four guides.
@@ -50,7 +44,7 @@ print(WGS84.bearing(end, start))  # 270.0
 east = WGS84.walk(start, bearing=90, distance=250_000)
 print(round(east.longitude, 6), east.latitude)  # -178.754212 0.0
 
-sphere = Spheroid.sphere(6_371_000)
+sphere = Spheroid.sphere(6_371_000, default_linear_error=0.001)
 print(round(sphere.distance(start, end), 3))  # 222389.853
 ```
 

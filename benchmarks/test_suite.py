@@ -55,6 +55,12 @@ class BenchmarkTests(unittest.TestCase):
             self.assertEqual(status(case, "1.0008", True), "ok")
             self.assertEqual(status(case, "1.0012", True), "different")
 
+    def test_custom_limit_reaches_the_workers_and_the_result_check(self):
+        case = Case("normal", "arc", "distance", expected=100., default_linear_error=10.)
+        self.assertEqual(float(case.wire().split("\t")[1].split()[2]), 10.)
+        self.assertEqual(status(case, "109", True), "ok")
+        self.assertEqual(status(case, "111", True), "different")
+
     def test_tiny_reference_cannot_be_replaced_with_zero(self):
         case = self.cases["area/resolved"]
         for value in ("0", "nan", "inf", "precision"):

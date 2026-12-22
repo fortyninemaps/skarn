@@ -1,4 +1,5 @@
 //! Requested bounds apply to the rounded result for the stored inputs.
+mod support;
 use skarn::{AreaUnits, Error, LineString, LinearUnits, Point, Ring, Spheroid};
 use std::f64::consts::{FRAC_PI_2, PI};
 
@@ -30,8 +31,63 @@ fn goals_are_positive_finite_and_keep_their_units() {
 }
 
 #[test]
+fn reference_spheroids_use_their_own_linear_limits() {
+    let a = p(0., 0.);
+    let b = p(2., 3.);
+    for (s, expected) in [
+        (Spheroid::wgs84(), 0.001),
+        (Spheroid::grs80(), 0.001),
+        (Spheroid::clarke1866(), 10.),
+        (Spheroid::bessel1841(), 10.),
+        (Spheroid::airy1830(), 10.),
+    ] {
+        let limit = LinearUnits::new(expected).unwrap();
+        assert_eq!(s.default_linear_error(), limit);
+        let explicit = s.measurements().with_linear_error(limit);
+        assert_eq!(s.inverse(a, b).unwrap(), explicit.inverse(a, b).unwrap());
+    }
+}
+
+#[test]
+fn custom_linear_limits_apply_to_all_linear_results_and_leave_area_unchanged() {
+    let strict = LinearUnits::new(1e-20).unwrap();
+    let loose = LinearUnits::new(0.01).unwrap();
+    let a = p(0., 0.);
+    let b = p(10., 10.);
+    let path = LineString::new([a, b, a]).unwrap();
+    let ring = Ring::new([a, b, p(90., 0.)]).unwrap();
+    for s in [
+        Spheroid::sphere(1., strict).unwrap(),
+        Spheroid::new(1., 0.02, strict).unwrap(),
+    ] {
+        let other = Spheroid::new(1., s.flattening(), loose).unwrap();
+        let m = s.measurements().with_linear_error(loose);
+        assert_eq!(s.default_linear_error(), strict);
+        assert_eq!(other.default_linear_error(), loose);
+        insufficient(s.distance(a, b));
+        insufficient(s.bearing(a, b));
+        insufficient(s.inverse(a, b));
+        insufficient(s.walk(a, 50., 0.2));
+        insufficient(s.length(&path));
+        insufficient(s.perimeter(&ring));
+        assert_eq!(other.distance(a, b).unwrap(), m.distance(a, b).unwrap());
+        assert_eq!(other.bearing(a, b).unwrap(), m.bearing(a, b).unwrap());
+        assert_eq!(other.inverse(a, b).unwrap(), m.inverse(a, b).unwrap());
+        assert_eq!(
+            other.walk(a, 50., 0.2).unwrap(),
+            m.walk(a, 50., 0.2).unwrap()
+        );
+        assert_eq!(other.length(&path).unwrap(), m.length(&path).unwrap());
+        assert_eq!(other.perimeter(&ring).unwrap(), m.perimeter(&ring).unwrap());
+        assert_eq!(s.area(&ring).unwrap(), other.area(&ring).unwrap());
+        insufficient(other.measurements().with_linear_error(strict).inverse(a, b));
+        insufficient(s.clone().inverse(a, b));
+    }
+}
+
+#[test]
 fn the_linear_goal_includes_rounding_and_applies_once_to_the_sum() {
-    let s = Spheroid::sphere(1.).unwrap();
+    let s = Spheroid::sphere(1., support::linear_limit()).unwrap();
     let measure = |e| {
         s.measurements()
             .with_linear_error(LinearUnits::new(e).unwrap())
@@ -63,7 +119,7 @@ fn the_linear_goal_includes_rounding_and_applies_once_to_the_sum() {
 
 #[test]
 fn inverse_checks_both_outputs_including_the_wrap_to_zero() {
-    let s = Spheroid::sphere(1.).unwrap();
+    let s = Spheroid::sphere(1., support::linear_limit()).unwrap();
     // From the south pole the bearing is exactly -gap modulo 360°.
     // At ten degrees, rounding the arc costs 9.89e-18 and rounding
     // the heading costs 2.15e-17 transversely. The endpoint misses
@@ -96,7 +152,7 @@ fn rounded_lengths_remain_shortest_on_each_side_of_the_cut() {
         (4., -0.02, 179.99999999999997, 12.),
         (6., 1. / 64., 177.1875, 18.),
     ] {
-        let s = Spheroid::new(radius * unit, f).unwrap();
+        let s = Spheroid::new(radius * unit, f, support::linear_limit()).unwrap();
         let m = s
             .measurements()
             .with_linear_error(LinearUnits::new(unit).unwrap());
@@ -109,7 +165,7 @@ fn rounded_lengths_remain_shortest_on_each_side_of_the_cut() {
 
 #[test]
 fn walk_checks_the_stored_endpoint_at_the_antimeridian_and_pole() {
-    let s = Spheroid::sphere(1.).unwrap();
+    let s = Spheroid::sphere(1., support::linear_limit()).unwrap();
     let measure = |e| {
         s.measurements()
             .with_linear_error(LinearUnits::new(e).unwrap())
@@ -125,7 +181,7 @@ fn walk_checks_the_stored_endpoint_at_the_antimeridian_and_pole() {
 
 #[test]
 fn area_checks_signed_results_and_full_coverage_even_with_a_warm_cache() {
-    let s = Spheroid::sphere(1.).unwrap();
+    let s = Spheroid::sphere(1., support::linear_limit()).unwrap();
     let measure = |e| s.measurements().with_area_error(AreaUnits::new(e).unwrap());
     let ring = octant();
     let reverse = ring.reversed();
@@ -166,11 +222,11 @@ fn the_default_linear_limit_includes_rounding_in_radius_units() {
     // At these radii that gives errors of 0.000539 and 0.001077.
     let radius = 2_f64.powi(43);
     let d = FRAC_PI_2 * radius;
-    let small = Spheroid::sphere(radius).unwrap();
+    let small = Spheroid::sphere(radius, support::linear_limit()).unwrap();
     assert_eq!(small.inverse(a, b), Ok((d, 90.)));
     assert_eq!(small.walk(a, 90., d), Ok(b));
 
-    let large = Spheroid::sphere(2. * radius).unwrap();
+    let large = Spheroid::sphere(2. * radius, support::linear_limit()).unwrap();
     insufficient(large.inverse(a, b));
     insufficient(large.walk(a, 90., 2. * d));
     let relaxed = large
@@ -183,7 +239,7 @@ fn the_default_linear_limit_includes_rounding_in_radius_units() {
 #[test]
 fn subnormal_results_can_meet_absolute_goals_but_must_remain_representable() {
     let unit = f64::from_bits(1);
-    let s = Spheroid::sphere(unit).unwrap();
+    let s = Spheroid::sphere(unit, support::linear_limit()).unwrap();
     let a = p(0., 0.);
     let b = p(90., 0.);
     let m = s
@@ -197,7 +253,7 @@ fn subnormal_results_can_meet_absolute_goals_but_must_remain_representable() {
     );
     assert_eq!(m.distance(a, p(1., 0.)), Err(Error::LengthOverflow));
 
-    let s = Spheroid::sphere(2_f64.powi(-530)).unwrap();
+    let s = Spheroid::sphere(2_f64.powi(-530), support::linear_limit()).unwrap();
     let m = s
         .measurements()
         .with_area_error(AreaUnits::new(unit).unwrap());
@@ -206,7 +262,7 @@ fn subnormal_results_can_meet_absolute_goals_but_must_remain_representable() {
     assert_eq!(m.area(&octant()), Ok((FRAC_PI_2 * 16384.).round() * unit));
     insufficient(s.area(&octant()));
     for radius in [unit, 2.8e307] {
-        let s = Spheroid::sphere(radius).unwrap();
+        let s = Spheroid::sphere(radius, support::linear_limit()).unwrap();
         let m = s
             .measurements()
             .with_area_error(AreaUnits::new(f64::MAX).unwrap());
@@ -256,7 +312,7 @@ fn regional_position_limit_across_the_antimeridian() {
 #[test]
 fn short_point_limits_scale_to_subnormal_lengths_and_large_radii() {
     for radius in [f64::MIN_POSITIVE, 1., 2.8e307] {
-        let s = Spheroid::sphere(radius).unwrap();
+        let s = Spheroid::sphere(radius, support::linear_limit()).unwrap();
         let limit = LinearUnits::new(radius * 1e-8).unwrap();
         let m = s.measurements().with_linear_error(limit);
         let start = p(179., 0.);
@@ -274,7 +330,7 @@ fn short_point_limits_scale_to_subnormal_lengths_and_large_radii() {
 
 #[test]
 fn short_walk_limits_cover_crossing_and_approaching_a_pole() {
-    let s = Spheroid::sphere(1.).unwrap();
+    let s = Spheroid::sphere(1., support::linear_limit()).unwrap();
     let m = s
         .measurements()
         .with_linear_error(LinearUnits::new(1e-8).unwrap());

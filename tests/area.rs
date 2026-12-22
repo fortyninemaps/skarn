@@ -1,3 +1,4 @@
+mod support;
 use skarn::{AreaUnits, Error, Orientation, Point, Ring, Spheroid};
 
 fn ring(vertices: &[(f64, f64)]) -> Ring {
@@ -20,8 +21,8 @@ fn close(actual: f64, expected: f64) {
 fn earths() -> [Spheroid; 3] {
     [
         Spheroid::wgs84(),
-        Spheroid::new(6_378_137., -0.02).unwrap(),
-        Spheroid::new(6_378_137., 0.02).unwrap(),
+        Spheroid::new(6_378_137., -0.02, support::linear_limit()).unwrap(),
+        Spheroid::new(6_378_137., 0.02, support::linear_limit()).unwrap(),
     ]
 }
 
@@ -164,7 +165,7 @@ fn geodesic_polygons_match_independent_quadrature() {
 fn reversing_a_thin_regional_ring_preserves_the_magnitude() {
     // The two long edges almost cancel. Evaluating their longitude
     // proposals in opposite orders changed the result by six ulps.
-    let s = Spheroid::new(6_378_137., 0.02).unwrap();
+    let s = Spheroid::new(6_378_137., 0.02, support::linear_limit()).unwrap();
     let d = 2_f64.powi(-16);
     let vertices = [(0., 30.), (2., 29.), (2. + d, 29. + d), (d, 30. + d)];
     let r = ring(&vertices);
@@ -353,7 +354,7 @@ fn hemisphere_label_does_not_decide_the_smaller_side() {
 
 #[test]
 fn near_half_sign_survives_rotation_reversal_and_exact_subdivision() {
-    let sphere = Spheroid::sphere(1.).unwrap();
+    let sphere = Spheroid::sphere(1., support::linear_limit()).unwrap();
     let spheroids = earths();
     let t = 1e-74;
     // The first two rings enclose the north plus a strip south of the
@@ -393,10 +394,10 @@ fn check_half(s: &Spheroid, mut vertices: Vec<(f64, f64)>, sign: f64) {
 #[test]
 fn exact_halves_use_the_polar_sign() {
     for s in [
-        Spheroid::sphere(1.).unwrap(),
+        Spheroid::sphere(1., support::linear_limit()).unwrap(),
         Spheroid::wgs84(),
-        Spheroid::new(1., -0.02).unwrap(),
-        Spheroid::new(1., 0.02).unwrap(),
+        Spheroid::new(1., -0.02, support::linear_limit()).unwrap(),
+        Spheroid::new(1., 0.02, support::linear_limit()).unwrap(),
     ] {
         check_half(&s, vec![(0., 0.), (120., 0.), (-120., 0.)], 1.);
         check_half(&s, vec![(0., 0.), (90., 30.), (180., 0.), (-90., -30.)], 1.);
@@ -404,7 +405,7 @@ fn exact_halves_use_the_polar_sign() {
     // tan φ = 2 sin λ / √3. One semicircle has an extra vertex,
     // so pairwise cancellation alone cannot prove this equality.
     check_half(
-        &Spheroid::sphere(1.).unwrap(),
+        &Spheroid::sphere(1., support::linear_limit()).unwrap(),
         vec![(0., 0.), (30., 30.), (60., 45.), (180., 0.), (-150., -30.)],
         1.,
     );
@@ -412,7 +413,7 @@ fn exact_halves_use_the_polar_sign() {
 
 #[test]
 fn unresolved_smaller_side_does_not_choose_the_polar_sign() {
-    let s = Spheroid::sphere(1.).unwrap();
+    let s = Spheroid::sphere(1., support::linear_limit()).unwrap();
     // Perturb an exact tilted great circle well below the final grid.
     let mut vertices = [(0., -1e-120), (90., 30.), (180., 0.), (-90., -30.)];
     for _ in 0..vertices.len() {
@@ -434,7 +435,7 @@ fn unresolved_smaller_side_does_not_choose_the_polar_sign() {
 
 #[test]
 fn a_large_lune_rounds_to_the_same_area_at_every_start_vertex() {
-    let s = Spheroid::sphere(1.).unwrap();
+    let s = Spheroid::sphere(1., support::linear_limit()).unwrap();
     let x = 6.595_097_596_061_679e-18;
     let y = -156.027_024_933_282_58;
     let mut vertices = [(0., 90.), (x, 0.), (0., -90.), (y, 0.)];
@@ -458,12 +459,12 @@ fn surface_area_rounding_is_monotone_at_the_range_limits() {
     }
     let almost_full = ring(&[(0., 0.), (0., 1e-7), (1e-7, 1e-7), (1e-7, 0.)]);
     for (a, f) in [(1., -0.02), (6_378_137., -0.0199)] {
-        let s = Spheroid::new(a, f).unwrap();
+        let s = Spheroid::new(a, f, support::linear_limit()).unwrap();
         assert_eq!(s.area(&almost_full).unwrap(), s.surface_area().unwrap());
     }
-    let last = Spheroid::new(3.759_493_125_547_779e153, -0.0182).unwrap();
+    let last = Spheroid::new(3.759_493_125_547_779e153, -0.0182, support::linear_limit()).unwrap();
     assert_eq!(last.surface_area(), Ok(1.797_693_134_862_315_3e308));
-    let over = Spheroid::new(3.757_506_311_014_633e153, -0.0198).unwrap();
+    let over = Spheroid::new(3.757_506_311_014_633e153, -0.0198, support::linear_limit()).unwrap();
     assert_eq!(over.surface_area(), Err(Error::AreaOverflow));
     let octant = ring(&[(0., 0.), (90., 0.), (0., 90.)]);
     assert!(over.area(&octant).unwrap().is_finite());
@@ -473,16 +474,16 @@ fn surface_area_rounding_is_monotone_at_the_range_limits() {
         (4.038_049_536_896_006e-155, 4_147_329_031_944_755),
         (2.269_479_936_881_816_6e-155, 1_310_019_929_407_877),
     ] {
-        let sphere = Spheroid::sphere(a).unwrap();
+        let sphere = Spheroid::sphere(a, support::linear_limit()).unwrap();
         assert_eq!(sphere.surface_area(), Ok(f64::from_bits(bits)));
     }
-    let tiny = Spheroid::new(1e-158, 0.02).unwrap();
+    let tiny = Spheroid::new(1e-158, 0.02, support::linear_limit()).unwrap();
     assert!(matches!(
         tiny.area(&octant),
         Err(Error::InsufficientPrecision { .. })
     ));
     for radius in [1e-200, 1e200] {
-        let s = Spheroid::new(radius, 0.02).unwrap();
+        let s = Spheroid::new(radius, 0.02, support::linear_limit()).unwrap();
         assert_eq!(s.surface_area(), Err(Error::AreaOverflow));
         assert_eq!(s.area(&octant), Err(Error::AreaOverflow));
         assert_eq!(s.orientation(&octant), Ok(Orientation::CounterClockwise));
@@ -493,9 +494,9 @@ fn surface_area_rounding_is_monotone_at_the_range_limits() {
 fn an_equal_area_boundary_keeps_its_sign_under_cyclic_permutation() {
     let mut vertices = [(0., 20.), (90., -20.), (180., 20.), (-90., -20.)];
     for s in [
-        Spheroid::sphere(1.).unwrap(),
-        Spheroid::new(1., 0.02).unwrap(),
-        Spheroid::new(1., -0.02).unwrap(),
+        Spheroid::sphere(1., support::linear_limit()).unwrap(),
+        Spheroid::new(1., 0.02, support::linear_limit()).unwrap(),
+        Spheroid::new(1., -0.02, support::linear_limit()).unwrap(),
     ] {
         let first = s.signed_area(&ring(&vertices)).unwrap();
         close(first.abs(), s.surface_area().unwrap() / 2.);

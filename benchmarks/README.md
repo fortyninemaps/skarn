@@ -166,9 +166,10 @@ quadrature. Walks use the rounded distance and bearing to return to the
 other endpoint. Additional cases reuse the project's analytic and
 regression fixtures. No solver generates timing inputs during a run.
 
-Current linear measurements use the default of 0.001 in the unit of the
-equatorial radius. The checks allow another 32 binary64 epsilons of the
-radius for reference and input rounding. A bearing difference in radians is weighted
+Each case specifies a default linear error for the benchmark spheroid.
+The current corpus uses 0.001 in the unit of the equatorial radius.
+The checks allow another 32 binary64 epsilons of the radius for reference
+and input rounding. A bearing difference in radians is weighted
 by the reference distance. Inverse pairs use the Euclidean norm of the
 distance difference and the angular difference weighted by the larger
 distance. Walks use the meridian and parallel bound. Positive references

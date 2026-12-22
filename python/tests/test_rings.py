@@ -81,8 +81,8 @@ class RingTests(unittest.TestCase):
         inner = rectangle(10 + d, 30 + d, 21 - d, 36 - d)
         for s, expected in [
             (WGS84, 2.5627612791989334),
-            (Spheroid(6378137, -0.02), 2.6104833270845327),
-            (Spheroid(6378137, 0.02), 2.5272286173450236),
+            (Spheroid(6378137, -0.02, 0.001), 2.6104833270845327),
+            (Spheroid(6378137, 0.02, 0.001), 2.5272286173450236),
         ]:
             band = s.difference(outer, inner)
             self.assertAlmostEqual(s.area(band), expected, delta=1e-14)
@@ -96,14 +96,14 @@ class RingTests(unittest.TestCase):
         self.assertEqual(WGS84.orientation(almost), "hemisphere")
         self.assertLess(WGS84.signed_area(almost), 0)
         self.assertGreater(WGS84.signed_area(almost.reversed()), 0)
-        sphere = Spheroid.sphere(1)
+        sphere = Spheroid.sphere(1, 0.001)
         exact = Ring([Point(0, 20), Point(90, -20), Point(180, 20), Point(-90, -20)])
         rotated = Ring(exact[1:] + exact[:1])
         self.assertEqual(sphere.signed_area(exact), sphere.signed_area(rotated))
         self.assertEqual(sphere.signed_area(exact), -sphere.signed_area(exact.reversed()))
 
     def test_signed_area_near_a_hemisphere(self):
-        sphere = Spheroid.sphere(1)
+        sphere = Spheroid.sphere(1, 0.001)
         for sign in (1, -1):
             t = sign * 1e-74
             for vertices in (
@@ -121,7 +121,7 @@ class RingTests(unittest.TestCase):
                         self.assertEqual(sphere.contains(boundary, Point(0, 90)), direction > 0)
 
     def test_exact_and_unresolved_halves(self):
-        sphere = Spheroid.sphere(1)
+        sphere = Spheroid.sphere(1, 0.001)
         equator = Ring([Point(0, 0), Point(120, 0), Point(-120, 0)])
         self.assertEqual(sphere.signed_area(equator), math.tau)
         self.assertEqual(sphere.signed_area(equator.reversed()), -math.tau)
@@ -135,11 +135,11 @@ class RingTests(unittest.TestCase):
 
     def test_area_precision_and_range_errors_leave_orientation_available(self):
         octant = Ring([Point(0, 0), Point(90, 0), Point(0, 90)])
-        tiny = Spheroid(1e-158, -0.02)
+        tiny = Spheroid(1e-158, -0.02, 0.001)
         self.assertEqual(tiny.orientation(octant), "counterclockwise")
         with self.assertRaises(InsufficientPrecisionError):
             tiny.area(octant)
-        large = Spheroid(3.757506311014633e153, -0.0198)
+        large = Spheroid(3.757506311014633e153, -0.0198, 0.001)
         with self.assertRaisesRegex(ValueError, "range"):
             _ = large.surface_area
         self.assertTrue(math.isfinite(large.area(octant)))
@@ -174,7 +174,7 @@ class RingTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             WGS84.contains(bow_tie, a)
         ring = Ring([a, Point(179.8, 0), c])
-        self.assertIsNone(Spheroid.sphere(1).validate(ring))
+        self.assertIsNone(Spheroid.sphere(1, 0.001).validate(ring))
         with self.assertRaisesRegex(ValueError, "multiple shortest"):
             WGS84.perimeter(ring)
 

@@ -1,3 +1,4 @@
+mod support;
 use skarn::{Error, Orientation, Point, Region, Ring, Spheroid, Surface};
 use std::f64::consts::{FRAC_PI_2, PI};
 
@@ -29,12 +30,15 @@ fn construction_and_validation() {
     }
     let ring = Ring::new([a, p(179.8, 0.), c]).unwrap();
     assert_eq!(s.validate(&ring), Err(Error::AmbiguousSegment));
-    Spheroid::sphere(1.).unwrap().validate(&ring).unwrap();
+    Spheroid::sphere(1., support::linear_limit())
+        .unwrap()
+        .validate(&ring)
+        .unwrap();
 }
 
 #[test]
 fn octant_and_its_complement() {
-    let s = Spheroid::sphere(1.).unwrap();
+    let s = Spheroid::sphere(1., support::linear_limit()).unwrap();
     let octant = Ring::new([p(0., 0.), p(90., 0.), p(45., 90.)]).unwrap();
     for (r, inside) in [(&octant, true), (&octant.reversed(), false)] {
         let area = if inside { FRAC_PI_2 } else { 7. * FRAC_PI_2 };
@@ -59,7 +63,7 @@ fn octant_and_its_complement() {
 
 #[test]
 fn hemisphere_uses_direction_even_at_equal_area() {
-    let s = Spheroid::sphere(1.).unwrap();
+    let s = Spheroid::sphere(1., support::linear_limit()).unwrap();
     let north = Ring::new([p(0., 0.), p(120., 0.), p(-120., 0.)]).unwrap();
     for r in [&north, &north.reversed()] {
         assert!((s.area(r).unwrap() - 2. * PI).abs() < 1e-13);
@@ -76,8 +80,8 @@ fn polar_and_antimeridian_membership() {
     let dateline = rect(179., -5., -179., 5.);
     for s in [
         Spheroid::wgs84(),
-        Spheroid::new(1., -0.02).unwrap(),
-        Spheroid::new(1., 0.02).unwrap(),
+        Spheroid::new(1., -0.02, support::linear_limit()).unwrap(),
+        Spheroid::new(1., 0.02, support::linear_limit()).unwrap(),
     ] {
         for (r, a, b) in [
             (&cap, p(45., 90.), p(30., -90.)),
@@ -117,8 +121,8 @@ fn overlap_preserves_direction_and_ignores_point_contacts() {
 fn crossing_boundaries_and_boolean_identities() {
     for s in [
         Spheroid::wgs84(),
-        Spheroid::new(1., -0.02).unwrap(),
-        Spheroid::sphere(1.).unwrap(),
+        Spheroid::new(1., -0.02, support::linear_limit()).unwrap(),
+        Spheroid::sphere(1., support::linear_limit()).unwrap(),
     ] {
         for (a, b) in [
             (rect(-2., -3., 1., 1.), rect(-1., -2., 2., 3.)),
@@ -246,7 +250,7 @@ fn bounded_region_borrows_like_its_ring() {
 
 #[test]
 fn point_buffers_are_directed_and_follow_the_requested_radius() {
-    let s = Spheroid::sphere(1.).unwrap();
+    let s = Spheroid::sphere(1., support::linear_limit()).unwrap();
     let m = s
         .measurements()
         .with_linear_error(skarn::LinearUnits::new(4e-15).unwrap());
@@ -275,7 +279,7 @@ fn point_buffers_are_directed_and_follow_the_requested_radius() {
 fn spheroidal_buffers_preserve_the_radius_across_the_date_line() {
     let origin = p(174., 37.);
     for f in [-0.02, 0.02] {
-        let s = Spheroid::new(1., f).unwrap();
+        let s = Spheroid::new(1., f, support::linear_limit()).unwrap();
         let ring = s.buffer_point(origin, 1., 12).unwrap();
         assert!(s.contains(&ring, origin).unwrap());
         for &vertex in &ring {
@@ -316,13 +320,13 @@ fn line_buffers_include_round_ends_bends_and_holes() {
 #[test]
 fn wide_corridors_can_cover_the_whole_spheroid() {
     let line = skarn::LineString::new([p(0., 0.), p(90., 0.)]).unwrap();
-    let sphere = Spheroid::sphere(1.).unwrap();
+    let sphere = Spheroid::sphere(1., support::linear_limit()).unwrap();
     let three_quarters = sphere.buffer_line(&line, FRAC_PI_2, 32).unwrap();
     assert!((sphere.area(&three_quarters).unwrap() - 3. * PI).abs() < 1e-13);
     assert!(sphere.contains(&three_quarters, p(45., 0.)).unwrap());
     assert!(!sphere.contains(&three_quarters, p(-135., 0.)).unwrap());
     for f in [-0.02, 0., 0.02] {
-        let s = Spheroid::new(1., f).unwrap();
+        let s = Spheroid::new(1., f, support::linear_limit()).unwrap();
         assert!(s.buffer_line(&line, 2.5, 32).unwrap().is_full());
     }
 }
@@ -376,7 +380,7 @@ fn concave_strip_counts_each_meridian_crossing_once() {
         p(178., 2.),
     ];
     for f in [-0.02, 0., 1. / 298.257223563, 0.02] {
-        let s = Spheroid::new(1., f).unwrap();
+        let s = Spheroid::new(1., f, support::linear_limit()).unwrap();
         for _ in 0..vertices.len() {
             let r = Ring::new(vertices).unwrap();
             assert_eq!(s.orientation(&r), Ok(Orientation::CounterClockwise));

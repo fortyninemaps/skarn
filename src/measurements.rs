@@ -34,14 +34,9 @@ tolerance!(
     "the square of the radius unit (square metres for WGS84)"
 );
 
-impl LinearUnits {
-    pub(crate) const DEFAULT: Self = Self(0.001);
-}
-
 /// An immutable view of a spheroid with linear and area error limits.
 /// Each limit applies to the final rounded result for the supplied inputs.
-/// The linear limit defaults to 0.001 in the unit of the equatorial radius.
-/// This equals 1 mm for a radius in metres.
+/// The linear limit starts at [`Spheroid::default_linear_error`].
 /// Area limits use the square of that unit. No unit conversion takes place.
 /// An omitted limit keeps the corresponding [`Spheroid`] default.
 /// An unprovable limit can produce [`Error::InsufficientPrecision`].
@@ -72,7 +67,7 @@ impl Spheroid {
     pub fn measurements(&self) -> Measurements<'_> {
         Measurements {
             spheroid: self,
-            linear_error: LinearUnits::DEFAULT,
+            linear_error: self.default_linear_error(),
             area_error: None,
         }
     }

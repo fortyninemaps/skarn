@@ -1,4 +1,5 @@
 //! Check total length and perimeter against independent reference values.
+mod support;
 use skarn::{Error, LineString, LinearUnits, Measurements, Point, Ring, Spheroid};
 
 fn p(x: f64, y: f64) -> Point {
@@ -35,7 +36,7 @@ fn mixed_scales_use_the_whole_path_on_a_prolate_spheroid() {
     for (start, arc) in arcs.into_iter().enumerate() {
         let path = LineString::new(&line[start..]).unwrap();
         for radius in [1e-300, 1., 6_378_137., 2.8e307] {
-            let s = Spheroid::new(radius, -0.02).unwrap();
+            let s = Spheroid::new(radius, -0.02, support::linear_limit()).unwrap();
             let value = s
                 .measurements()
                 .with_linear_error(LinearUnits::new(radius * arc * (12. * f64::EPSILON)).unwrap())
@@ -43,14 +44,14 @@ fn mixed_scales_use_the_whole_path_on_a_prolate_spheroid() {
                 .unwrap();
             assert!((value / (radius * arc) - 1.).abs() <= 15. * f64::EPSILON);
         }
-        let tiny = Spheroid::new(f64::from_bits(1), -0.02).unwrap();
+        let tiny = Spheroid::new(f64::from_bits(1), -0.02, support::linear_limit()).unwrap();
         assert_eq!(tiny.length(&path), Err(Error::LengthOverflow));
     }
 }
 
 #[test]
 fn errors_follow_the_input_even_within_a_group() {
-    let s = Spheroid::sphere(2.8e307).unwrap();
+    let s = Spheroid::sphere(2.8e307, support::linear_limit()).unwrap();
     let s = near_overflow(&s);
     // A full turn plus five degrees fits. Another five degrees overflows
     // the sum, immediately before the antipodal edge in the same group.
@@ -84,7 +85,7 @@ fn every_ring_closes_even_when_a_group_straddles_a_hole() {
     assert!((1_768_664.681_245_688_6..=1_768_664.681_245_701).contains(&perimeter));
 
     // Check both totals with a subnormal limit on a subnormal sphere.
-    let tiny = Spheroid::sphere(2.5e-309).unwrap();
+    let tiny = Spheroid::sphere(2.5e-309, support::linear_limit()).unwrap();
     let cap = LinearUnits::new(2.5e-319).unwrap();
     let m = tiny.measurements().with_linear_error(cap);
     let tight = tiny
@@ -136,7 +137,8 @@ fn steps(degrees: f64, count: usize) -> Vec<Point> {
 fn the_total_decides_overflow_in_both_directions() {
     // Equatorial totals a n Δλ π/180 evaluated at 384 bits on the
     // stored inputs. Overflow starts half an ulp above f64::MAX.
-    let sphere = Spheroid::sphere(f64::MAX / std::f64::consts::TAU).unwrap();
+    let sphere =
+        Spheroid::sphere(f64::MAX / std::f64::consts::TAU, support::linear_limit()).unwrap();
     let sphere = near_overflow(&sphere);
     let mut circuit = [p(0., 0.), p(120., 0.), p(-120., 0.)];
     for _ in 0..2 {
@@ -166,7 +168,7 @@ fn the_total_decides_overflow_in_both_directions() {
             Err(Error::LengthOverflow),
         ),
     ] {
-        let s = Spheroid::sphere(radius).unwrap();
+        let s = Spheroid::sphere(radius, support::linear_limit()).unwrap();
         let s = near_overflow(&s);
         let mut vertices = steps(degrees, n);
         for _ in 0..2 {
@@ -188,7 +190,7 @@ fn only_a_proven_overflow_takes_priority_over_a_later_ambiguous_edge() {
         (2.591_200_741_817_685_8e306, 159., 25, Error::LengthOverflow),
         (f64::from_bits(1), 1., 2, Error::AmbiguousSegment),
     ] {
-        let s = Spheroid::sphere(radius).unwrap();
+        let s = Spheroid::sphere(radius, support::linear_limit()).unwrap();
         let mut vertices = steps(degrees, n);
         vertices.push(p(if n % 2 == 0 { 180. } else { degrees - 180. }, 0.));
         assert_eq!(
@@ -206,8 +208,8 @@ fn only_a_proven_overflow_takes_priority_over_a_later_ambiguous_edge() {
 #[test]
 fn underflow_and_insufficient_precision_are_distinct() {
     let unit = f64::from_bits(1);
-    let tiny = Spheroid::sphere(unit).unwrap();
-    let large = Spheroid::sphere(2_f64.powi(43)).unwrap();
+    let tiny = Spheroid::sphere(unit, support::linear_limit()).unwrap();
+    let large = Spheroid::sphere(2_f64.powi(43), support::linear_limit()).unwrap();
     let path = |degrees| LineString::new(steps(degrees, 2)).unwrap();
     // In units of the smallest subnormal, π/90 rounds to zero
     // and π rounds to three. Only the positive length is representable.
@@ -221,7 +223,7 @@ fn underflow_and_insufficient_precision_are_distinct() {
     // scale, but the upper bound still proves the whole sum underflows.
     let a = p(0., 0.);
     for f in [0., -0.02, 0.02] {
-        let s = Spheroid::new(1e-298, f).unwrap();
+        let s = Spheroid::new(1e-298, f, support::linear_limit()).unwrap();
         for b in [p(1e-160, 0.), p(1e-160, 1e-160)] {
             let line = LineString::new([a, b, a]).unwrap();
             assert_eq!(s.length(&line), Err(Error::LengthOverflow));
@@ -229,7 +231,7 @@ fn underflow_and_insufficient_precision_are_distinct() {
     }
     // Converting the bound to the finest fixed grid would lose this
     // proof for the single edge.
-    let s = Spheroid::sphere(1e-200).unwrap();
+    let s = Spheroid::sphere(1e-200, support::linear_limit()).unwrap();
     let b = p(1e-200, 0.);
     for vertices in [&[a, b][..], &[a, b, a]] {
         let line = LineString::new(vertices).unwrap();
@@ -239,7 +241,7 @@ fn underflow_and_insufficient_precision_are_distinct() {
 
 #[test]
 fn tiny_edges_survive_retries_at_the_overflow_boundary() {
-    let s = Spheroid::sphere(f64::MAX / std::f64::consts::TAU).unwrap();
+    let s = Spheroid::sphere(f64::MAX / std::f64::consts::TAU, support::linear_limit()).unwrap();
     let s = near_overflow(&s);
     // At 500 bits, 360 + 2(c + b + tiny) degrees falls just below or
     // above the overflow midpoint. The square of the tiny step in
@@ -266,7 +268,7 @@ fn an_edge_can_round_to_zero_when_the_total_is_measurable() {
         (1e-298, 1e-30, 1., 1.745_329_251_994_329_3e-300),
         (1e-308, 1e-18, 60., 1.047_197_551_196_597_5e-308),
     ] {
-        let s = Spheroid::sphere(radius).unwrap();
+        let s = Spheroid::sphere(radius, support::linear_limit()).unwrap();
         let [a, b, c] = [0., tiny, end].map(|x| p(x, 0.));
         assert_eq!(s.distance(a, b), Err(Error::LengthOverflow));
         for v in [&[a, c][..], &[a, b, c], &[c, b, a]] {
@@ -279,7 +281,7 @@ fn an_edge_can_round_to_zero_when_the_total_is_measurable() {
         }
     }
     // Squaring the first arc can exhaust even the fixed-point solver.
-    let s = Spheroid::sphere(1e-298).unwrap();
+    let s = Spheroid::sphere(1e-298, support::linear_limit()).unwrap();
     let line = LineString::new([0., 1e-155, 1.].map(|x| p(x, 0.))).unwrap();
     let value = s
         .measurements()
@@ -324,7 +326,7 @@ fn subnormal_edges_meet_the_relative_target_for_the_whole_path() {
             1.7453292519943357e-308,
         ),
     ] {
-        let s = Spheroid::sphere(radius).unwrap();
+        let s = Spheroid::sphere(radius, support::linear_limit()).unwrap();
         let mut vertices = steps(degrees, n);
         for _ in 0..2 {
             let value = s

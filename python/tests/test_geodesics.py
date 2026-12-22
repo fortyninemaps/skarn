@@ -15,6 +15,16 @@ from skarn import (
 
 
 class GeodesicTests(unittest.TestCase):
+    def test_reference_spheroid_linear_limits(self):
+        for s, limit in (
+            (WGS84, 0.001), (GRS80, 0.001), (CLARKE1866, 10),
+            (BESSEL1841, 10), (AIRY1830, 10),
+        ):
+            with self.subTest(s=s):
+                self.assertEqual(s.default_linear_error, limit)
+                a, b = Point(0, 0), Point(2, 3)
+                self.assertEqual(s.inverse(a, b), s.inverse(a, b, max_error=limit))
+
     def test_reference_spheroid_quarter_meridians(self):
         equator, pole = Point(0, 0), Point(0, 90)
         # Quarter meridians in metres from the complete elliptic integral.
@@ -30,13 +40,13 @@ class GeodesicTests(unittest.TestCase):
                 self.assertAlmostEqual(s.distance(equator, pole), expected, delta=4e-8)
 
     def test_extreme_spherical_walk_reports_distance_precision(self):
-        sphere = Spheroid.sphere(0.5)
+        sphere = Spheroid.sphere(0.5, 0.001)
         self.assertTrue(issubclass(InsufficientPrecisionError, ValueError))
         with self.assertRaisesRegex(InsufficientPrecisionError, "distance"):
             sphere.walk(Point(0, 0), 90, 1e308)
 
     def test_spherical_walk_keeps_full_turns_and_the_polar_frame(self):
-        sphere = Spheroid.sphere(1)
+        sphere = Spheroid.sphere(1, 0.001)
         north = Point(30, 90)
         end = sphere.walk(north, 90, 4 * math.tau + math.pi / 3)
         self.assertAlmostEqual(end.longitude, 120)
@@ -74,7 +84,9 @@ class GeodesicTests(unittest.TestCase):
         self.assertAlmostEqual(end.latitude, 89.10469586032752)
 
     def test_inverse_preserves_the_polar_reference_meridian(self):
-        for s in (WGS84, Spheroid.sphere(1), Spheroid(1, -0.02), Spheroid(1, 0.02)):
+        for s in (
+            WGS84, Spheroid.sphere(1, 0.001), Spheroid(1, -0.02, 0.001), Spheroid(1, 0.02, 0.001),
+        ):
             for offset in (2.0**-60, 1e-14):
                 for start, end, expected in (
                     (Point(offset, 90), Point(-180, 0), offset),
@@ -101,8 +113,8 @@ class GeodesicTests(unittest.TestCase):
         for model, a, b in [
             (WGS84, Point(0, 0), Point(179.8, 0)),
             (WGS84, Point(70, 90), Point(-45, -90)),
-            (Spheroid.sphere(1), Point(10, 30), Point(-170, -30)),
-            (Spheroid(1, -0.02), Point(0, 0), Point(180, 0.1)),
+            (Spheroid.sphere(1, 0.001), Point(10, 30), Point(-170, -30)),
+            (Spheroid(1, -0.02, 0.001), Point(0, 0), Point(180, 0.1)),
         ]:
             with self.subTest(model=model, a=a, b=b):
                 self.assertGreater(model.distance(a, b), 0)
@@ -117,7 +129,7 @@ class GeodesicTests(unittest.TestCase):
             self.assertEqual(bearing, expected)
 
     def test_inverse_at_tiny_angular_separation_on_a_large_sphere(self):
-        s = Spheroid.sphere(1e200)
+        s = Spheroid.sphere(1e200, 0.001)
         a, b = Point(0, 0), Point(1e-198, 0)
         self.assertEqual(s.walk(a, 90, 1.7453292519943295, max_error=5e-15), b)
         # Inclusive binary64 bounds for a * Δλ * π/180 ± 16 epsilons relative.
@@ -132,7 +144,7 @@ class GeodesicTests(unittest.TestCase):
 
     def test_precision_failure_is_specific_to_the_requested_output(self):
         a, b = Point(0, 0), Point(90, 0)
-        large = Spheroid(2**44, 0.02)
+        large = Spheroid(2**44, 0.02, 0.001)
         self.assertEqual(large.bearing(a, b), 90)
         for query in (large.inverse, large.distance):
             with self.assertRaises(InsufficientPrecisionError):
@@ -141,7 +153,7 @@ class GeodesicTests(unittest.TestCase):
             large.inverse(a, Point(180, 0))
 
     def test_projected_distance_proves_underflow(self):
-        s = Spheroid(1e-200, 0.02)
+        s = Spheroid(1e-200, 0.02, 0.001)
         with self.assertRaisesRegex(ValueError, "outside the range"):
             s.distance(Point(0, 0), Point(1e-180, 1e-200))
 
@@ -166,8 +178,9 @@ class GeodesicTests(unittest.TestCase):
     def test_same_points_on_different_spheroids(self):
         start, end = Point(0, 0), Point(0, 90)
         radius = WGS84.equatorial_radius
-        sphere = Spheroid.sphere(radius)
-        prolate = Spheroid(equatorial_radius=radius, flattening=-0.01)
+        sphere = Spheroid.sphere(radius, 0.001)
+        prolate = Spheroid(equatorial_radius=radius, flattening=-0.01, default_linear_error=0.1)
+        self.assertEqual(prolate.default_linear_error, 0.1)
         self.assertEqual(sphere.flattening, 0)
         self.assertEqual(prolate.flattening, -0.01)
         distance = sphere.distance(start, end)
@@ -181,9 +194,9 @@ class GeodesicTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "latitude"):
             Point(0, 91)
         with self.assertRaisesRegex(ValueError, "radius"):
-            Spheroid.sphere(0)
+            Spheroid.sphere(0, 0.001)
         with self.assertRaisesRegex(ValueError, "flattening"):
-            Spheroid(1, math.nan)
+            Spheroid(1, math.nan, 0.001)
         with self.assertRaisesRegex(ValueError, "bearing"):
             WGS84.walk(Point(0, 0), math.inf, 1)
         with self.assertRaisesRegex(ValueError, "distance"):

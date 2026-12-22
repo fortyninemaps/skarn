@@ -12,10 +12,10 @@ class TopologyTests(unittest.TestCase):
     def test_invalid_components_are_rejected_by_all_consumers(self):
         a = box(-60, 0, 60, 60)
         b = box(-1, 73.9, 1, 75)
-        pair = Spheroid.sphere(1).union(a, b)
+        pair = Spheroid.sphere(1, 0.001).union(a, b)
         q = Point(0, 73.905)
         self.assertEqual(len(pair.rings), 2)
-        self.assertTrue(Spheroid.sphere(6378137).contains(pair, q))
+        self.assertTrue(Spheroid.sphere(6378137, 0.001).contains(pair, q))
         for method, args in [
             (WGS84.contains, (pair, q)),
             (WGS84.covers, (pair, q)),
@@ -49,7 +49,7 @@ class TopologyTests(unittest.TestCase):
         reverse = LineString([short[1], Point(5e-14, 0), a])
         self.assertTrue(WGS84.overlaps(short, reverse))
         self.assertEqual(WGS84.overlap(short, reverse), [short])
-        sphere = Spheroid.sphere(1)
+        sphere = Spheroid.sphere(1, 0.001)
         u, v = Point(1e-20, 10), Point(180, -10)
         for x, y in [(u, v), (v, u)]:
             self.assertFalse(sphere.point_on_segment(Point(0, 90), x, y))
@@ -58,7 +58,7 @@ class TopologyTests(unittest.TestCase):
         d = 1e-26
         sliver = WGS84.intersection(box(-1, -1, 2 * d, 1), box(d, -2, 2, 2))
         self.assertEqual(WGS84.area(sliver), WGS84.area(box(d, -1, 2 * d, 1)))
-        sphere = Spheroid.sphere(1)
+        sphere = Spheroid.sphere(1, 0.001)
         a = Ring([Point(10, 45), Point(2, 45.35027520853276), Point(0, 45)])
         b = Ring([Point(0, 45), Point(6, 40), Point(22, 43.829598944789744)])
         for u, v in [(a, b), (b, a)]:
@@ -71,4 +71,4 @@ class TopologyTests(unittest.TestCase):
         repeated = WGS84.buffer(LineString([a, b, a]), 63781.37, 8)
         self.assertEqual(single, repeated)
         with self.assertRaisesRegex(ValueError, "shortest"):
-            Spheroid.sphere(1).buffer(Point(0, 0), math.pi + 3e-15, 8)
+            Spheroid.sphere(1, 0.001).buffer(Point(0, 0), math.pi + 3e-15, 8)

@@ -177,14 +177,15 @@ impl Point {
 /// The equatorial radius sets the unit for distances, buffer radii and
 /// linear error limits. Areas and area limits use the square of that unit.
 /// For example, with a radius in miles, areas are in square miles.
-/// Angles are always in degrees. The default linear error is 0.001
-/// in the radius unit. See [`Spheroid::measurements`]
-/// to set a linear or area limit.
+/// Angles are always in degrees. Each spheroid stores a default linear
+/// error in the radius unit. Use [`Spheroid::measurements`] to override
+/// the linear limit or set an area limit for individual measurements.
 #[derive(Clone)]
 pub struct Spheroid(Arc<SpheroidData>);
 
 struct SpheroidData {
     radius: f64,
+    default_linear_error: LinearUnits,
     models: geodesic::Models,
     surface_area: OnceLock<Result<f64, Error>>,
 }
@@ -194,16 +195,22 @@ impl fmt::Debug for Spheroid {
         f.debug_struct("Spheroid")
             .field("equatorial_radius", &self.equatorial_radius())
             .field("flattening", &self.flattening())
+            .field("default_linear_error", &self.default_linear_error())
             .finish()
     }
 }
 
 impl Spheroid {
-    /// Takes an equatorial radius in the chosen unit and flattening (a − b) / a.
+    /// Construct a spheroid with flattening (a − b) / a and a default
+    /// linear error in the same unit as the equatorial radius.
     /// The radius must be positive with a finite equatorial circumference.
     /// Negative flattening gives a prolate spheroid. The series solution is
     /// restricted to |flattening| ≤ 0.02 to retain full accuracy.
-    pub fn new(equatorial_radius: f64, flattening: f64) -> Result<Self, Error> {
+    pub fn new(
+        equatorial_radius: f64,
+        flattening: f64,
+        default_linear_error: LinearUnits,
+    ) -> Result<Self, Error> {
         if equatorial_radius <= 0.0 || !(TAU * equatorial_radius).is_finite() {
             return Err(Error::InvalidRadius);
         }
@@ -212,42 +219,48 @@ impl Spheroid {
         }
         Ok(Self(Arc::new(SpheroidData {
             radius: equatorial_radius,
+            default_linear_error,
             models: geodesic::Models::new(flattening),
             surface_area: OnceLock::new(),
         })))
     }
 
-    /// A sphere with the given radius in the chosen length unit.
-    pub fn sphere(radius: f64) -> Result<Self, Error> {
-        Self::new(radius, 0.0)
+    /// Construct a sphere with radius and default linear error in the same unit.
+    pub fn sphere(radius: f64, default_linear_error: LinearUnits) -> Result<Self, Error> {
+        Self::new(radius, 0.0, default_linear_error)
     }
 
-    /// The WGS84 reference ellipsoid (EPSG:7030), with equatorial radius in metres.
+    fn reference(radius: f64, flattening: f64, error_metres: f64) -> Self {
+        let limit = LinearUnits::new(error_metres).expect("valid reference error limit");
+        Self::new(radius, flattening, limit).expect("valid reference ellipsoid")
+    }
+
+    /// WGS84 (EPSG:7030), in metres with a default linear error of 1 mm.
     pub fn wgs84() -> Self {
-        Self::new(6_378_137.0, 1.0 / 298.257_223_563).expect("valid WGS84 constants")
+        Self::reference(6_378_137.0, 1.0 / 298.257_223_563, 0.001)
     }
 
-    /// The GRS80 reference ellipsoid (EPSG:7019), with equatorial radius in metres.
+    /// GRS80 (EPSG:7019), in metres with a default linear error of 1 mm.
     pub fn grs80() -> Self {
-        Self::new(6_378_137.0, 1.0 / 298.257_222_101).expect("valid GRS80 constants")
+        Self::reference(6_378_137.0, 1.0 / 298.257_222_101, 0.001)
     }
 
-    /// The Clarke 1866 reference ellipsoid (EPSG:7008), with equatorial radius in metres.
+    /// Clarke 1866 (EPSG:7008), in metres with a default linear error of 10 m.
     pub fn clarke1866() -> Self {
         // Both axes are exact in decimetres, preserving their difference.
         let a_dm = 63_782_064.0;
         let b_dm = 63_565_838.0;
-        Self::new(a_dm / 10.0, (a_dm - b_dm) / a_dm).expect("valid Clarke (1866) constants")
+        Self::reference(a_dm / 10.0, (a_dm - b_dm) / a_dm, 10.0)
     }
 
-    /// The Bessel 1841 reference ellipsoid (EPSG:7004), with equatorial radius in metres.
+    /// Bessel 1841 (EPSG:7004), in metres with a default linear error of 10 m.
     pub fn bessel1841() -> Self {
-        Self::new(6_377_397.155, 1.0 / 299.152_812_800).expect("valid Bessel (1841) constants")
+        Self::reference(6_377_397.155, 1.0 / 299.152_812_800, 10.0)
     }
 
-    /// The Airy 1830 reference ellipsoid (EPSG:7001), with equatorial radius in metres.
+    /// Airy 1830 (EPSG:7001), in metres with a default linear error of 10 m.
     pub fn airy1830() -> Self {
-        Self::new(6_377_563.396, 1.0 / 299.324_964_600).expect("valid Airy (1830) constants")
+        Self::reference(6_377_563.396, 1.0 / 299.324_964_600, 10.0)
     }
 
     pub fn equatorial_radius(&self) -> f64 {
@@ -256,5 +269,10 @@ impl Spheroid {
 
     pub fn flattening(&self) -> f64 {
         self.0.models.flattening()
+    }
+
+    /// The linear error limit in the radius unit used unless overridden.
+    pub fn default_linear_error(&self) -> LinearUnits {
+        self.0.default_linear_error
     }
 }

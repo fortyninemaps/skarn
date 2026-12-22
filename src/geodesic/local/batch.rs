@@ -163,9 +163,9 @@ mod tests {
         ];
         for s in [
             Spheroid::wgs84(),
-            Spheroid::sphere(1.).unwrap(),
-            Spheroid::new(6.4e6, -0.02).unwrap(),
-            Spheroid::new(6.4e6, 0.02).unwrap(),
+            Spheroid::sphere(1., crate::LinearUnits::new(0.001).unwrap()).unwrap(),
+            Spheroid::new(6.4e6, -0.02, crate::LinearUnits::new(0.001).unwrap()).unwrap(),
+            Spheroid::new(6.4e6, 0.02, crate::LinearUnits::new(0.001).unwrap()).unwrap(),
         ] {
             for _ in 0..2 {
                 vertices.reverse();
@@ -197,7 +197,7 @@ mod tests {
             (p(179., -9.), p(-172.5, -5.5)),
         ];
         for f in [-0.02, 0.02] {
-            let s = Spheroid::new(6_378_137., f).unwrap();
+            let s = Spheroid::new(6_378_137., f, crate::LinearUnits::new(0.001).unwrap()).unwrap();
             let Some(batch) = Batch::new(&s, 4) else {
                 return;
             };

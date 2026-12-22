@@ -109,7 +109,13 @@ fn benchmark(settings: &Settings, line: &str) {
     let [op, shape, left, right, params]: [&str; 5] =
         line.split('\t').collect::<Vec<_>>().try_into().unwrap();
     let shape = numbers(shape);
-    let s = Spheroid::new(shape[0], shape[1]).unwrap();
+    #[cfg(linear_limits)]
+    let limit = skarn::LinearUnits::new(shape[2]).unwrap();
+    #[cfg(linear_limits)]
+    let construct = || Spheroid::new(shape[0], shape[1], limit);
+    #[cfg(not(linear_limits))]
+    let construct = || Spheroid::new(shape[0], shape[1]);
+    let s = construct().unwrap();
     let (a, b, p) = (points(left), points(right), numbers(params));
 
     macro_rules! time {
@@ -122,7 +128,7 @@ fn benchmark(settings: &Settings, line: &str) {
     }
 
     match op {
-        "spheroid" => time!(Spheroid::new(shape[0], shape[1]), |v| pair((
+        "spheroid" => time!(construct(), |v| pair((
             v.equatorial_radius(),
             v.flattening()
         ))),

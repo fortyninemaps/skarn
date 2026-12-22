@@ -27,10 +27,11 @@ The equatorial radius sets the length unit. A radius in miles gives
 linear limits in miles and area limits in square miles. WGS84 uses
 metres and square metres.
 
-The default linear allowance is $d = 0.001$ in the chosen length unit
-at every radius and distance. This gives **1 mm** for a radius in
-metres and **1 m** for a radius in kilometres. An explicit linear
-limit replaces $d$ in the same unit.
+The default linear allowance $d$ is an absolute limit stored on the
+spheroid. WGS84 and GRS80 use **1 mm**. Clarke 1866, Bessel 1841 and
+Airy 1830 use **10 m**. A [custom surface](api.md#spheroids-and-points)
+requires a positive, finite $d$ in the chosen length unit.
+An explicit linear limit replaces $d$ for the requested measurement.
 
 | Result | Default maximum numerical error |
 | --- | --- |
@@ -95,7 +96,7 @@ from that value.
 ```python
 from skarn import InsufficientPrecisionError, Point, Spheroid
 
-s = Spheroid.sphere(1)
+s = Spheroid.sphere(1, default_linear_error=0.001)
 a, b = Point(0, 0), Point(90, 0)
 print(s.distance(a, b, max_error=7e-17))  # 1.5707963267948966
 try:
@@ -390,7 +391,7 @@ numbers bracketing $\pi/2$ are approximately 1.5707963267948966 and
 The first number lies about $6.12\times10^{-17}$ metres below the
 exact distance.
 
-The initial enclosure suffices for the default limit. With a tighter
+The initial enclosure suffices for the example's default limit. With a tighter
 limit, the gap between binary64 endpoints can exceed the entire error
 allowance. A dash indicates a precision level that Skarn skips.
 
@@ -406,8 +407,8 @@ rounded value. The third limit falls below the error of the nearest
 representable output.
 
 For a sphere of radius $2^{44}$ metres, the rounding error in the
-same quarter turn grows to about 0.001077 metres. The default limit
-then fails even for the nearest representable distance.
+same quarter turn grows to about 0.001077 metres. A limit of 0.001
+metres then fails even for the nearest representable distance.
 
 ### Converting to output units
 

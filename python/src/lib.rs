@@ -230,10 +230,10 @@ fn surface<'a>(obj: &'a Bound<'_, PyAny>) -> PyResult<skarn::Surface<'a>> {
 /// area limits use the square of that unit. The built-in Earth models use
 /// metres. Angles always use degrees. Skarn does no unit conversion.
 ///
-/// Optional measurement limits bound absolute numerical error for the
-/// supplied inputs, including final rounding. Omit a limit or pass None
-/// for the default. Linear error defaults to 0.001 in the radius unit
-/// (1 mm for a radius in metres). A limit must be positive and finite.
+/// A custom spheroid requires a positive, finite default_linear_error
+/// in the radius unit. WGS84 and GRS80 use 1 mm. CLARKE1866, BESSEL1841
+/// and AIRY1830 use 10 m. Omit max_error or pass None to use the default
+/// for a measurement. Limits include final rounding for the supplied inputs.
 /// An unprovable bound can raise InsufficientPrecisionError.
 #[pyclass(frozen, module = "skarn")]
 struct Spheroid(skarn::Spheroid);
@@ -259,18 +259,17 @@ impl Spheroid {
 #[pymethods]
 impl Spheroid {
     #[new]
-    fn new(equatorial_radius: f64, flattening: f64) -> PyResult<Self> {
-        skarn::Spheroid::new(equatorial_radius, flattening)
+    fn new(equatorial_radius: f64, flattening: f64, default_linear_error: f64) -> PyResult<Self> {
+        let limit = skarn::LinearUnits::new(default_linear_error).map_err(value_error)?;
+        skarn::Spheroid::new(equatorial_radius, flattening, limit)
             .map(Self)
             .map_err(value_error)
     }
 
-    /// Construct a sphere with the radius in the chosen length unit.
+    /// Construct a sphere with radius and default_linear_error in the same unit.
     #[staticmethod]
-    fn sphere(radius: f64) -> PyResult<Self> {
-        skarn::Spheroid::sphere(radius)
-            .map(Self)
-            .map_err(value_error)
+    fn sphere(radius: f64, default_linear_error: f64) -> PyResult<Self> {
+        Self::new(radius, 0.0, default_linear_error)
     }
 
     #[getter]
@@ -281,6 +280,12 @@ impl Spheroid {
     #[getter]
     fn flattening(&self) -> f64 {
         self.0.flattening()
+    }
+
+    /// The linear error limit in the radius unit used unless overridden.
+    #[getter]
+    fn default_linear_error(&self) -> f64 {
+        self.0.default_linear_error().get()
     }
 
     /// Return the shortest surface distance. The result and max_error
@@ -536,9 +541,10 @@ impl Spheroid {
 
     fn __repr__(&self) -> String {
         format!(
-            "Spheroid({:?}, {:?})",
+            "Spheroid({:?}, {:?}, {:?})",
             self.equatorial_radius(),
-            self.flattening()
+            self.flattening(),
+            self.default_linear_error()
         )
     }
 }

@@ -1,3 +1,4 @@
+mod support;
 use skarn::{Error, LinearUnits, Measurements, Point, Spheroid};
 use std::f64::consts::{FRAC_PI_2, PI};
 
@@ -69,7 +70,7 @@ fn almost_due_east_across_each_quadrature_threshold() {
         (0.02, 26.85099349280346, 46.13938680252613, 1074031.5631735353, 90.00000000000001),
     ];
     for (i, (f, x, y, length, bearing)) in pairs.into_iter().enumerate() {
-        let s = Spheroid::new(6_378_137., f).unwrap();
+        let s = Spheroid::new(6_378_137., f, support::linear_limit()).unwrap();
         let m = precise(&s);
         let b = point(x, y);
         let local = i + 1 < pairs.len();
@@ -153,7 +154,7 @@ fn short_arcs_match_elliptic_integrals_across_the_date_line_and_near_poles() {
             70.0876927863271,
         ),
     ] {
-        let s = Spheroid::new(6_378_137., f).unwrap();
+        let s = Spheroid::new(6_378_137., f, support::linear_limit()).unwrap();
         let m = precise(&s);
         let (d, az) = m.inverse(a, b).unwrap();
         assert_close(d, length, 16. * f64::EPSILON * length);
@@ -215,7 +216,7 @@ fn short_arcs_match_elliptic_integrals_across_the_date_line_and_near_poles() {
             point(-100.90023982673084, 83.06844638109649),
         ),
     ] {
-        let s = Spheroid::new(6_378_137., f).unwrap();
+        let s = Spheroid::new(6_378_137., f, support::linear_limit()).unwrap();
         let m = precise(&s);
         let p = m.walk(start, az, distance).unwrap();
         assert_close(p.longitude(), end.longitude(), 1e-13);
@@ -238,7 +239,7 @@ fn short_arcs_with_zero_longitude_or_zero_auxiliary_height() {
     // Meridian distance = 2 b E(β(3.5°) | −e′²), evaluated at 320 bits.
     // Equatorial distance = a |Δλ|. Neither needs a longitude solve.
     for (f, meridian) in [(-0.02, 810656.5301062698), (0.02, 748433.9314957641)] {
-        let s = Spheroid::new(6_378_137., f).unwrap();
+        let s = Spheroid::new(6_378_137., f, support::linear_limit()).unwrap();
         let equator = 6_378_137. * 7_f64.to_radians();
         for (a, b, length, bearing) in [
             (point(13., -3.5), point(13., 3.5), meridian, 0.),
@@ -273,7 +274,7 @@ fn short_walks_round_both_coordinates_near_the_equator_and_poles() {
         (0.02, point(32., -2.), 0.0001, 1_000_000., point(32.000015736058835, 7.351116072599892)),
     ];
     for (f, start, bearing, distance, end) in walks {
-        let spheroid = Spheroid::new(6_378_137., f).unwrap();
+        let spheroid = Spheroid::new(6_378_137., f, support::linear_limit()).unwrap();
         let m = precise(&spheroid);
         #[cfg(feature = "bench-counters")]
         skarn::bench_counters::take_local();
@@ -361,7 +362,7 @@ fn continental_walks_and_inverses_match_elliptic_integrals() {
         ),
     ];
     for (f, start, bearing, length, end, (distance, initial)) in cases {
-        let s = Spheroid::new(6_378_137., f).unwrap();
+        let s = Spheroid::new(6_378_137., f, support::linear_limit()).unwrap();
         let m = precise(&s);
         #[cfg(feature = "bench-counters")]
         skarn::bench_counters::take();
@@ -403,7 +404,7 @@ fn walk_skips_a_retry_for_the_final_bearing() {
 
 #[test]
 fn walk_preserves_small_offsets_from_the_opposite_meridian() {
-    let s = Spheroid::sphere(1.).unwrap();
+    let s = Spheroid::sphere(1., support::linear_limit()).unwrap();
     let m = precise(&s);
     for sign in [-1., 1.] {
         let p = m.walk(point(-180., 89.), sign * 1e-14, 0.04).unwrap();
@@ -466,9 +467,9 @@ fn walk_recovers_the_endpoint_on_each_spheroid() {
     let end = point(-141.2, 63.4);
     for spheroid in [
         Spheroid::wgs84(),
-        Spheroid::sphere(1_737_400.0).unwrap(),
-        Spheroid::new(6_400_000.0, -0.02).unwrap(),
-        Spheroid::new(6_400_000.0, 0.02).unwrap(),
+        Spheroid::sphere(1_737_400.0, support::linear_limit()).unwrap(),
+        Spheroid::new(6_400_000.0, -0.02, support::linear_limit()).unwrap(),
+        Spheroid::new(6_400_000.0, 0.02, support::linear_limit()).unwrap(),
     ] {
         let m = precise(&spheroid);
         let (distance, bearing) = m.inverse(start, end).unwrap();
@@ -480,7 +481,7 @@ fn walk_recovers_the_endpoint_on_each_spheroid() {
 
 #[test]
 fn walk_crosses_the_pole_and_preserves_zero_distance() {
-    let sphere = Spheroid::sphere(1.0).unwrap();
+    let sphere = Spheroid::sphere(1.0, support::linear_limit()).unwrap();
     let across = sphere.walk(point(15.0, 80.0), 0.0, PI / 9.0).unwrap();
     assert_close(across.longitude(), -165.0, 1e-12);
     assert_close(across.latitude(), 80.0, 1e-12);
@@ -513,7 +514,7 @@ fn crosses_the_antimeridian_in_both_directions() {
 
 #[test]
 fn sphere_scales_with_radius_and_preserves_polar_bearings() {
-    let sphere = Spheroid::sphere(2.5).unwrap();
+    let sphere = Spheroid::sphere(2.5, support::linear_limit()).unwrap();
     let north = point(0.0, 90.0);
     let equator = point(90.0, 0.0);
     assert_close(
@@ -533,9 +534,9 @@ fn pole_bearings_keep_the_reference_meridian_through_the_wrap() {
     let opposite = point(-180., 0.);
     for s in [
         Spheroid::wgs84(),
-        Spheroid::sphere(1.).unwrap(),
-        Spheroid::new(1., -0.02).unwrap(),
-        Spheroid::new(1., 0.02).unwrap(),
+        Spheroid::sphere(1., support::linear_limit()).unwrap(),
+        Spheroid::new(1., -0.02, support::linear_limit()).unwrap(),
+        Spheroid::new(1., 0.02, support::linear_limit()).unwrap(),
     ] {
         for offset in [2_f64.powi(-60), 1e-14, 2_f64.powi(-40)] {
             let west = (360. - offset) % 360.;
@@ -584,7 +585,7 @@ fn reference_spheroids_match_epsg_parameters() {
 fn custom_spheroids_at_both_flattening_limits() {
     // Quarter meridian lengths from GeographicLib 2.1.
     for (flattening, expected) in [(-0.02, 10_119_189.703_593), (0.02, 9_918_819.630_137)] {
-        let spheroid = Spheroid::new(6_378_137.0, flattening).unwrap();
+        let spheroid = Spheroid::new(6_378_137.0, flattening, support::linear_limit()).unwrap();
         let distance = spheroid
             .distance(point(0.0, 0.0), point(0.0, 90.0))
             .unwrap();
@@ -620,9 +621,12 @@ fn invalid_parameters_are_rejected_at_construction() {
     for value in [f64::NAN, f64::INFINITY, f64::NEG_INFINITY] {
         assert_eq!(Point::new(value, 0.0), Err(Error::InvalidLongitude));
         assert_eq!(Point::new(0.0, value), Err(Error::InvalidLatitude));
-        assert_eq!(Spheroid::sphere(value).unwrap_err(), Error::InvalidRadius);
         assert_eq!(
-            Spheroid::new(1.0, value).unwrap_err(),
+            Spheroid::sphere(value, support::linear_limit()).unwrap_err(),
+            Error::InvalidRadius
+        );
+        assert_eq!(
+            Spheroid::new(1.0, value, support::linear_limit()).unwrap_err(),
             Error::UnsupportedFlattening
         );
     }
@@ -630,11 +634,14 @@ fn invalid_parameters_are_rejected_at_construction() {
         assert_eq!(Point::new(0.0, value), Err(Error::InvalidLatitude));
     }
     for radius in [-1.0, 0.0, f64::MAX] {
-        assert_eq!(Spheroid::sphere(radius).unwrap_err(), Error::InvalidRadius);
+        assert_eq!(
+            Spheroid::sphere(radius, support::linear_limit()).unwrap_err(),
+            Error::InvalidRadius
+        );
     }
     for flattening in [-0.021, 0.021] {
         assert_eq!(
-            Spheroid::new(1.0, flattening).unwrap_err(),
+            Spheroid::new(1.0, flattening, support::linear_limit()).unwrap_err(),
             Error::UnsupportedFlattening
         );
     }
@@ -654,7 +661,7 @@ fn same_angle(actual: f64, expected: f64, tolerance: f64) {
 #[test]
 fn reference_geodesics_in_both_directions() {
     for (f, [lat1, lon1, az1, lat2, lon2, az2, distance, ..]) in reference::cases() {
-        let s = Spheroid::new(6_378_137., f).unwrap();
+        let s = Spheroid::new(6_378_137., f, support::linear_limit()).unwrap();
         let m = precise(&s);
         let a = point(lon1, lat1);
         let b = point(lon2, lat2);
@@ -678,7 +685,7 @@ fn reference_geodesics_in_both_directions() {
 fn ties_preserve_the_distance_and_reject_both_heading_queries() {
     for (s, a, b) in [
         (
-            Spheroid::sphere(1.).unwrap(),
+            Spheroid::sphere(1., support::linear_limit()).unwrap(),
             point(17., 45.),
             point(-163., -45.),
         ),
@@ -686,12 +693,12 @@ fn ties_preserve_the_distance_and_reject_both_heading_queries() {
         (Spheroid::wgs84(), point(0., 30.), point(-179.9, -30.)),
         (Spheroid::wgs84(), point(10., 90.), point(-75., -90.)),
         (
-            Spheroid::new(1., -0.02).unwrap(),
+            Spheroid::new(1., -0.02, support::linear_limit()).unwrap(),
             point(0., 0.),
             point(180., 0.1),
         ),
         (
-            Spheroid::new(1., -0.02).unwrap(),
+            Spheroid::new(1., -0.02, support::linear_limit()).unwrap(),
             point(70., 45.),
             point(-110., -45.),
         ),
@@ -708,7 +715,7 @@ fn ties_preserve_the_distance_and_reject_both_heading_queries() {
 
 #[test]
 fn the_equatorial_cut_and_its_neighbours_are_distinct() {
-    let s = Spheroid::new(1., 1. / 64.).unwrap();
+    let s = Spheroid::new(1., 1. / 64., support::linear_limit()).unwrap();
     let a = point(0., 0.);
     let cut = 180_f64 * 63. / 64.;
     for lon in [f64::from_bits(cut.to_bits() - 1), cut] {
@@ -732,7 +739,7 @@ fn precision_retries_preserve_the_sign_of_very_small_flattenings() {
         ),
         (-1e-40, point(0., 0.), point(180., 1.799_999_999_999_9e-38)),
     ] {
-        let s = Spheroid::new(6_378_137., f).unwrap();
+        let s = Spheroid::new(6_378_137., f, support::linear_limit()).unwrap();
         // Even a retry where the enclosure of f contains zero must
         // check the cut locus for the original sign.
         assert_eq!(s.bearing(a, b), Err(Error::AmbiguousGeodesic));
@@ -747,7 +754,7 @@ fn precision_is_checked_independently_for_each_requested_output() {
     let (d, az) = earth.inverse(origin, north).unwrap();
     assert!(d > 0.);
     assert_eq!(az, 0.);
-    let s = Spheroid::new(6_378_137., 0.02).unwrap();
+    let s = Spheroid::new(6_378_137., 0.02, support::linear_limit()).unwrap();
     let near_cut = point(176.4, 1e-34);
     assert_close(
         s.distance(origin, near_cut).unwrap(),
@@ -758,7 +765,7 @@ fn precision_is_checked_independently_for_each_requested_output() {
     // Rounding the quarter circumference costs 0.001077 units here.
     // The bearing is exactly representable.
     for f in [0., -0.02, 0.02] {
-        let large = Spheroid::new(2_f64.powi(44), f).unwrap();
+        let large = Spheroid::new(2_f64.powi(44), f, support::linear_limit()).unwrap();
         let east = point(90., 0.);
         assert_eq!(large.bearing(origin, east), Ok(90.));
         assert!(matches!(
@@ -774,7 +781,7 @@ fn precision_is_checked_independently_for_each_requested_output() {
             Err(Error::AmbiguousGeodesic)
         );
     }
-    let sphere = Spheroid::sphere(1.).unwrap();
+    let sphere = Spheroid::sphere(1., support::linear_limit()).unwrap();
     assert_close(
         sphere.distance(origin, point(180., 1e-200)).unwrap(),
         PI,
@@ -799,7 +806,7 @@ fn general_point_queries_cross_quadrants_and_octants() {
          10900000., point(-56.47764404769788, 62.40383268291773), 10900000.),
     ];
     for (f, a, heading, walk, b, distance) in cases {
-        let s = Spheroid::new(6_378_137., f).unwrap();
+        let s = Spheroid::new(6_378_137., f, support::linear_limit()).unwrap();
         let m = precise(&s);
         let end = m.walk(a, heading, walk).unwrap();
         assert_close(end.longitude(), b.longitude(), 8e-14);
@@ -830,7 +837,7 @@ fn long_arcs_on_both_sides_of_the_moment_degree_threshold() {
         ( 0.02, 64.19658273447193, point(-49.7788520054679, 19.04207458945972)),
     ];
     for (f, azimuth, end) in cases {
-        let s = Spheroid::new(6_378_137., f).unwrap();
+        let s = Spheroid::new(6_378_137., f, support::linear_limit()).unwrap();
         let m = precise(&s);
         let p = m.walk(start, azimuth, distance).unwrap();
         assert_close(p.longitude(), end.longitude(), 9e-14);
@@ -858,13 +865,13 @@ fn multi_turn_walk_keeps_the_drift_of_complete_periods() {
         (-0.02, 211e6, 116.495_464_348_233_3, 39.883_431_194_802_38),
         (0.02, 211e6, 112.167_714_616_168_15, 6.193_903_121_237_04),
     ] {
-        let s = Spheroid::new(6_378_137., f).unwrap();
+        let s = Spheroid::new(6_378_137., f, support::linear_limit()).unwrap();
         let m = precise(&s);
         let end = m.walk(point(2., 33.), 55., distance).unwrap();
         assert_close(end.longitude(), lon, 1e-13);
         assert_close(end.latitude(), lat, 1e-13);
     }
-    let s = Spheroid::new(1., 0.02).unwrap();
+    let s = Spheroid::new(1., 0.02, support::linear_limit()).unwrap();
     let m = precise(&s);
     let end = m.walk(point(20., 10.), 25., 2_f64.powi(50)).unwrap();
     assert_close(end.longitude(), 44.520_263_730_496_985, 1e-13);
@@ -878,7 +885,7 @@ fn multi_turn_walk_keeps_the_drift_of_complete_periods() {
 #[test]
 fn an_exact_antipode_is_ambiguous_even_for_subnormal_flattenings() {
     for f in [-1e-200, -f64::from_bits(1), f64::from_bits(1)] {
-        let s = Spheroid::new(1., f).unwrap();
+        let s = Spheroid::new(1., f, support::linear_limit()).unwrap();
         for lat in [0., 10.] {
             let a = point(0., lat);
             let b = point(180., -lat);
@@ -941,7 +948,7 @@ fn distances_near_symmetries_resolve_without_precision_retries() {
         20_000_239.437_724_665,
     );
     check(
-        &Spheroid::new(6_378_137., 0.02).unwrap(),
+        &Spheroid::new(6_378_137., 0.02, support::linear_limit()).unwrap(),
         origin,
         point(176.4, 1e-200),
         19_636_758.175_933_458,
@@ -949,7 +956,10 @@ fn distances_near_symmetries_resolve_without_precision_retries() {
     // The equator itself minimises before the oblate cut and on prolates.
     for (s, lon) in [
         (earth, 175_f64),
-        (Spheroid::new(6_378_137., -0.02).unwrap(), 179.8),
+        (
+            Spheroid::new(6_378_137., -0.02, support::linear_limit()).unwrap(),
+            179.8,
+        ),
     ] {
         check(
             &s,
@@ -981,7 +991,7 @@ fn a_half_turn_must_be_reachable_and_close_enough() {
 
 #[test]
 fn a_symmetric_distance_can_prove_underflow_without_retries() {
-    let s = Spheroid::new(1e-200, 0.02).unwrap();
+    let s = Spheroid::new(1e-200, 0.02, support::linear_limit()).unwrap();
     let a = point(0., 0.);
     let b = point(1e-180, 1e-200);
     // Even the upper bound of the projected distance rounds to zero.
@@ -1027,7 +1037,12 @@ fn a_loose_equatorial_projection_falls_back_to_the_original_pair() {
 
 #[test]
 fn half_turn_latitude_shift_matters_at_the_subnormal_rounding_limit() {
-    let s = Spheroid::new(f64::from_bits(43_884_000_263_796), 0.02).unwrap();
+    let s = Spheroid::new(
+        f64::from_bits(43_884_000_263_796),
+        0.02,
+        support::linear_limit(),
+    )
+    .unwrap();
     let a = point(0., 0.);
     let b = point(180., 2_f64.powi(-44));
     // The 512-bit meridian integral is 136490477788566.51262… in units
@@ -1053,7 +1068,7 @@ fn inverse_across_the_chord_refinement_threshold() {
         (0.02, -179.9244060730783, 8482.73415240181, 82.59681361330429),
     ];
     for (f, lon, distance, bearing) in cases {
-        let s = Spheroid::new(6_378_137., f).unwrap();
+        let s = Spheroid::new(6_378_137., f, support::linear_limit()).unwrap();
         let m = precise(&s);
         let b = point(lon, 34.01);
         let (length, azimuth) = m.inverse(a, b).unwrap();
@@ -1083,7 +1098,7 @@ fn walks_near_one_kilometre_round_to_elliptic_integral_endpoints() {
         (wgs, point(179.997, 49.), 89.99999999999999, 1000., point(-179.9893335317697, 48.99999919064191)),
     ];
     for (f, start, bearing, distance, end) in walks {
-        let spheroid = Spheroid::new(6_378_137., f).unwrap();
+        let spheroid = Spheroid::new(6_378_137., f, support::linear_limit()).unwrap();
         let m = precise(&spheroid);
         assert_eq!(m.walk(start, bearing, distance), Ok(end));
     }
@@ -1094,7 +1109,12 @@ fn short_walks_keep_the_same_endpoint_at_extreme_scales() {
     let start = point(-123., 49.);
     let end = point(-122.98939990569441, 49.00060969182976);
     for radius in [f64::from_bits(1 << 34), 6_378_137., 2_f64.powi(1020)] {
-        let spheroid = Spheroid::new(radius, Spheroid::wgs84().flattening()).unwrap();
+        let spheroid = Spheroid::new(
+            radius,
+            Spheroid::wgs84().flattening(),
+            support::linear_limit(),
+        )
+        .unwrap();
         let m = spheroid
             .measurements()
             .with_linear_error(LinearUnits::new(radius * 1e-10).unwrap());

@@ -27,6 +27,7 @@ class Case:
     previous_error: str | None = None
     # Convert heading differences to displacement in standalone bearing checks.
     reference_distance: float | None = None
+    default_linear_error: float = 0.001
 
     @property
     def key(self):
@@ -40,7 +41,8 @@ class Case:
         def points(path):
             return numbers(c for p in path for c in p)
 
-        return "\t".join((self.op, numbers(self.shape), points(self.a),
+        spheroid = (*self.shape, self.default_linear_error)
+        return "\t".join((self.op, numbers(spheroid), points(self.a),
                           points(self.b), numbers(self.params)))
 
 

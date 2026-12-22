@@ -35,10 +35,11 @@ measurements and leaves the longitude and latitude values unchanged.
 | `CLARKE1866` | `Spheroid::clarke1866()` | Clarke 1866 ([EPSG:7008](https://epsg.io/7008-ellipsoid)) |
 | `BESSEL1841` | `Spheroid::bessel1841()` | Bessel 1841 ([EPSG:7004](https://epsg.io/7004-ellipsoid)) |
 | `AIRY1830` | `Spheroid::airy1830()` | Airy 1830 ([EPSG:7001](https://epsg.io/7001-ellipsoid)) |
-| `Spheroid.sphere(radius)` | `Spheroid::sphere(radius)?` | A perfectly round surface with the radius in the chosen unit |
-| `Spheroid(equatorial_radius, flattening)` | `Spheroid::new(equatorial_radius, flattening)?` | A custom surface |
+| `Spheroid.sphere(radius, default_linear_error)` | `Spheroid::sphere(radius, default_linear_error)?` | A perfectly round surface |
+| `Spheroid(equatorial_radius, flattening, default_linear_error)` | `Spheroid::new(equatorial_radius, flattening, default_linear_error)?` | A custom surface |
 | `s.equatorial_radius` | `s.equatorial_radius()` | Distance from the centre to the equator |
 | `s.flattening` | `s.flattening()` | How much shorter the polar radius is, as a fraction of the equatorial radius |
+| `s.default_linear_error` | `s.default_linear_error()` | The [linear error limit](#accuracy-goals) as a Python `float` or Rust `LinearUnits` |
 | `s.surface_area` | `s.surface_area()?` | Area of the entire surface in square units |
 
 A flattening of `0.01` makes the polar radius 1% shorter than the
@@ -46,6 +47,26 @@ equatorial radius (an oblate spheroid). A flattening of `-0.01` makes
 the polar radius 1% longer (a prolate spheroid). Zero gives a sphere.
 Skarn accepts flattenings from −0.02 to 0.02 inclusive. The equatorial
 radius must be positive and the distance around the equator must be finite.
+
+Custom spheroids and spheres require a positive, finite default linear
+error in the same unit as the radius. For example, the following calls
+define a sphere with a radius of 6,371 km and a default error of 1 m.
+
+```python
+from skarn import Spheroid
+
+s = Spheroid.sphere(6371, default_linear_error=0.001)
+```
+
+```rust
+use skarn::{LinearUnits, Spheroid};
+
+fn main() -> Result<(), skarn::Error> {
+    let s = Spheroid::sphere(6371., LinearUnits::new(0.001)?)?;
+    assert_eq!(s.default_linear_error().get(), 0.001);
+    Ok(())
+}
+```
 
 Reuse a spheroid across calls to share precomputed values.
 
@@ -356,9 +377,10 @@ fn main() -> Result<(), skarn::Error> {
 
 ## Accuracy goals
 
-The default linear limit is **0.001 in the unit of the equatorial radius**
-on every spheroid. This gives 1 mm for a radius in metres and 1 m for a
-radius in kilometres. For a 1 mm limit in kilometres, use `0.000001`.
+Each spheroid has a read-only `default_linear_error`. WGS84 and GRS80
+use **1 mm** (`0.001` metres). Clarke 1866, Bessel 1841 and Airy 1830
+use **10 m**. For a custom surface, the [constructor](#spheroids-and-points)
+sets the default. With a radius in kilometres, use `0.000001` for 1 mm.
 
 An explicit limit must be positive and finite. For example,
 `WGS84.length(route, max_error=0.10)` allows ten centimetres of error
@@ -444,7 +466,7 @@ fallback arm.
 | `InvalidLongitude`, `InvalidLatitude` | Longitude must be finite and latitude must be between −90° and 90°. |
 | `InvalidRadius`, `UnsupportedFlattening` | Check the [spheroid parameters](#spheroids-and-points). |
 | `InvalidBearing`, `InvalidDistance` | Check that the heading and distance are finite and the distance is at least zero. |
-| `InvalidTolerance` | A requested maximum error must be positive and finite. |
+| `InvalidTolerance` | A default or override must be positive and finite. |
 | `TooFewPoints`, `CoincidentEndpoints` | A line needs at least two vertices. Each segment must join different places. |
 | `TooFewRingPoints`, `RepeatedVertex` | A ring needs at least three distinct positions. Only the optional closing copy is allowed. |
 | `SelfIntersection` | A ring has a crossing, a self-contact or a retraced edge. |

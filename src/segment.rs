@@ -607,7 +607,7 @@ mod tests {
     fn short_graph_orders_agree_with_interval_tangents() {
         let p = |x, y| Point::new(x, y).unwrap();
         for f in [-0.02, 0., 1. / 298.257223563, 0.02] {
-            let s = Spheroid::new(1., f).unwrap();
+            let s = Spheroid::new(1., f, crate::LinearUnits::new(0.001).unwrap()).unwrap();
             for (y, z, q) in [
                 (-11., 4., -1.),
                 (78., 89.9, 71.),
@@ -637,7 +637,7 @@ mod tests {
     #[test]
     fn splitting_keeps_the_original_line_and_forward_tangent() {
         for f in [-0.02, 0., 0.02] {
-            let s = Spheroid::new(6_378_137., f).unwrap();
+            let s = Spheroid::new(6_378_137., f, crate::LinearUnits::new(0.001).unwrap()).unwrap();
             let a = Point::new(174.81, -41.32).unwrap();
             let b = Point::new(-5.50, 40.96).unwrap();
             let line = s.track(a, b).unwrap();
