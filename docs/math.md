@@ -520,10 +520,11 @@ WGS84. Evaluate the tail
 using the actual bound on $|k^2|$ even here. A uniform upper bound can
 obscure the sign of the cut test on a nearly spherical body.
 
-For $a = 6{,}378{,}137\,\mathrm{m}$ and $|\Delta\sigma| \le \pi$, degree 8 contributes at most
-7.35 µm to distance and degree 12 at most 0.022 nm, using the worst
-$b$ and $q$. These bounds cover truncation alone at a given arc. Add
-roundoff and uncertainty in the arc, parameters and solve separately.
+For $|\Delta\sigma| \le \pi$, the distance truncation error is at most
+$b\pi q^{N+1}/(1-q)$. With $a = 6{,}378{,}137\,\mathrm{m}$ and $b \le 1.02a$,
+the degree 8 cutoff $q < 1/128$ gives a bound of 2.24 pm. At degree 12,
+the global bound $q = 0.041233$ gives 0.022 nm. Account for roundoff
+and uncertainty in the arc, parameters and solve separately.
 
 #### Compensated power moments
 
@@ -1643,22 +1644,10 @@ $1/(0.8 \times 7\hat{s}/8)$. Integrating once more gives the corrected length
 $L - p F$ with a remainder at most $M^2/(1.4 \hat{s})$. Widen by $M^2/\hat{s}$
 before scaling and checking the requested accuracy.
 
-The solution is uniquely shortest. Since $cD = \sqrt{c^2 + e^2 z^2} < 1.021$,
-the length in units of $a$ is below $1.021 \times 0.18 < 0.19$. In these
-units write the surface as $x^{\mathsf T} A x = 1$, $A = \operatorname{diag}(1,1,c^{-2})$, with
-eigenvalues between 0.96 and 1.05. A geodesic of constant speed at
-most 0.19 on [0, 1] satisfies $x'' = -\lambda_x A x$, where
-$\lambda_x = {x'}^{\mathsf T} A x' / |A x|^2 \le 1.05 \times 0.19^2 / 0.96$. For two such paths
-with the same endpoints, $d = x-y$ vanishes at both ends. Integration
-by parts and the two surface equations give
-
-```math
-\int |d'|^2 = \int \frac{(\lambda_x + \lambda_y)\,d^{\mathsf T} A d}{2}
-  \le 0.042\int |d|^2 \le 0.042\int |d'|^2.
-```
-
-The last inequality follows by integrating $d'$ from zero and applying
-Cauchy–Schwarz. Hence the paths agree, including any shorter competitor.
+Since $cD = \sqrt{c^2 + e^2 z^2} < 1.021$ and $\theta \le 0.18$ throughout
+the window, the geodesic at the root has length below
+$1.021 \times 0.18a < 0.19a$. The [injectivity radius](#validating-and-excluding-short-edges)
+is at least $0.96\pi a$, so the geodesic is uniquely shortest.
 
 ### Walks by coordinate increments
 
@@ -2415,22 +2404,8 @@ vanishes at zero flattening.
 
 ### An established area identity
 
-The correction function $K$ in [bounded edge integration](#bounded-edge-integration)
-is already present in [Karney (2024a), equations (21)–(24)](https://doi.org/10.1007/s00190-023-01813-2).
-Write $T$ for Karney's function $t$, $x = z^2$, $c = 1-f$ and $p = e^2/c^2$.
-Integrating $H'(z) = c \sqrt{1+p z^2}$ and substituting in $G = w H/z$ gives
-
-```math
-\begin{aligned}
-T(y) &= y + \sqrt{1+y}\,\frac{\operatorname{asinh}(\sqrt y)}{\sqrt y} \\
-G(x) &= c^2\,\frac{1+T(px)}{2} \\
-K(x) &= \frac{G(1)-G(x)}{1-x} = \frac{e^2}{2}\,\frac{T(p)-T(px)}{p-px}.
-\end{aligned}
-```
-
-For negative $y$ use $\arcsin(\sqrt{-y})/\sqrt{-y}$ in place of the hyperbolic
-ratio. Take $T(0) = 1$ and use the derivative at equal arguments.
-This establishes the equivalence algebraically.
+The divided-difference form of the [area correction](#bounded-edge-integration)
+$K$ follows [Karney (2024a), equations (21)–(24)](https://doi.org/10.1007/s00190-023-01813-2).
 
 ### Small rings in geodetic coordinates
 
