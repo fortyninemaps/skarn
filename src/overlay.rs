@@ -185,7 +185,8 @@ impl Spheroid {
                             return Err(unresolved("rounded crossings coincide"));
                         }
                         let v = graph.vertex(p);
-                        graph.crossings.push((v, left));
+                        debug_assert_eq!(v, graph.crossings.len());
+                        graph.crossings.push(left);
                         cuts[i].push(Cut::Transverse {
                             point: p,
                             other: y.segment,
@@ -233,7 +234,9 @@ struct Graph {
     index: BTreeMap<(u64, u64), usize>,
     pieces: BTreeMap<(usize, usize), Piece>,
     shared: BTreeSet<(usize, usize)>,
-    crossings: Vec<(usize, bool)>,
+    // Register all transverse crossings before splitting introduces other
+    // vertices. For each crossing vertex, record whether B enters A's left side.
+    crossings: Vec<bool>,
 }
 
 impl Graph {
@@ -337,9 +340,6 @@ impl Graph {
                 (original, self.vertices[v])
             })
             .collect::<Vec<_>>();
-        if rays.iter().all(|(p, q)| p.same_position(*q)) {
-            return Ok(());
-        }
         let origin = self.vertices[at];
         for i in 1..rays.len() {
             for j in 1..i {
@@ -371,7 +371,7 @@ impl Graph {
         // Rounding a shallow crossing must preserve the cyclic order
         // of all four incident arcs. Checking only the final rings could
         // miss a switch between two individually simple outputs.
-        for &(v, enters_left) in &self.crossings {
+        for (v, &enters_left) in self.crossings.iter().enumerate() {
             let neighbors = |input: usize| -> Result<(Point, Point), Error> {
                 let pair = &incident[v][input];
                 match pair.as_slice() {
@@ -391,13 +391,16 @@ impl Graph {
             }
         }
 
-        let transverse: BTreeSet<_> = self.crossings.iter().map(|&(i, _)| i).collect();
-        for (at, sides) in incident.iter().enumerate() {
-            if sides.iter().any(Vec::is_empty) || transverse.contains(&at) {
+        // Only a neighboring crossing can move a ray off its original parent.
+        let crossings = self.crossings.len();
+        for (at, sides) in incident.iter().enumerate().skip(crossings) {
+            if sides.iter().any(Vec::is_empty)
+                || !sides.iter().flatten().any(|&(v, _)| v < crossings)
+            {
                 continue;
             }
             let rays: BTreeSet<_> = sides.iter().flatten().map(|&(v, _)| v).collect();
-            if rays.len() > 2 && !rays.is_disjoint(&transverse) {
+            if rays.len() > 2 {
                 self.check_junction(s, a, b, at, &rays)?;
             }
         }

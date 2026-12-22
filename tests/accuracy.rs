@@ -381,6 +381,27 @@ fn continental_trials_still_check_the_rounded_results() {
 
 #[cfg(feature = "bench-counters")]
 #[test]
+fn a_walk_counts_as_retried_once_across_all_precisions() {
+    use skarn::bench_counters::take;
+    let start = p(0., 0.);
+    for f in [0., Spheroid::wgs84().flattening()] {
+        let s = Spheroid::new(1., f, LinearUnits::new(1e-16).unwrap()).unwrap();
+        // The stored quarter turn misses the exact equatorial endpoint
+        // by about 6.12e-17 radius units on both bodies.
+        take();
+        assert_eq!(s.walk(start, 90., FRAC_PI_2), Ok(p(90., 0.)));
+        assert_eq!(take(), [1, 1, 0, 0, 1]);
+
+        let tight = s
+            .measurements()
+            .with_linear_error(LinearUnits::new(1e-20).unwrap());
+        insufficient(tight.walk(start, 90., FRAC_PI_2));
+        assert_eq!(take(), [1, 1, 1, 1, 1]);
+    }
+}
+
+#[cfg(feature = "bench-counters")]
+#[test]
 fn relaxed_goals_can_avoid_retries_on_long_wgs84_arcs() {
     use skarn::bench_counters::take;
     let s = Spheroid::wgs84();

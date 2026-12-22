@@ -52,47 +52,27 @@ impl Models {
         problem: P,
         limit: Budget,
     ) -> Result<P::Output, Error> {
-        #[cfg(feature = "bench-counters")]
-        crate::bench_counters::attempt::<f64>(false);
-        if let Some(value) = problem.estimate(self, scale) {
-            return Ok(value);
-        }
-        if let Some(value) = problem.local(self.flattening(), scale) {
-            #[cfg(feature = "bench-counters")]
-            crate::bench_counters::local();
-            return Ok(value);
-        }
-        if let Some(value) = problem.continental(&self.binary, scale) {
-            return Ok(value);
-        }
-        let mut result = problem.evaluate(&self.binary, scale);
-        if limit > Budget::Binary64 && matches!(result, Err(Failure::Retry(_))) {
-            #[cfg(feature = "bench-counters")]
-            crate::bench_counters::attempt::<Double>(true);
-            result = problem.evaluate(
-                self.double
-                    .get_or_init(|| Model::new(self.binary.flattening)),
-                scale,
-            );
-        }
-        if limit > Budget::Binary64 && matches!(result, Err(Failure::Retry(_))) {
-            #[cfg(feature = "bench-counters")]
-            crate::bench_counters::attempt::<Fixed<128>>(false);
-            result = problem.evaluate(
-                self.wide.get_or_init(|| Model::new(self.binary.flattening)),
-                scale,
-            );
-        }
-        if limit > Budget::Wide && matches!(result, Err(Failure::Retry(_))) {
-            #[cfg(feature = "bench-counters")]
-            crate::bench_counters::attempt::<Fixed<256>>(false);
-            result = problem.evaluate(
-                self.extended
-                    .get_or_init(|| Model::new(self.binary.flattening)),
-                scale,
-            );
-        }
-        numeric::finish(P::NAME, result)
+        let f = self.flattening();
+        limit.run(
+            P::NAME,
+            || {
+                if let Some(value) = problem.estimate(self, scale) {
+                    return Ok(value);
+                }
+                if let Some(value) = problem.local(f, scale) {
+                    #[cfg(feature = "bench-counters")]
+                    crate::bench_counters::local();
+                    return Ok(value);
+                }
+                if let Some(value) = problem.continental(&self.binary, scale) {
+                    return Ok(value);
+                }
+                problem.evaluate(&self.binary, scale)
+            },
+            || problem.evaluate(self.double.get_or_init(|| Model::new(f)), scale),
+            || problem.evaluate(self.wide.get_or_init(|| Model::new(f)), scale),
+            || problem.evaluate(self.extended.get_or_init(|| Model::new(f)), scale),
+        )
     }
 }
 
@@ -437,13 +417,13 @@ impl Problem for Edge {
                 length,
                 initial,
                 terminal,
-            } => Ok(Track::new(
-                self.0.start,
-                self.0.end,
-                scale.length(&length, None)?,
-                rounded_angle(&initial.degrees(Series::Interval)?)?,
-                rounded_angle(&terminal.degrees(Series::Interval)?)?,
-            )),
+            } => Ok(Track {
+                start: self.0.start,
+                end: self.0.end,
+                arc: scale.length(&length, None)?,
+                azimuth: rounded_angle(&initial.degrees(Series::Interval)?)?,
+                final_azimuth: rounded_angle(&terminal.degrees(Series::Interval)?)?,
+            }),
         }
     }
 }
@@ -492,23 +472,19 @@ impl Spheroid {
         )
     }
 
-    pub(crate) fn at_station(
-        &self,
-        start: Point,
-        bearing: f64,
-        arc: f64,
-    ) -> Result<(Point, f64), Error> {
+    /// Sample the original track at a distance in units of the equatorial radius.
+    pub(crate) fn position(&self, track: Track, distance: f64) -> Result<(Point, f64), Error> {
         let scale = Scale::new(1.);
         if self.flattening() == 0. {
-            return crate::sphere::Sphere(scale).position(start, bearing, arc);
+            return crate::sphere::Sphere(scale).position(track.start, track.azimuth, distance);
         }
         self.0.models.solve(
             scale,
             line::Direct {
                 series: Series::Interval,
-                start,
-                bearing,
-                distance: arc,
+                start: track.start,
+                bearing: track.azimuth,
+                distance,
                 output: WithHeading,
             },
             Budget::Extended,
@@ -556,7 +532,7 @@ impl Measurements<'_> {
         if let Some(point) = s.short_walk(start, bearing, distance, self.linear_error) {
             #[cfg(feature = "bench-counters")]
             {
-                crate::bench_counters::attempt::<f64>(false);
+                crate::bench_counters::attempt::<f64>();
                 crate::bench_counters::local();
             }
             return Ok(point);
@@ -569,20 +545,20 @@ impl Measurements<'_> {
             self.linear_error.get() / radius,
         ) {
             #[cfg(feature = "bench-counters")]
-            crate::bench_counters::attempt::<f64>(false);
+            crate::bench_counters::attempt::<f64>();
             return Ok(point);
         }
         if let Some(point) = s.local_walk(start, bearing, distance, Some(self.linear_error)) {
             #[cfg(feature = "bench-counters")]
             {
-                crate::bench_counters::attempt::<f64>(false);
+                crate::bench_counters::attempt::<f64>();
                 crate::bench_counters::local();
             }
             return Ok(point);
         }
         if let Some(point) = s.continental_walk(start, bearing, distance, self.linear_error) {
             #[cfg(feature = "bench-counters")]
-            crate::bench_counters::attempt::<f64>(false);
+            crate::bench_counters::attempt::<f64>();
             return Ok(point);
         }
         let output = PositionOnly(self.linear_error);

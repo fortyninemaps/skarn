@@ -3,7 +3,7 @@
 //! nearly parallel (or antiparallel) Cartesian unit vectors.
 use crate::geodesic::{Azimuth, Inverse, WalkOutput, WithHeading};
 use crate::numeric::{
-    Angle, Attempt, Budget, Calculation, Endpoint, Failure, Interval, Scale, Series, atan2,
+    Angle, Attempt, Budget, Double, Endpoint, Failure, Fixed, Interval, Scale, Series, atan2,
     longitude_delta,
 };
 use crate::{Error, Point, Spheroid};
@@ -38,15 +38,21 @@ impl Sphere {
         output: O,
         series: Series,
     ) -> Result<O::Output, Error> {
-        Direct {
+        let walk = Direct {
             sphere: self,
             series,
             start,
             bearing,
             distance,
             output,
-        }
-        .run(Budget::Extended)
+        };
+        Budget::Extended.run(
+            "spherical walk",
+            || walk.evaluate::<f64>(),
+            || walk.evaluate::<Double>(),
+            || walk.evaluate::<Fixed<128>>(),
+            || walk.evaluate::<Fixed<256>>(),
+        )
     }
 }
 
@@ -135,11 +141,8 @@ struct Direct<O> {
     output: O,
 }
 
-impl<O: WalkOutput> Calculation for Direct<O> {
-    const NAME: &'static str = "spherical walk";
-    type Output = O::Output;
-
-    fn evaluate<T: Endpoint>(&self) -> Attempt<Self::Output> {
+impl<O: WalkOutput> Direct<O> {
+    fn evaluate<T: Endpoint>(&self) -> Attempt<O::Output> {
         let series = self.series;
         let p = series.degrees::<T>(self.start.latitude)?;
         let heading = series.degrees::<T>(self.bearing)?;

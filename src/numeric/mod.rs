@@ -81,43 +81,44 @@ pub(crate) enum Budget {
     Extended,
 }
 
-pub(crate) trait Calculation {
-    const NAME: &'static str;
-    type Output;
-
-    fn evaluate<T: Endpoint>(&self) -> Attempt<Self::Output>;
-
-    fn run(&self, limit: Budget) -> Result<Self::Output, Error> {
+impl Budget {
+    // Each precision has a statically dispatched calculation. Defer model
+    // initialization until a retry actually needs that precision.
+    #[inline]
+    pub(crate) fn run<R>(
+        self,
+        operation: &'static str,
+        binary: impl FnOnce() -> Attempt<R>,
+        double: impl FnOnce() -> Attempt<R>,
+        wide: impl FnOnce() -> Attempt<R>,
+        extended: impl FnOnce() -> Attempt<R>,
+    ) -> Result<R, Error> {
         #[cfg(feature = "bench-counters")]
-        crate::bench_counters::attempt::<f64>(false);
-        let mut result = self.evaluate::<f64>();
-        if matches!(result, Err(Failure::Retry(_))) && limit > Budget::Binary64 {
+        crate::bench_counters::attempt::<f64>();
+        let mut result = binary();
+        if self > Self::Binary64 && matches!(result, Err(Failure::Retry(_))) {
             #[cfg(feature = "bench-counters")]
-            crate::bench_counters::attempt::<Double>(true);
-            result = self.evaluate::<Double>();
+            crate::bench_counters::attempt::<Double>();
+            result = double();
         }
-        if matches!(result, Err(Failure::Retry(_))) && limit > Budget::Binary64 {
+        if self > Self::Binary64 && matches!(result, Err(Failure::Retry(_))) {
             #[cfg(feature = "bench-counters")]
-            crate::bench_counters::attempt::<Fixed<128>>(false);
-            result = self.evaluate::<Fixed<128>>();
+            crate::bench_counters::attempt::<Fixed<128>>();
+            result = wide();
         }
-        if matches!(result, Err(Failure::Retry(_))) && limit > Budget::Wide {
+        if self > Self::Wide && matches!(result, Err(Failure::Retry(_))) {
             #[cfg(feature = "bench-counters")]
-            crate::bench_counters::attempt::<Fixed<256>>(false);
-            result = self.evaluate::<Fixed<256>>();
+            crate::bench_counters::attempt::<Fixed<256>>();
+            result = extended();
         }
-        finish(Self::NAME, result)
+        result.map_err(|failure| match failure {
+            Failure::Retry(decision) => Error::InsufficientPrecision {
+                operation,
+                decision,
+            },
+            Failure::Error(error) => error,
+        })
     }
-}
-
-pub(crate) fn finish<T>(operation: &'static str, result: Attempt<T>) -> Result<T, Error> {
-    result.map_err(|failure| match failure {
-        Failure::Retry(decision) => Error::InsufficientPrecision {
-            operation,
-            decision,
-        },
-        Failure::Error(error) => error,
-    })
 }
 
 /// Split the radius into a mantissa in [0.5, 1) and a power of two.

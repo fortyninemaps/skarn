@@ -203,38 +203,41 @@ impl<'a, T: Endpoint> Line<'a, T> {
                 }
             }
         }
-        let mut bracket = target.widen(&radius);
-        for _ in 0..12 {
+        let mut remaining = 12;
+        loop {
             let angle = series.radians(&x)?;
             let path = self.path_with(&x, &angle, series)?;
             let residual = path.integrals.i1.sub(&target);
-            bracket = x.widen(&residual.abs().times(1.04));
-            if residual.positive() {
-                hi = x.clone();
-            } else if residual.negative() {
-                lo = x.clone();
-            } else {
-                // |dI3/dsigma| < 1.03. Enclose the remaining drift
-                // directly from the certified arc error.
-                let i3 = path.integrals.i3.widen(&residual.abs().times(1.08));
+            let above = residual.positive();
+            let contains_zero = !above && !residual.negative();
+            remaining -= 1;
+            if contains_zero || remaining == 0 {
+                let error = residual.abs();
+                let bracket = x.widen(&error.times(1.04));
+                let angle = series.radians(&bracket)?;
+                let i3 = if contains_zero {
+                    // |dI3/dsigma| < 1.03. Enclose the remaining drift
+                    // directly from the certified arc error.
+                    path.integrals.i3.widen(&error.times(1.08))
+                } else {
+                    // At the iteration limit integrate over the entire bracket.
+                    self.path_with(&bracket, &angle, series)?.integrals.i3
+                };
                 let drift = self.model.f.mul(&self.sin_alpha0).mul(&secular.add(&i3));
-                return Ok((series.radians(&bracket)?, drift));
+                return Ok((angle, drift));
             }
             let next = x.sub(&residual.div(&path.d2)?).center();
+            if above {
+                hi = x;
+            } else {
+                lo = x;
+            }
             x = if lo.below(&next) && next.below(&hi) {
                 next
             } else {
                 lo.add(&hi).over(2).center()
             };
         }
-        let angle = series.radians(&bracket)?;
-        let path = self.path_with(&bracket, &angle, series)?;
-        let drift = self
-            .model
-            .f
-            .mul(&self.sin_alpha0)
-            .mul(&secular.add(&path.integrals.i3));
-        Ok((angle, drift))
     }
 }
 

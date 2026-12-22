@@ -124,7 +124,7 @@ impl Spheroid {
             };
             #[cfg(feature = "bench-counters")]
             {
-                crate::bench_counters::attempt::<f64>(false);
+                crate::bench_counters::attempt::<f64>();
                 crate::bench_counters::local();
                 if matches!(arc, Estimate::Packed(_)) {
                     crate::bench_counters::vector();

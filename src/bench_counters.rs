@@ -6,10 +6,10 @@ thread_local! {
     static CHORD: Cell<u64> = const { Cell::new(0) };
     static VECTOR: Cell<u64> = const { Cell::new(0) };
     static LOCAL: Cell<u64> = const { Cell::new(0) };
-    static COUNTS: Cell<[u64; 5]> = const { Cell::new([0; 5]) };
+    static COUNTS: Cell<[u64; 4]> = const { Cell::new([0; 4]) };
 }
 
-pub(crate) fn attempt<T: crate::numeric::Endpoint>(first_retry: bool) {
+pub(crate) fn attempt<T: crate::numeric::Endpoint>() {
     let i = match T::BITS {
         53 => 0,
         100 => 1,
@@ -19,7 +19,6 @@ pub(crate) fn attempt<T: crate::numeric::Endpoint>(first_retry: bool) {
     };
     let mut counts = COUNTS.get();
     counts[i] += 1;
-    counts[4] += u64::from(first_retry);
     COUNTS.set(counts);
 }
 
@@ -27,7 +26,9 @@ pub(crate) fn attempt<T: crate::numeric::Endpoint>(first_retry: bool) {
 /// that needed at least one retry. The first pass includes local solves
 /// with a binary64 or compensated centre and binary64 radius.
 pub fn take() -> [u64; 5] {
-    COUNTS.replace([0; 5])
+    // Every retry sequence starts with exactly one double-double attempt.
+    let [solves, double, wide, extended] = COUNTS.replace([0; 4]);
+    [solves, double, wide, extended, double]
 }
 
 pub(crate) fn local() {

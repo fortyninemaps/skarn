@@ -56,31 +56,6 @@ pub(crate) struct Track {
     pub final_azimuth: f64,
     /// Arc length in units of the equatorial radius.
     pub arc: f64,
-    // Subsegments use one continuous line, including through a pole.
-    origin: Point,
-    initial: f64,
-    offset: f64,
-}
-
-impl Track {
-    pub(crate) fn new(
-        start: Point,
-        end: Point,
-        arc: f64,
-        azimuth: f64,
-        final_azimuth: f64,
-    ) -> Self {
-        Self {
-            start,
-            end,
-            arc,
-            azimuth,
-            final_azimuth,
-            origin: start,
-            initial: azimuth,
-            offset: 0.,
-        }
-    }
 }
 
 /// Exact incidence of two finite shortest arcs. Only a proper crossing
@@ -572,31 +547,6 @@ impl Spheroid {
         }
         self.solve(Turn(p, reference, a, b))
     }
-
-    pub(crate) fn position(&self, edge: Track, distance: f64) -> Result<(Point, f64), Error> {
-        self.at_station(edge.origin, edge.initial, edge.offset + distance)
-    }
-
-    #[cfg(test)]
-    pub(crate) fn bisect(&self, edge: Track) -> Result<(Track, Track), Error> {
-        let arc = edge.arc / 2.0;
-        let (mid, azimuth) = self.position(edge, arc)?;
-        Ok((
-            Track {
-                end: mid,
-                final_azimuth: azimuth,
-                arc,
-                ..edge
-            },
-            Track {
-                start: mid,
-                offset: edge.offset + arc,
-                azimuth,
-                arc,
-                ..edge
-            },
-        ))
-    }
 }
 
 #[cfg(test)]
@@ -635,23 +585,21 @@ mod tests {
     }
 
     #[test]
-    fn splitting_keeps_the_original_line_and_forward_tangent() {
+    fn stations_preserve_the_forward_tangent_in_both_directions() {
         for f in [-0.02, 0., 0.02] {
             let s = Spheroid::new(6_378_137., f, crate::LinearUnits::new(0.001).unwrap()).unwrap();
             let a = Point::new(174.81, -41.32).unwrap();
             let b = Point::new(-5.50, 40.96).unwrap();
-            let line = s.track(a, b).unwrap();
-            let (first, second) = s.bisect(line).unwrap();
-            let (third, last) = s.bisect(second).unwrap();
-            assert_eq!(first.end, second.start);
-            assert_eq!(first.final_azimuth, second.azimuth);
-            assert_eq!(
-                (third.end, last.azimuth),
-                s.position(line, line.arc * 0.75).unwrap()
-            );
+            let forward = s.track(a, b).unwrap();
             let reverse = s.track(b, a).unwrap();
-            let (rev_mid, _) = s.position(reverse, line.arc * 0.25).unwrap();
-            assert!(s.distance(rev_mid, last.start).unwrap() < 3e-8);
+            for fraction in [0.25, 0.5, 0.75] {
+                let (p, az) = s.position(forward, forward.arc * fraction).unwrap();
+                let (q, back) = s.position(reverse, reverse.arc * (1. - fraction)).unwrap();
+                assert!(s.distance(p, q).unwrap() < 3e-8);
+                assert!((longitude_delta(az, back).high.abs() - 180.).abs() < 1e-11);
+                let rest = s.track(p, b).unwrap();
+                assert!(longitude_delta(az, rest.azimuth).high.abs() < 1e-11);
+            }
         }
     }
 }
