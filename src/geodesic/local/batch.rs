@@ -77,10 +77,17 @@ impl Batch {
     }
 }
 
+enum Estimate {
+    Chord(Interval<f64>),
+    Packed(Interval<f64>),
+    Scalar,
+}
+
 impl Spheroid {
     pub(in crate::geodesic) fn edge_arcs(
         &self,
         edges: impl ExactSizeIterator<Item = Edge>,
+        mut chord: impl FnMut(Point, Point) -> Option<Interval<f64>>,
     ) -> impl Iterator<Item = Result<Interval<f64>, Error>> {
         let batch = Batch::new(self, edges.len());
         let mut edges = edges.fuse();
@@ -91,18 +98,39 @@ impl Spheroid {
                 edges.next(),
                 edges.next(),
             ];
-            let arcs = batch.as_ref().map_or([None; 4], |batch| batch.arcs(block));
+            // Leave the other lanes available for the packed solver,
+            // even when only part of this block fits the chord budget.
+            let mut pending = block;
+            let fast = pending.each_mut().map(|slot| {
+                let (a, b) = (*slot)?;
+                let arc = chord(a, b)?;
+                *slot = None;
+                Some(arc)
+            });
+            let packed = batch
+                .as_ref()
+                .map_or([None; 4], |batch| batch.arcs(pending));
+            let arcs = std::array::from_fn::<_, 4, _>(|i| match (fast[i], packed[i]) {
+                (Some(value), _) => Estimate::Chord(value),
+                (_, Some(value)) => Estimate::Packed(value),
+                _ => Estimate::Scalar,
+            });
             Some(block.into_iter().flatten().zip(arcs))
         });
         groups.flatten().map(|((a, b), arc)| {
-            let Some(value) = arc else {
-                return self.edge_arc(a, b);
+            let value = match arc {
+                Estimate::Scalar => return self.edge_arc(a, b),
+                Estimate::Chord(value) | Estimate::Packed(value) => value,
             };
             #[cfg(feature = "bench-counters")]
             {
                 crate::bench_counters::attempt::<f64>(false);
                 crate::bench_counters::local();
-                crate::bench_counters::vector();
+                if matches!(arc, Estimate::Packed(_)) {
+                    crate::bench_counters::vector();
+                } else {
+                    crate::bench_counters::chord();
+                }
             }
             Ok(value)
         })
@@ -144,7 +172,10 @@ mod tests {
                 for n in 2..=vertices.len() {
                     let edges = vertices[..n].windows(2).map(|w| (w[0], w[1]));
                     let scalar = edges.clone().map(|(a, b)| s.edge_arc(a, b));
-                    assert!(s.edge_arcs(edges).eq(scalar), "prefix of {n} points");
+                    assert!(
+                        s.edge_arcs(edges, |_, _| None).eq(scalar),
+                        "prefix of {n} points"
+                    );
                 }
             }
         }

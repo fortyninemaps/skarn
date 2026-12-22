@@ -1,8 +1,40 @@
-//! Compensated trigonometry on reduced angles. See docs/math.md,
-//! “Trigonometric series” for the coefficient and truncation bounds.
+//! Bounded trigonometry on reduced angles. See docs/math.md,
+//! “Trigonometric series” and “Distance and drift” for the error bounds.
 use super::ball::{Ball, by_order, exact};
 use super::lanes::Lanes;
 use super::{Endpoint, Interval};
+use std::f64::consts::PI;
+
+// Reduce in degrees before conversion. Sine through degree 17 and
+// cosine through degree 16 have absolute errors below 7u on this octant.
+#[inline]
+pub(crate) fn direction(degrees: f64) -> (f64, f64) {
+    debug_assert!(degrees.abs() <= 360.);
+    let k = (degrees / 90.).round();
+    let x = (degrees - 90. * k) * (PI / 180.);
+    let q = x * x;
+    let (mut s, mut c) = (0., 0.);
+    for (a, b) in [
+        (1. / 355_687_428_096_000., 1. / 20_922_789_888_000.),
+        (1. / 1_307_674_368_000., 1. / 87_178_291_200.),
+        (1. / 6_227_020_800., 1. / 479_001_600.),
+        (1. / 39_916_800., 1. / 3_628_800.),
+        (1. / 362_880., 1. / 40_320.),
+        (1. / 5040., 1. / 720.),
+        (1. / 120., 1. / 24.),
+        (1. / 6., 1. / 2.),
+    ] {
+        s = a - q * s;
+        c = b - q * c;
+    }
+    let (s, c) = (x * (1. - q * s), 1. - q * c);
+    match (k as i32).rem_euclid(4) {
+        0 => (s, c),
+        1 => (c, -s),
+        2 => (-s, -c),
+        _ => (-c, s),
+    }
+}
 
 impl<T: Lanes, const C: bool> Ball<T, C> {
     // Short geodesics use the same orders for scalar and packed lanes.

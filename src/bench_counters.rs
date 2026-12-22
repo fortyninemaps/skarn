@@ -2,6 +2,7 @@
 use std::cell::Cell;
 
 thread_local! {
+    static CHORD: Cell<u64> = const { Cell::new(0) };
     static VECTOR: Cell<u64> = const { Cell::new(0) };
     static LOCAL: Cell<u64> = const { Cell::new(0) };
     static COUNTS: Cell<[u64; 5]> = const { Cell::new([0; 5]) };
@@ -35,6 +36,15 @@ pub(crate) fn local() {
 /// Short-arc solves that passed the accuracy checks.
 pub fn take_local() -> u64 {
     LOCAL.replace(0)
+}
+
+pub(crate) fn chord() {
+    CHORD.set(CHORD.get() + 1);
+}
+
+/// Point queries and individual edges resolved by Cartesian chords.
+pub fn take_chord() -> u64 {
+    CHORD.replace(0)
 }
 
 pub(crate) fn vector() {

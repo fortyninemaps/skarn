@@ -237,9 +237,24 @@ lengths retain their separate checks.
 
 ## Short arcs and path lengths
 
-Skarn first tries a [short-arc calculation](../src/geodesic/local.rs)
-for eligible point queries and edge lengths. The same surface equations
-apply, but a full longitude solve is often unnecessary.
+With an explicit error limit, Skarn can measure a short arc using the
+[Cartesian chord](../src/geodesic/chord.rs), the straight line through
+the spheroid joining the two positions. The surface distance exceeds
+the chord length. Skarn adds a correction proportional to the cube of
+the chord length, using the curvature in the direction of travel.
+For a bearing, Skarn corrects the vertical component of the chord and
+projects the result onto the local east and north directions.
+
+The [error bounds](math.md#cartesian-chords) depend on the length,
+the shape of the spheroid and the requested output. A 1 mm limit on
+WGS84 can permit a distance of about 110 km. A bearing limit of
+$10^{-5}$ degrees can permit about 319 km. Very short bearings can
+require a more accurate calculation because subtracting nearly equal
+coordinates loses significant digits. For `inverse`, both limits must
+be explicit and both checks must pass.
+
+If the chord calculation is unavailable or inconclusive, Skarn can
+still use the [short-arc solver](../src/geodesic/local.rs).
 
 For an inverse query, a straight chord between trial points on the
 auxiliary sphere gives a quick estimate of the longitude correction.
@@ -285,10 +300,11 @@ drift. If the final bound exceeds the limit, Skarn retries with compensated
 arithmetic. A request for both distance and bearing keeps the independent
 accuracy checks for both results.
 
-`length` uses consecutive pairs of vertices. `perimeter` includes every
-closing edge and the rims of holes. Skarn can evaluate several short edges
-together on supported processors. Error checks and retries remain
-independent for each edge. The [accumulator](../src/geodesic/length.rs) sums
+`length` uses consecutive pairs of vertices. `perimeter` validates the
+boundaries first and includes every closing edge and the rims of holes.
+The chord calculation reuses the Cartesian coordinates at a shared
+vertex. Skarn can evaluate several remaining short edges together on
+supported processors. The [accumulator](../src/geodesic/length.rs) sums
 the lengths in units of $a$ and converts the [total](precision.md#lengths-and-perimeters)
 to the chosen length unit once.
 

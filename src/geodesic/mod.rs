@@ -1,6 +1,7 @@
 //! Native geodesics. Keep the metric, its precision-specific coefficients
 //! and the identity of a shortest path separate from stored coordinates.
 mod area;
+mod chord;
 mod inverse;
 mod length;
 mod line;
@@ -314,7 +315,9 @@ impl Problem for Distance {
     type Output = f64;
 
     fn local(&self, f: f64, scale: Scale) -> Option<Self::Output> {
-        self.0.local_distance(f, scale, self.1)
+        self.1
+            .and_then(|limit| self.0.chord_distance(f, scale, limit))
+            .or_else(|| self.0.local_distance(f, scale, self.1))
     }
 
     fn continental(&self, model: &Model<f64>, scale: Scale) -> Option<Self::Output> {
@@ -355,7 +358,9 @@ impl Problem for Bearing {
     type Output = f64;
 
     fn local(&self, f: f64, _scale: Scale) -> Option<Self::Output> {
-        self.0.local(f)?.bearing(self.1)
+        self.1
+            .and_then(|limit| self.0.chord_bearing(f, limit))
+            .or_else(|| self.0.local(f)?.bearing(self.1))
     }
 
     fn continental(&self, model: &Model<f64>, _scale: Scale) -> Option<Self::Output> {
@@ -374,8 +379,10 @@ impl Problem for DistanceAndBearing {
     type Output = (f64, f64);
 
     fn local(&self, f: f64, scale: Scale) -> Option<Self::Output> {
-        let solution = self.path.local(f)?;
-        self.result(solution, scale)
+        self.linear_error
+            .zip(self.bearing_error)
+            .and_then(|(linear, angular)| self.path.chord_inverse(f, scale, linear, angular))
+            .or_else(|| self.result(self.path.local(f)?, scale))
     }
 
     fn continental(&self, model: &Model<f64>, scale: Scale) -> Option<Self::Output> {

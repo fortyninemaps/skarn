@@ -262,8 +262,8 @@ evaluates the same input at the same precision. General calculations
 that construct geometry retain the interval series to keep the rounding
 of sampled coordinates stable.
 
-For [short arcs](algorithms.md#short-arcs-and-path-lengths), numerical
-integration uses a weighted sum of samples. One bound covers input
+For [short arcs](algorithms.md#short-arcs-and-path-lengths), the
+integral solver uses a weighted sum of samples. One bound covers input
 uncertainty and rounding during evaluation and summation. A second
 bounds the difference between the exact weighted sum and the integral.
 The [quadrature rule](../src/geodesic/local/quadrature.rs) uses an upper
@@ -431,17 +431,20 @@ For `length` and `perimeter` the target is the sum of the exact shortest
 distances between the stored vertices. A perimeter includes the closing
 edge of every ring, including holes.
 
-On a path with a thousand edges, a single difficult edge can require
-higher precision. The [first pass](../src/geodesic/length.rs) can refine
-that edge independently. A relative target of $12\varepsilon$ per edge
-leaves room for rounding during summation and scaling. This target
-guides refinement. Only the final total must meet the requested limit.
+For an explicit linear limit, the [first pass](../src/geodesic/length.rs)
+divides the allowance by the edge count to screen Cartesian chords.
+For example, a 1 mm limit across 1,000 edges gives about 1 micrometre
+per edge. Edges with larger bounds go to the integral solver, which
+targets a relative error of $12\varepsilon$ per edge. These targets
+guide refinement. Only the final rounded total must meet the limit.
 
 The [accumulator](../src/numeric/interval.rs) sums lower and upper bounds
 separately, in units of the equatorial radius. Each binary64 sum keeps
 a running correction for the digits lost during addition. The lower
 correction rounds down and the upper correction rounds up.
 
+If the chord intervals leave the total or the range of a prefix
+uncertain, Skarn retries with the integral solver for all edges.
 If the total remains too uncertain, Skarn can recompute every edge
 and retain the higher precision throughout summation. On the finest
 fixed-point grid, a tiny edge can still have a tighter bound from the

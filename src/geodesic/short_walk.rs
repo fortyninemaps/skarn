@@ -1,41 +1,15 @@
 //! Compute small changes from the starting meridian and latitude. The
 //! error bounds scale with the arc, even for nearly eastward walks.
 //! See docs/math.md, “Walks by coordinate increments”.
-use crate::numeric::ball::{Ball, exact};
+use crate::numeric::{
+    ball::{Ball, exact},
+    direction,
+};
 use crate::{Metres, Point, Spheroid};
 use std::f64::consts::PI;
 
 const DEG: f64 = 180. / PI;
 const U: f64 = f64::EPSILON * 0.5;
-
-// Reduce in degrees before conversion. Sine through degree 17 and
-// cosine through degree 16 have absolute errors below 7u on this octant.
-fn direction(degrees: f64) -> (f64, f64) {
-    let k = (degrees / 90.).round();
-    let x = (degrees - 90. * k) * (PI / 180.);
-    let q = x * x;
-    let (mut s, mut c) = (0., 0.);
-    for (a, b) in [
-        (1. / 355_687_428_096_000., 1. / 20_922_789_888_000.),
-        (1. / 1_307_674_368_000., 1. / 87_178_291_200.),
-        (1. / 6_227_020_800., 1. / 479_001_600.),
-        (1. / 39_916_800., 1. / 3_628_800.),
-        (1. / 362_880., 1. / 40_320.),
-        (1. / 5040., 1. / 720.),
-        (1. / 120., 1. / 24.),
-        (1. / 6., 1. / 2.),
-    ] {
-        s = a - q * s;
-        c = b - q * c;
-    }
-    let (s, c) = (x * (1. - q * s), 1. - q * c);
-    match (k as i32).rem_euclid(4) {
-        0 => (s, c),
-        1 => (c, -s),
-        2 => (-s, -c),
-        _ => (-c, s),
-    }
-}
 
 fn step(t: f64) -> (f64, f64) {
     let q = t * t;

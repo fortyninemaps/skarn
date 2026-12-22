@@ -15,6 +15,7 @@ floating-point arithmetic.
 - [How accurate is a distance near a tie?](#distance-near-a-tie)
 - [When does one trial suffice on a continental arc?](#continental-point-queries)
 - [What bounds the errors on short arcs?](#short-arcs-for-point-queries)
+- [When does a Cartesian chord suffice?](#cartesian-chords)
 - [How do edge contributions give a directed area?](#directed-area)
 - [How can finite arcs, crossings and offsets be certified?](#predicates-and-constructed-geometries)
 
@@ -1014,10 +1015,12 @@ underflow allowance of the ball arithmetic.
 
 ## Short arcs for point queries
 
+Explicit distance and bearing limits can permit a
+[Cartesian chord](#cartesian-chords) before any integration.
 For short arcs, bounding a small correction can be more accurate than
 enclosing a large leading term repeatedly. Both the inverse and direct
-solvers use Gauss–Legendre quadrature for the corrections. A successful
-bound covers three distinct effects.
+integral solvers use Gauss–Legendre quadrature for the corrections.
+A successful bound covers three distinct effects.
 
 1. The integrand varies between the quadrature nodes.
 2. Each node, weight and function value is rounded.
@@ -1542,14 +1545,238 @@ otherwise vanish in an addition of 180° or 360°.
 With a [position goal](#requested-accuracy-for-measurements)
 test the rounded endpoint against the full coordinate enclosures.
 
+### Cartesian chords
+
+Work in Cartesian coordinates scaled by $a$. Put $\nu={e'}^2=c^{-2}-1$
+and $D=\operatorname{diag}(1,1,1+\nu)$. The constraint is
+$p^\mathsf{T}Dp=1$. With the [prime vertical radius](#metric-and-curvature)
+$N$, the position is
+
+```math
+p=N(\cos\varphi\cos\lambda,\cos\varphi\sin\lambda,c^2\sin\varphi).
+```
+
+For a pair $p,q$ set $\Delta=q-p$, $C=\|\Delta\|$,
+$Z=(p_z+q_z)/2$ and $J=\Delta_z/C$. For $0<C\le0.05$ form
+
+```math
+A_0=1+\nu J^2,\qquad B_0=1+\nu(1+\nu)Z^2,\qquad
+\rho_0=A_0/B_0,\qquad K_0=A_0\rho_0.
+```
+
+The [chord calculation](../src/geodesic/chord.rs) uses the following
+real-arithmetic estimates. The numerical allowances appear below.
+
+```math
+\begin{aligned}
+\widehat d &= C+K_0 C^3/24,\\
+|d-\widehat d| &\le C^3(4.5|\nu|C+0.7C^2)/24,\\
+v &= \Delta+(\rho_0\nu C^2/6)\,\Delta_z\,e_z,\\
+\widehat\alpha&=\operatorname{atan2}(v\cdot E_p,v\cdot N_p),\\
+|\operatorname{wrap}(\widehat\alpha-\alpha)| &\le 0.1|\nu|C^3
+\quad\text{radians}.
+\end{aligned}
+```
+
+Here $d$ is the shortest distance divided by $a$, $e_z$ is the polar
+axis and $E_p,N_p$ are the local unit east and north vectors. The angle
+requires both a sufficiently large tangent projection and allowance
+for numerical error. A single pair can use a frame with the first
+longitude set to zero. A path uses one common frame for all vertices.
+An inexpensive screen estimates the squared chord from latitude and
+longitude differences before the Cartesian rotations. A rejection
+only changes the choice of solver. All domain and accuracy checks
+use the Cartesian calculation itself.
+
+#### Distance from curvature
+
+Let $x(s)$ be the unit-speed shortest geodesic from $p$ to $q$,
+$T=x'$, and $n$ its outward unit surface normal. The principal radii
+$M=c^2N^3$ and $N$ exceed $R=0.96$ for $|f|\le0.02$.
+Thus $\|T'\|,\|n'\|\le1/R$. Mapping the short great-circle arc
+through $\operatorname{diag}(1,1,c)$ gives
+$d\le2\max(1,c)\arcsin(C/(2\min(1,c)))\le1.03C$.
+The [injectivity bound](#validating-and-excluding-short-edges)
+of $0.96\pi$ guarantees uniqueness here.
+
+Differentiating the surface constraint twice and using normal
+acceleration gives
+
+```math
+x''=-\rho Dx,\qquad
+\rho=\frac{1+\nu T_z^2}{1+\nu(1+\nu)x_z^2},\qquad
+K=\|x''\|^2=(1+\nu T_z^2)\rho .
+```
+
+Let $K_-,K_+$ be the minimum and maximum squared curvature along
+the arc. The identity
+
+```math
+d^2-C^2=\frac12\int_0^d\int_0^d
+             \|T(s)-T(t)\|^2\,ds\,dt
+```
+
+gives upper bound $K_+d^4/12$. For the lower bound, integrate
+$T'=-\sqrt K\,n$ between $s$ and $t$ and use
+$n(u)\cdot n(v)\ge1-d^2/(2R^2)$. The lower bound is
+$K_-(1-d^2/(2R^2))d^4/12$. In particular
+
+```math
+1\le d/C\le 1+\frac{1.03^4 C^2}{24R^2}
+          \le1+0.052 C^2.
+```
+
+Since $\Delta_z/d$ is the mean of $T_z$,
+$|T_z-\Delta_z/d|\le d/(2R)$. Therefore
+$|T_z^2-J^2|\le d/R+d^2/(12R^2)$. Also
+$|x_z-Z|\le d/2$ and $|x_z^2-Z^2|\le1.02d$.
+Both denominators in $\rho,\rho_0$ are at least 0.961, and the
+numerators are at most 1.042. Substitution gives
+$|\rho-\rho_0|\le2.5|\nu|d$ and $|K-K_0|\le4.5|\nu|C$.
+
+For $r=d/C$ the factor converting the bounds on $d^2-C^2$ to
+$24(d-C)/C^3$ is $2r^4/(1+r)$. The upper factor is at most
+$1+0.21C^2$. The lower factor including normal variation is at least
+$1-0.61C^2$. Multiplication by $K_\pm\le1/R^2$ costs less than
+$0.7C^2$ in the coefficient. This yields the stated interval.
+
+#### Initial tangent from the chord
+
+Let $b$ be the unit tangent-plane vector perpendicular to the
+initial tangent $T(0)$ and $h(s)=b\cdot(x(s)-p)$. As $b\cdot Dp=0$,
+
+```math
+h''=-\rho(s)\big(h+\nu b_z(x_z-p_z)\big),\qquad h(0)=h'(0)=0.
+```
+
+Put $L=1.09$, an upper bound for $\rho,\rho_0$.
+Integrating twice with $|x_z(s)-p_z|\le s$ gives
+$\max_{0\le u\le s}|h(u)|\le L|\nu|s^3/(6(1-Ls^2/2))$.
+Replace $x_z(s)-p_z$ by $s\Delta_z/d$ and $\rho$ by $\rho_0$.
+The resulting leading term in $h(d)$ is
+$-\rho_0\nu b_z\Delta_z d^2/6$. The added vertical component in $v$
+cancels that term up to the use of $C^2$ for $d^2$.
+
+The scalar linear interpolation error is at most $s(d-s)/(2R)$.
+Integrate with weight $d-s$, using the preceding bounds on
+$\rho-\rho_0$, $h$, and $d^2-C^2$. The four contributions give
+
+```math
+|b\cdot v|\le |\nu|\left[
+  \left(\frac{2.5|\nu|}{6}+\frac{L}{24R}\right)d^4+
+  \left(\frac{L^2}{120(1-Ld^2/2)}+\frac{L}{72R^2}\right)d^5
+\right].
+```
+
+The forward component satisfies
+$T(0)\cdot v\ge d(1-d^2/(6R^2)-L|\nu|d^2/6)>0.999d$.
+The absolute angle error is at most the ratio of the transverse
+to the forward component. Using $|\nu|<0.042$ and
+$d\le1.00014C$ gives the stated bound. Errors in Cartesian coordinates
+contribute a further term inversely proportional to $C$. Very short
+directions need the existing cancellation-resistant algorithm.
+
+#### Rounding the chord estimate
+
+Write $\mu=2^{-53}$ for binary64 unit roundoff. The following absolute
+bounds allow rounding to nearest. For a single pair rotate the first
+meridian to zero, using the high part of the exact longitude difference
+at the second point. A path uses a common Cartesian frame.
+
+1. The [degree reduction and polynomials](#distance-and-drift) cost
+   at most $7\mu$ per sine or cosine. The low part of the longitude
+   difference has magnitude at most $180\mu$ degrees, so the longitude
+   functions cost below $11\mu$ including that omission.
+2. Form $e^2=f(2-f)$, $c^2=1-e^2$, $\nu=e^2/c^2$. The absolute
+   errors are below $(0.082,1.14,0.2)\mu$. For $W=1-e^2\sin^2\varphi$
+   the sine errors and two products contribute less than
+   $(0.082+0.041(14+2))\mu$ before the subtraction. Thus the
+   error in $W$ is below $1.8\mu$. Since $W>0.96$, rounding the
+   square root and reciprocal gives error below $5\mu$ in $N$.
+3. The horizontal radius costs less than $14\mu$ including its
+   product. Each horizontal coordinate then costs less than $28\mu$,
+   and the vertical coordinate less than $18\mu$. Subtracting the
+   two endpoints costs below $60\mu$ per component including input
+   errors, or $105\mu$ in norm. The computed mean height costs
+   below $20\mu$.
+4. Let $C_*$ be the exact norm of the stored differences. Squaring
+   and adding three terms costs at most $4\mu C_*^2$ plus
+   $10^{-320}$. Including the square root, the computed norm
+   $\widehat C$ differs from $C$ by less than $120\mu$ even
+   before screening, since the norm is below 2.1. Require
+   $10^{-10}\le\widehat C\le0.05-256\mu$. This places the true
+   norm in $(9.99\cdot10^{-11},0.05)$ and gives
+   $0.999<C_*/C<1.001$. Additive underflow in the other
+   operations fits inside the displayed margins. Even multiplication
+   of $10^{-320}$ by $10^{22}$ for a squared chord denominator
+   leaves less than $10^{-297}$.
+5. Normalising the difference changes its unit vector by at most
+   $2(105\mu)/C$. Squaring the vertical component and including
+   the rounded squares, sum and division therefore costs below
+   $430\mu/C$ for $J^2$. With $|\nu|<0.042$, errors in $A_0$ and
+   $B_0$ are below $20\mu/C$ and $6\mu$ respectively. The latter
+   includes at most $2(1.02)(20)(0.042)(1.042)\mu$ from mean
+   height. Using $B_0>0.961$, $A_0<1.042$ gives bounds
+   $24\mu/C$ on $\rho_0$ and $50\mu/C$ on $K_0$.
+6. The product of the stored square and norm differs from $C^3$
+   by less than $380\mu C^2$. Since $K_0<1.14$, the error in the
+   cubic correction including division and multiplication is below
+   $22\mu C^2$. The computed centre therefore costs less than
+   $122\mu$. Replacing $C,\nu$ in the geometric distance bound
+   by the stored quantities costs less than $\mu$ in total.
+   The derivatives with respect to $C,|\nu|$ are below $10^{-5}$
+   on this range, and the expression has fewer than 16 roundings
+   on nonnegative terms with final magnitude below $10^{-7}$.
+   Adding $256\mu$ to the computed bound covers all these errors.
+   Widen the centre outwards and apply the
+   [scaled output test](#requested-accuracy-for-measurements).
+
+#### Checking the proposed bearing
+
+In the initial meridian frame the corrected vector has east component
+$\Delta_y$ and north component
+$\cos\varphi_1\Delta_z(1+\rho_0\nu C^2/6)-\sin\varphi_1\Delta_x$.
+The error in $\rho_0\nu C^2/6$ is below $3\mu$. Indeed the squared
+norm costs at most $220\mu C$, the error in $\rho_0$ contributes
+less than $24(0.042)\mu C/6$, and the remaining factors and roundings
+cost below $\mu$. The east and north components therefore cost less
+than $60\mu$ and $130\mu$ respectively.
+
+Use library arctangent only to propose a wrapped bearing $b$ in
+degrees. Form the dot and signed cross products of the projected
+vector with $(\sin b,\cos b)$ in east and north order. Each product
+sum costs below $200\mu$ including the component errors, two
+$7\mu$ trigonometric errors on components below 0.051 and three
+roundings. A computed dot product at least $0.995\widehat C$
+implies a true dot product above $0.99\widehat C$. Hence the
+absolute angular discrepancy from the corrected vector is at most
+the absolute cross product divided by that lower bound, in radians.
+
+With computed cross product $X$, bound the total angular error
+in degrees by
+
+```math
+6|\widehat\nu|\,\widehat{C^2}\,\widehat C
++60(|X|+512\mu)/\widehat C.
+```
+
+Here $60>(180/\pi)/0.99$ and $6>0.1(180/\pi)$.
+The norm and square errors give a relative change below 0.001 in
+the cubic factor. An absolute $0.2\mu$ error in $\nu$ costs below
+$\mu$ degrees, even on a nearly spherical body. The extra margins
+cover rounding the bound. Widen the proposed degrees on the same
+unwrapped branch and check the final bearing modulo a full turn.
+A failed check leaves the original inputs for the short-arc solver.
+
 ### Explicit limits on short point queries
 
-For an explicit distance or position limit, the [short solver](../src/geodesic/local.rs)
-can try [binary64 centres](#arithmetic-and-angles) first. Compare the
-scaled limit against $10^{-11}$ times the radius mantissa. This screen
+The [short integral solver](../src/geodesic/local.rs) can try
+[binary64 centres](#arithmetic-and-angles) for an explicit distance
+or position limit. Compare the scaled limit against $10^{-11}$
+times the radius mantissa. This screen
 only selects a calculation. Distance still requires the same [root, branch
-and length bounds](#accepting-an-inverse-solution). A joint request
-for distance and bearing keeps the compensated calculation.
+and length bounds](#accepting-an-inverse-solution). For joint requests
+the integral solver keeps the compensated calculation.
 
 Use the [inverse integral bounds](#rounding-the-inverse-integrals)
 with one node below 0.001 radians, two below 0.03 and three otherwise,
@@ -1605,9 +1832,17 @@ Enclose $\sum_i L_i/a$ across all edges, including closing edges of rings.
 This postpones scaling and output rounding until the end. An edge too
 small to represent individually can still contribute to the total.
 
-The [length accumulator](../src/geodesic/length.rs) targets a relative
-radius of $12\varepsilon$ per edge on the first pass. This leaves room for rounding
-during summation and scaling.
+For an explicit limit $b$ and $n$ edges, use $b/(an)$ to screen
+[Cartesian chords](#cartesian-chords). This estimate may round either
+way. Only the [scaled output test](#requested-accuracy-for-measurements)
+accepts a total. Each chord supplies an interval in units of $a$.
+Leave the other edges to the packed or scalar solver. If the mixed
+intervals leave a range or accuracy decision open, repeat the pass
+with the integral solver for every edge.
+
+For integral estimates the [length accumulator](../src/geodesic/length.rs)
+targets a relative radius of $12\varepsilon$ per edge on the first pass.
+This leaves room for rounding during summation and scaling.
 The target guides refinement only. A small edge can tolerate a wider interval.
 For a wider arithmetic type, project each endpoint to binary64 and step
 one float outwards to enclose the rounding error. Accumulate lower and

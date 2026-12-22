@@ -14,6 +14,7 @@ use crate::{Error, Metres, Point, SquareMetres};
 pub(crate) use angle::{Angle, Degrees, atan2, atan2_degrees, longitude_delta};
 pub(crate) use double::Double;
 pub(crate) use interval::{Endpoint, Fixed, Interval, Sum};
+pub(crate) use rotation::direction;
 
 // A different valid coordinate rounding can change the shape of a buffer.
 // Keep interval series for geometric constructions. Point and length measurements
@@ -151,6 +152,11 @@ impl Scale {
     // centre. The complete scaled interval still has to pass the limit.
     pub(crate) fn allows_binary64_centre(self, limit: Metres) -> bool {
         scaled_limit(limit.get(), self.exponent) >= self.mantissa * 1e-11
+    }
+
+    // Dispatch only. Acceptance uses the rounded result in measure().
+    pub(crate) fn arc_budget(self, limit: Metres) -> f64 {
+        scaled_limit(limit.get(), self.exponent) / self.mantissa
     }
 
     pub(crate) fn arc<T: Endpoint>(self, distance: f64) -> Attempt<Interval<T>> {

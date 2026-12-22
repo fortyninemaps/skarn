@@ -99,6 +99,9 @@ Klingenberg's estimate gives an injectivity radius of at least
 flattening range places the cutoff of `2.9 a` used for
 [segments](src/segment.rs), [short edge bounds](src/geodesic/length.rs)
 and [buffer offsets](src/geodesic/line.rs) inside that radius.
+The [Cartesian chord calculation](src/geodesic/chord.rs) uses the
+same estimate for uniqueness. The [curvature and tangent bounds](docs/math.md#cartesian-chords)
+follow from the ellipsoid constraint and the geodesic equation.
 
 **Petersen and Wilhelm (2003).** Peter Petersen and Frederick Wilhelm,
 [On Frankel's theorem](https://doi.org/10.4153/CMB-2003-013-4),
