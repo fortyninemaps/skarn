@@ -81,7 +81,7 @@ fn tiny_spherical_arcs_resolve_in_both_directions() {
     // atan2(|p × q|, p · q) and the two local azimuths evaluated at
     // 2048 bits on the stored inputs. Leave room for rounding these
     // references within the 16 epsilon and 1e-13 degree budgets.
-    for (radius, b, metres, forward, reverse) in [
+    for (radius, b, expected_distance, forward, reverse) in [
         (1e200, east, 1.745_329_251_994_329_3, 90., 270.),
         (1e200, p(0., -1e-198), 1.745_329_251_994_329_3, 180., 0.),
         (
@@ -103,7 +103,8 @@ fn tiny_spherical_arcs_resolve_in_both_directions() {
             let (distance, bearing) = sphere.inverse(u, v).unwrap();
             for d in [distance, sphere.distance(u, v).unwrap()] {
                 assert!(
-                    d > 0. && (d - metres).abs() <= 15. * f64::EPSILON * metres,
+                    d > 0.
+                        && (d - expected_distance).abs() <= 15. * f64::EPSILON * expected_distance,
                     "{u:?} to {v:?}: {d}"
                 );
             }
@@ -113,7 +114,7 @@ fn tiny_spherical_arcs_resolve_in_both_directions() {
         }
     }
 
-    // Only the distance in metres underflows on a sufficiently small sphere.
+    // On a sufficiently small sphere the distance underflows, but the bearing remains defined.
     let tiny = Spheroid::sphere(1e-200).unwrap();
     assert_eq!(tiny.bearing(a, east), Ok(90.));
     assert_eq!(tiny.distance(a, east), Err(Error::LengthOverflow));

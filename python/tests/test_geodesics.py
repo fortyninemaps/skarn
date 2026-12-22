@@ -116,7 +116,7 @@ class GeodesicTests(unittest.TestCase):
             self.assertGreater(distance, 0)
             self.assertEqual(bearing, expected)
 
-    def test_metre_scale_inverse_on_a_large_sphere(self):
+    def test_inverse_at_tiny_angular_separation_on_a_large_sphere(self):
         s = Spheroid.sphere(1e200)
         a, b = Point(0, 0), Point(1e-198, 0)
         self.assertEqual(s.walk(a, 90, 1.7453292519943295, max_error=5e-15), b)

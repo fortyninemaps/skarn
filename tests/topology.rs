@@ -331,7 +331,7 @@ fn rounding_cannot_flip_a_sliver_into_the_whole_sphere() {
 }
 
 #[test]
-fn topology_does_not_require_a_representable_length_in_metres() {
+fn topology_is_unchanged_across_extreme_sphere_radii() {
     let a = rect(0., 0., 2., 2.);
     let b = rect(1., 1., 3., 3.);
     for radius in [1e-320, 1., 1e307] {
