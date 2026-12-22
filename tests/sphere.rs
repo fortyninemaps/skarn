@@ -160,13 +160,16 @@ fn tiny_edges_and_near_antipodes_are_distinct_from_exact_ties() {
 fn sphere_scaling_and_distance_limits() {
     for radius in [1e-300, 1e-150, 1.0, 1e150, 1e300] {
         let s = Spheroid::sphere(radius).unwrap();
+        let m = s
+            .measurements()
+            .with_linear_error(skarn::LinearUnits::new(radius * 5e-15).unwrap());
         let r = Ring::new([p(0., 0.), p(90., 0.), p(0., 90.)]).unwrap();
         close(
-            s.walk(r[0], 90., radius * FRAC_PI_2).unwrap().longitude(),
+            m.walk(r[0], 90., radius * FRAC_PI_2).unwrap().longitude(),
             90.,
         );
         close(
-            s.length(&LineString::new([r[0], r[1]]).unwrap()).unwrap() / radius,
+            m.length(&LineString::new([r[0], r[1]]).unwrap()).unwrap() / radius,
             FRAC_PI_2,
         );
         if (1e-150..=1e150).contains(&radius) {

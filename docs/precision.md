@@ -27,10 +27,10 @@ The equatorial radius sets the length unit. A radius in miles gives
 linear limits in miles and area limits in square miles. WGS84 uses
 metres and square metres.
 
-The default linear allowance is $d = a/6\,378\,137\,000$, where $a$
-is the equatorial radius. This gives **1 mm on WGS84** at every
-distance. For a unit sphere the allowance is about $1.568\times10^{-10}$.
-An explicit linear limit replaces $d$ in the chosen length unit.
+The default linear allowance is $d = 0.001$ in the chosen length unit
+at every radius and distance. This gives **1 mm** for a radius in
+metres and **1 m** for a radius in kilometres. An explicit linear
+limit replaces $d$ in the same unit.
 
 | Result | Default maximum numerical error |
 | --- | --- |
@@ -396,7 +396,7 @@ allowance. A dash indicates a precision level that Skarn skips.
 
 | Error limit | Binary64 | Double-double | 128 fractional bits | 256 fractional bits |
 | --- | --- | --- | --- | --- |
-| Default ($a/6\,378\,137\,000$) | Accepted | — | — | — |
+| Default (0.001 m) | Accepted | — | — | — |
 | $7\times10^{-17}$ m | Retry | Accepted | — | — |
 | $6\times10^{-17}$ m | Retry | Retry | Retry | Insufficient precision |
 
@@ -404,6 +404,10 @@ Both successful calls return `1.5707963267948966`. The second call
 requires a narrower enclosure to establish the accuracy of the same
 rounded value. The third limit falls below the error of the nearest
 representable output.
+
+For a sphere of radius $2^{44}$ metres, the rounding error in the
+same quarter turn grows to about 0.001077 metres. The default limit
+then fails even for the nearest representable distance.
 
 ### Converting to output units
 

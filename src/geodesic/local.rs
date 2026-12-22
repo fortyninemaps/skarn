@@ -18,7 +18,7 @@ use crate::numeric::{
     lanes::Lanes,
     longitude_delta,
 };
-use crate::{LinearError, Point, Spheroid};
+use crate::{LinearUnits, Point, Spheroid};
 
 const ONE: Ball = exact(1.);
 
@@ -333,7 +333,7 @@ fn local_arc(length: Ball) -> Option<Interval<f64>> {
 }
 
 impl<const C: bool> Solution<f64, C> {
-    pub fn length(&self, scale: Scale, limit: LinearError) -> Option<f64> {
+    pub fn length(&self, scale: Scale, limit: LinearUnits) -> Option<f64> {
         scale
             .distance(&self.length.interval::<Double>()?, limit)
             .ok()
@@ -353,13 +353,13 @@ impl Solution {
         angle.interval()
     }
 
-    pub fn bearing(&self, scale: Scale, limit: LinearError) -> Option<f64> {
+    pub fn bearing(&self, scale: Scale, limit: LinearUnits) -> Option<f64> {
         scale
             .bearing(&self.length.interval()?, &self.heading()?, limit)
             .ok()
     }
 
-    pub fn inverse(&self, scale: Scale, limit: LinearError) -> Option<(f64, f64)> {
+    pub fn inverse(&self, scale: Scale, limit: LinearUnits) -> Option<(f64, f64)> {
         scale
             .inverse(&self.length.interval()?, &self.heading()?, limit)
             .ok()
@@ -392,7 +392,7 @@ impl Input {
 }
 
 impl Shortest {
-    pub(super) fn local_distance(&self, f: f64, scale: Scale, limit: LinearError) -> Option<f64> {
+    pub(super) fn local_distance(&self, f: f64, scale: Scale, limit: LinearUnits) -> Option<f64> {
         if scale.allows_binary64_centre(limit) {
             let input = Input::new(self.start, self.end)?;
             let model = Model::new(f)?;
@@ -485,7 +485,7 @@ impl Spheroid {
         start: Point,
         bearing: f64,
         distance: f64,
-        limit: Option<LinearError>,
+        limit: Option<LinearUnits>,
     ) -> Option<Point> {
         let radius = self.equatorial_radius();
         if !(1e-30..=0.17).contains(&(distance / radius)) || start.latitude.abs() == 90. {
@@ -519,7 +519,7 @@ impl Model {
         start: Point,
         bearing: f64,
         radius: f64,
-        limit: Option<LinearError>,
+        limit: Option<LinearUnits>,
         integrate: impl FnOnce(Scalar<C>, Scalar<C>, Scalar<C>) -> Option<(Scalar<C>, Scalar<C>)>,
     ) -> Option<Point> {
         let (p, norm) = self.reduced_latitude(rotation(radians(Ball::exact(start.latitude))?)?)?;
@@ -585,7 +585,7 @@ mod tests {
                 let input = Input::new(a, b).unwrap();
                 let result = model.solve(|_| input, rotation::<false>).unwrap();
                 let scale = Scale::new(6_378_137.);
-                let cap = LinearError::Absolute(crate::LinearUnits::new(0.1).unwrap());
+                let cap = LinearUnits::new(0.1).unwrap();
                 assert!(result.length(scale, cap).is_some());
                 let path = Shortest { start: a, end: b };
                 let crate::geodesic::Inverse::Unique { length, .. } =

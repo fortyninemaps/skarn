@@ -16,7 +16,7 @@ use crate::numeric::{
     rounded_angle,
 };
 use crate::segment::Track;
-use crate::{Error, LinearError, Measurements, Point, Spheroid};
+use crate::{Error, LinearUnits, Measurements, Point, Spheroid};
 pub(crate) use area::Anchor;
 use inverse::Shortest;
 pub(crate) use local::area::ShortArea;
@@ -177,7 +177,7 @@ impl<T: Endpoint> Inverse<T> {
         }
     }
 
-    fn distance(&self, scale: Scale, limit: LinearError) -> Attempt<f64> {
+    fn distance(&self, scale: Scale, limit: LinearUnits) -> Attempt<f64> {
         match self {
             Self::Coincident => Ok(0.),
             Self::Multiple { length } | Self::Unique { length, .. } => {
@@ -204,7 +204,7 @@ impl<T: Endpoint> Inverse<T> {
 }
 
 impl Shortest {
-    fn estimate_distance(&self, models: &Models, scale: Scale, limit: LinearError) -> Option<f64> {
+    fn estimate_distance(&self, models: &Models, scale: Scale, limit: LinearUnits) -> Option<f64> {
         self.chord_distance(models.flattening(), scale, limit)
             .or_else(|| models.polynomial.distance(self, scale, limit))
     }
@@ -248,9 +248,9 @@ impl Shortest {
     }
 }
 
-struct Distance(Shortest, LinearError);
-struct Bearing(Shortest, LinearError);
-struct DistanceAndBearing(Shortest, LinearError);
+struct Distance(Shortest, LinearUnits);
+struct Bearing(Shortest, LinearUnits);
+struct DistanceAndBearing(Shortest, LinearUnits);
 struct Edge(Shortest);
 
 impl Distance {
@@ -566,7 +566,7 @@ impl Measurements<'_> {
             start,
             bearing,
             distance / radius,
-            self.linear_error.arc_budget(radius),
+            self.linear_error.get() / radius,
         ) {
             #[cfg(feature = "bench-counters")]
             crate::bench_counters::attempt::<f64>(false);
@@ -638,7 +638,7 @@ impl WalkOutput for WithHeading {
     }
 }
 
-struct PositionOnly(LinearError);
+struct PositionOnly(LinearUnits);
 
 impl WalkOutput for PositionOnly {
     type Output = Point;
@@ -668,7 +668,7 @@ mod tests {
             start: Point::new(0., 0.).unwrap(),
             end: Point::new(10.5, 2_f64.powi(-44)).unwrap(),
         };
-        let limit = LinearError::Absolute(crate::LinearUnits::new(4e-9).unwrap());
+        let limit = LinearUnits::new(4e-9).unwrap();
         let query = Distance(path, limit);
         let projected = query.symmetric_arc(model).unwrap();
         assert!(matches!(

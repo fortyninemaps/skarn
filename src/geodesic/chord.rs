@@ -3,7 +3,7 @@
 //! for the curvature, projection and binary64 error bounds.
 use super::Shortest;
 use crate::numeric::{Interval, Scale, direction, longitude_delta};
-use crate::{LinearError, Point};
+use crate::{LinearUnits, Point};
 
 // Absolute allowances in the normalised Cartesian frame. The bearing
 // test converts the transverse error to an angle using the chord length.
@@ -170,7 +170,7 @@ impl Shortest {
         Some((shape.chord(p, q)?, frame))
     }
 
-    pub(super) fn chord_distance(&self, f: f64, scale: Scale, limit: LinearError) -> Option<f64> {
+    pub(super) fn chord_distance(&self, f: f64, scale: Scale, limit: LinearUnits) -> Option<f64> {
         let budget = scale.arc_budget(limit);
         if budget < LENGTH_PAD {
             return None;
@@ -182,7 +182,7 @@ impl Shortest {
         Some(distance)
     }
 
-    pub(super) fn chord_bearing(&self, f: f64, scale: Scale, limit: LinearError) -> Option<f64> {
+    pub(super) fn chord_bearing(&self, f: f64, scale: Scale, limit: LinearUnits) -> Option<f64> {
         let budget = scale.arc_budget(limit);
         if budget < PROJECTION_PAD {
             return None;
@@ -201,7 +201,7 @@ impl Shortest {
         &self,
         f: f64,
         scale: Scale,
-        limit: LinearError,
+        limit: LinearUnits,
     ) -> Option<(f64, f64)> {
         let budget = scale.arc_budget(limit);
         if budget < PROJECTION_PAD {
@@ -226,7 +226,7 @@ pub(super) struct Edges {
 }
 
 impl Edges {
-    pub(super) fn new(f: f64, scale: Scale, limit: LinearError, count: usize) -> Option<Self> {
+    pub(super) fn new(f: f64, scale: Scale, limit: LinearUnits, count: usize) -> Option<Self> {
         let budget = scale.arc_budget(limit) / count as f64;
         (budget >= LENGTH_PAD).then(|| Self {
             shape: Shape::new(f),

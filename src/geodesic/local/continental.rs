@@ -2,7 +2,7 @@
 //! through the residual and charge the Taylor remainders derived in
 //! docs/math.md. Inconclusive checks leave the general solver in control.
 use super::{
-    Ball, LinearError, Model, ONE, Point, Rotation, Rule, Shortest, Solution, Spheroid, atan2,
+    Ball, LinearUnits, Model, ONE, Point, Rotation, Rule, Shortest, Solution, Spheroid, atan2,
     exact, longitude_delta, radians, rotation,
 };
 use crate::geodesic::series::{Integrals, Model as SeriesModel, MomentArc};
@@ -77,7 +77,7 @@ impl Spheroid {
         start: Point,
         bearing: f64,
         distance: f64,
-        limit: LinearError,
+        limit: LinearUnits,
     ) -> Option<Point> {
         let radius = self.equatorial_radius();
         let length = distance / radius;

@@ -1,4 +1,4 @@
-use skarn::{Error, LineString, Point, Spheroid};
+use skarn::{Error, LineString, LinearUnits, Point, Spheroid};
 use std::f64::consts::PI;
 
 fn p(lon: f64, lat: f64) -> Point {
@@ -49,9 +49,12 @@ fn length_counts_only_explicit_edges_and_scales_with_radius() {
     let closed = LineString::new([a, b, c, a]).unwrap();
     for radius in [1.0, 6_371_000.0] {
         let sphere = Spheroid::sphere(radius).unwrap();
-        let length = sphere.length(&open).unwrap();
+        let m = sphere
+            .measurements()
+            .with_linear_error(LinearUnits::new(radius * 5e-15).unwrap());
+        let length = m.length(&open).unwrap();
         assert!((length / radius - 92_f64.to_radians()).abs() < 1e-14);
-        assert!((sphere.length(&closed).unwrap() / radius - 182_f64.to_radians()).abs() < 1e-14);
+        assert!((m.length(&closed).unwrap() / radius - 182_f64.to_radians()).abs() < 1e-14);
     }
     // 16ε limits for two equatorial degrees plus a quarter meridian,
     // a [π/90 + E(f(2 − f))], evaluated at 384 bits.
@@ -78,8 +81,11 @@ fn a_finite_edge_can_belong_to_a_path_too_long_to_represent() {
     let a = p(0.0, 0.0);
     let b = p(100.0, 0.0);
     let line = LineString::new([a, b, a, b, a, b, a]).unwrap();
-    assert!(sphere.distance(a, b).unwrap().is_finite());
-    assert_eq!(sphere.length(&line), Err(Error::LengthOverflow));
+    let m = sphere
+        .measurements()
+        .with_linear_error(LinearUnits::new(1e292).unwrap());
+    assert!(m.distance(a, b).unwrap().is_finite());
+    assert_eq!(m.length(&line), Err(Error::LengthOverflow));
 }
 
 #[test]

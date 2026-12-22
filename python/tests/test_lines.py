@@ -61,8 +61,10 @@ class LineStringTests(unittest.TestCase):
     def test_only_the_total_needs_to_fit_in_a_float(self):
         sphere = Spheroid.sphere(sys.float_info.max / math.tau)
         a, b, c = (Point(x, 0) for x in (0, 120, -120))
-        self.assertEqual(sphere.length(LineString([a, b, c, a])), sys.float_info.max)
-        self.assertEqual(sphere.perimeter(Ring([a, b, c])), sys.float_info.max)
+        limit = math.ulp(sys.float_info.max)
+        closed = LineString([a, b, c, a])
+        self.assertEqual(sphere.length(closed, max_error=limit), sys.float_info.max)
+        self.assertEqual(sphere.perimeter(Ring([a, b, c]), max_error=limit), sys.float_info.max)
 
         sphere = Spheroid.sphere(1e-308)
         a, b, c = (Point(x, 0) for x in (0, 1e-18, 60))
@@ -76,8 +78,10 @@ class LineStringTests(unittest.TestCase):
         a = Point(0, 0)
         with self.assertRaisesRegex(ValueError, "outside the range"):
             sphere.length(LineString([a, Point(1, 0), a]))
+        path = LineString([a, Point(90, 0), a])
+        self.assertEqual(sphere.length(path), 3 * math.ulp(0.0))
         with self.assertRaises(InsufficientPrecisionError):
-            sphere.length(LineString([a, Point(90, 0), a]))
+            Spheroid.sphere(2**43).length(path)
 
     def test_segment_predicates(self):
         a, b = Point(179, 0), Point(-179, 0)

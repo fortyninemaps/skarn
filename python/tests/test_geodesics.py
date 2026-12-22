@@ -132,13 +132,13 @@ class GeodesicTests(unittest.TestCase):
 
     def test_precision_failure_is_specific_to_the_requested_output(self):
         a, b = Point(0, 0), Point(90, 0)
-        tiny = Spheroid(1e-315, 0.02)
-        self.assertEqual(tiny.bearing(a, b), 90)
-        for query in (tiny.inverse, tiny.distance):
+        large = Spheroid(2**44, 0.02)
+        self.assertEqual(large.bearing(a, b), 90)
+        for query in (large.inverse, large.distance):
             with self.assertRaises(InsufficientPrecisionError):
                 query(a, b)
         with self.assertRaises(AmbiguousGeodesicError):
-            tiny.inverse(a, Point(180, 0))
+            large.inverse(a, Point(180, 0))
 
     def test_projected_distance_proves_underflow(self):
         s = Spheroid(1e-200, 0.02)

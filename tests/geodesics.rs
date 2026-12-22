@@ -755,20 +755,22 @@ fn precision_is_checked_independently_for_each_requested_output() {
         1e-7,
     );
 
+    // Rounding the quarter circumference costs 0.001077 units here.
+    // The bearing is exactly representable.
     for f in [0., -0.02, 0.02] {
-        let tiny = Spheroid::new(1e-315, f).unwrap();
+        let large = Spheroid::new(2_f64.powi(44), f).unwrap();
         let east = point(90., 0.);
-        assert_eq!(tiny.bearing(origin, east), Ok(90.));
+        assert_eq!(large.bearing(origin, east), Ok(90.));
         assert!(matches!(
-            tiny.distance(origin, east),
+            large.distance(origin, east),
             Err(Error::InsufficientPrecision { .. })
         ));
         assert!(matches!(
-            tiny.inverse(origin, east),
+            large.inverse(origin, east),
             Err(Error::InsufficientPrecision { .. })
         ));
         assert_eq!(
-            tiny.inverse(origin, point(180., 0.)),
+            large.inverse(origin, point(180., 0.)),
             Err(Error::AmbiguousGeodesic)
         );
     }
@@ -1093,6 +1095,9 @@ fn short_walks_keep_the_same_endpoint_at_extreme_scales() {
     let end = point(-122.98939990569441, 49.00060969182976);
     for radius in [f64::from_bits(1 << 34), 6_378_137., 2_f64.powi(1020)] {
         let spheroid = Spheroid::new(radius, Spheroid::wgs84().flattening()).unwrap();
-        assert_eq!(spheroid.walk(start, 85., radius / 8192.), Ok(end));
+        let m = spheroid
+            .measurements()
+            .with_linear_error(LinearUnits::new(radius * 1e-10).unwrap());
+        assert_eq!(m.walk(start, 85., radius / 8192.), Ok(end));
     }
 }

@@ -112,8 +112,9 @@ rounding. A stricter test, needed for some constructed coordinates,
 requires both endpoints to round to the same number. Monotonicity of
 rounding then determines the rounded value throughout the interval.
 
-The default linear allowance is $a/6\,378\,137\,000$, equal to 1 mm
-on WGS84. The default relative allowance for areas is $16\varepsilon$,
+The default linear allowance is the binary64 value of $0.001$ in the
+unit of the equatorial radius, independent of radius and flattening.
+The default relative allowance for areas is $16\varepsilon$,
 where $\varepsilon=2^{-52}$ is the spacing above 1 in binary64.
 An explicit limit replaces the corresponding default. No error
 allowance resolves an uncertain sign, branch or ordering.
@@ -144,10 +145,8 @@ saturating overflow at the largest finite value. If the result is
 subnormal or the smallest normal number, reverse the shift and step
 down one float if rounding enlarged the allowance.
 
-For the default, round $1/6\,378\,137\,000$ down to binary64 and
-multiply by $m$ with downward rounding. The resulting limit remains
-normal even when the radius itself is subnormal. Explicit linear limits
-use the radius unit. The same limit applies to a distance, the whole
+The default linear limit follows the same calculation as an explicit
+absolute limit, with $k=e$. The limit applies to a distance, the whole
 length or perimeter, a walk or an [inverse endpoint](#endpoint-error).
 
 For a walk, compare the exact endpoint with the

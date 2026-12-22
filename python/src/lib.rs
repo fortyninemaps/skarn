@@ -232,8 +232,8 @@ fn surface<'a>(obj: &'a Bound<'_, PyAny>) -> PyResult<skarn::Surface<'a>> {
 ///
 /// Optional measurement limits bound absolute numerical error for the
 /// supplied inputs, including final rounding. Omit a limit or pass None
-/// for the default. Linear error defaults to 1 mm on WGS84 and scales
-/// with the equatorial radius. A limit must be positive and finite.
+/// for the default. Linear error defaults to 0.001 in the radius unit
+/// (1 mm for a radius in metres). A limit must be positive and finite.
 /// An unprovable bound can raise InsufficientPrecisionError.
 #[pyclass(frozen, module = "skarn")]
 struct Spheroid(skarn::Spheroid);

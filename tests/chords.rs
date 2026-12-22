@@ -8,7 +8,7 @@ fn p(x: f64, y: f64) -> Point {
     Point::new(x, y).unwrap()
 }
 
-fn relaxed(s: &Spheroid) -> Measurements<'_> {
+fn explicit_limit(s: &Spheroid) -> Measurements<'_> {
     s.measurements()
         .with_linear_error(LinearUnits::new(0.001).unwrap())
 }
@@ -62,23 +62,27 @@ fn point_goals_match_elliptic_integrals() {
 }
 
 #[test]
-fn the_default_scales_with_the_radius_for_every_linear_result() {
+fn the_default_matches_an_absolute_limit_for_every_linear_result() {
     let a = p(179.7, 45.);
     let b = p(-179.4, 45.7);
     let line = LineString::new([a, b]).unwrap();
     let ring = Ring::new([a, b, p(-179.4, 45.)]).unwrap();
-    for radius in [f64::MIN_POSITIVE, 1., A, 2.8e307] {
+    for radius in [f64::MIN_POSITIVE, 1., A / 1000., A, 2.8e307] {
         let s = Spheroid::new(radius, F).unwrap();
-        let cap = LinearUnits::new(radius * (0.001 / A)).unwrap();
-        let m = s.measurements().with_linear_error(cap);
+        let m = explicit_limit(&s);
+        let length = radius * (105006.59373426932 / A);
+        let initial = 41.875258880522296;
         assert_eq!(s.distance(a, b), m.distance(a, b));
         assert_eq!(s.bearing(a, b), m.bearing(a, b));
         assert_eq!(s.inverse(a, b), m.inverse(a, b));
         assert_eq!(s.length(&line), m.length(&line));
-        assert_eq!(s.perimeter(&ring).unwrap(), m.perimeter(&ring).unwrap());
-        let (d, az) = s.inverse(a, b).unwrap();
-        assert_eq!(s.walk(a, az, d), m.walk(a, az, d));
-        assert!((d / radius - 105006.59373426932 / A).abs() <= 0.001 / A);
+        assert_eq!(s.perimeter(&ring), m.perimeter(&ring));
+        assert_eq!(s.walk(a, initial, length), m.walk(a, initial, length));
+        if radius <= A {
+            let (d, az) = s.inverse(a, b).unwrap();
+            assert!((d - length).hypot(length * angle_error(az, initial).to_radians()) <= 0.001);
+            assert!(s.perimeter(&ring).is_ok());
+        }
     }
 }
 
@@ -104,7 +108,7 @@ fn many_equal_errors_cannot_spend_the_total_on_each_edge() {
 #[test]
 fn length_preserves_errors_and_resets_the_cached_vertex_between_rings() {
     let s = Spheroid::wgs84();
-    let m = relaxed(&s);
+    let m = explicit_limit(&s);
     let a = p(0., 0.);
     let b = p(0.1, 0.);
     let ambiguous = LineString::new([a, b, a, b, a, p(179.8, 0.)]).unwrap();
@@ -141,7 +145,7 @@ fn a_chord_near_overflow_cannot_hide_or_create_an_earlier_error() {
 fn dispatch_is_conditional_on_the_requested_outputs() {
     use skarn::bench_counters::{take_chord, take_vector};
     let s = Spheroid::wgs84();
-    let m = relaxed(&s);
+    let m = explicit_limit(&s);
     let a = p(179.7, 45.);
     let b = p(-179.4, 45.7);
     let line = LineString::new([a, b]).unwrap();

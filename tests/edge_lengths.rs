@@ -1,8 +1,14 @@
 //! Check total length and perimeter against independent reference values.
-use skarn::{Error, LineString, LinearUnits, Point, Ring, Spheroid};
+use skarn::{Error, LineString, LinearUnits, Measurements, Point, Ring, Spheroid};
 
 fn p(x: f64, y: f64) -> Point {
     Point::new(x, y).unwrap()
+}
+
+// Allow for final rounding near the largest finite length.
+fn near_overflow(s: &Spheroid) -> Measurements<'_> {
+    s.measurements()
+        .with_linear_error(LinearUnits::new(f64::MAX * f64::EPSILON).unwrap())
 }
 
 #[test]
@@ -30,7 +36,11 @@ fn mixed_scales_use_the_whole_path_on_a_prolate_spheroid() {
         let path = LineString::new(&line[start..]).unwrap();
         for radius in [1e-300, 1., 6_378_137., 2.8e307] {
             let s = Spheroid::new(radius, -0.02).unwrap();
-            let value = s.length(&path).unwrap();
+            let value = s
+                .measurements()
+                .with_linear_error(LinearUnits::new(radius * arc * (12. * f64::EPSILON)).unwrap())
+                .length(&path)
+                .unwrap();
             assert!((value / (radius * arc) - 1.).abs() <= 15. * f64::EPSILON);
         }
         let tiny = Spheroid::new(f64::from_bits(1), -0.02).unwrap();
@@ -41,6 +51,7 @@ fn mixed_scales_use_the_whole_path_on_a_prolate_spheroid() {
 #[test]
 fn errors_follow_the_input_even_within_a_group() {
     let s = Spheroid::sphere(2.8e307).unwrap();
+    let s = near_overflow(&s);
     // A full turn plus five degrees fits. Another five degrees overflows
     // the sum, immediately before the antipodal edge in the same group.
     let mut points = [0., 90., 180., -90., 0., 5., 10., -170., -169.].map(|x| p(x, 0.));
@@ -72,17 +83,17 @@ fn every_ring_closes_even_when_a_group_straddles_a_hole() {
         .unwrap();
     assert!((1_768_664.681_245_688_6..=1_768_664.681_245_701).contains(&perimeter));
 
-    // The default still bounds both totals on a subnormal sphere.
+    // Check both totals with a subnormal limit on a subnormal sphere.
     let tiny = Spheroid::sphere(2.5e-309).unwrap();
+    let cap = LinearUnits::new(2.5e-319).unwrap();
+    let m = tiny.measurements().with_linear_error(cap);
     let tight = tiny
         .measurements()
         .with_linear_error(LinearUnits::new(f64::from_bits(1)).unwrap());
     assert_eq!(tight.perimeter(&region), Ok(6.95628362181453e-310));
     for ring in [&inner, &outer] {
         let reference = tight.perimeter(ring).unwrap();
-        assert!(
-            (tiny.perimeter(ring).unwrap() - reference).abs() < 2.5e-309 * (0.001 / 6_378_137.)
-        );
+        assert!((m.perimeter(ring).unwrap() - reference).abs() < cap.get());
     }
 }
 
@@ -126,6 +137,7 @@ fn the_total_decides_overflow_in_both_directions() {
     // Equatorial totals a n Δλ π/180 evaluated at 384 bits on the
     // stored inputs. Overflow starts half an ulp above f64::MAX.
     let sphere = Spheroid::sphere(f64::MAX / std::f64::consts::TAU).unwrap();
+    let sphere = near_overflow(&sphere);
     let mut circuit = [p(0., 0.), p(120., 0.), p(-120., 0.)];
     for _ in 0..2 {
         let boundary = Ring::new(circuit).unwrap();
@@ -155,6 +167,7 @@ fn the_total_decides_overflow_in_both_directions() {
         ),
     ] {
         let s = Spheroid::sphere(radius).unwrap();
+        let s = near_overflow(&s);
         let mut vertices = steps(degrees, n);
         for _ in 0..2 {
             assert_eq!(s.length(&LineString::new(&vertices[..]).unwrap()), expected);
@@ -191,14 +204,17 @@ fn only_a_proven_overflow_takes_priority_over_a_later_ambiguous_edge() {
 }
 
 #[test]
-fn underflow_and_insufficient_relative_precision_are_distinct() {
-    let s = Spheroid::sphere(f64::from_bits(1)).unwrap();
-    let length = |degrees| s.length(&LineString::new(steps(degrees, 2)).unwrap());
-    // In units of the smallest subnormal, π/90 rounds to zero.
-    // π rounds to three, which is a positive but inaccurate result.
-    assert_eq!(length(1.), Err(Error::LengthOverflow));
+fn underflow_and_insufficient_precision_are_distinct() {
+    let unit = f64::from_bits(1);
+    let tiny = Spheroid::sphere(unit).unwrap();
+    let large = Spheroid::sphere(2_f64.powi(43)).unwrap();
+    let path = |degrees| LineString::new(steps(degrees, 2)).unwrap();
+    // In units of the smallest subnormal, π/90 rounds to zero
+    // and π rounds to three. Only the positive length is representable.
+    assert_eq!(tiny.length(&path(1.)), Err(Error::LengthOverflow));
+    assert_eq!(tiny.length(&path(90.)), Ok(3. * unit));
     assert!(matches!(
-        length(90.),
+        large.length(&path(90.)),
         Err(Error::InsufficientPrecision { .. })
     ));
     // The inverse can lose both components of the tangent on this
@@ -224,6 +240,7 @@ fn underflow_and_insufficient_relative_precision_are_distinct() {
 #[test]
 fn tiny_edges_survive_retries_at_the_overflow_boundary() {
     let s = Spheroid::sphere(f64::MAX / std::f64::consts::TAU).unwrap();
+    let s = near_overflow(&s);
     // At 500 bits, 360 + 2(c + b + tiny) degrees falls just below or
     // above the overflow midpoint. The square of the tiny step in
     // radians vanishes on the fixed-point grid in the first pair

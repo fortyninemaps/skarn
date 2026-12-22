@@ -10,7 +10,7 @@ mod interval;
 pub(crate) mod lanes;
 mod rotation;
 
-use crate::{AreaUnits, Error, LinearError, Point};
+use crate::{AreaUnits, Error, LinearUnits, Point};
 pub(crate) use angle::{Angle, Degrees, atan2, atan2_degrees, longitude_delta};
 pub(crate) use double::Double;
 pub(crate) use interval::{Endpoint, Fixed, Interval, Sum};
@@ -149,23 +149,19 @@ impl Scale {
         Self { mantissa, exponent }
     }
 
-    // Express the limit in the common mantissa scale. In particular,
-    // never materialise the default as a possibly subnormal length.
-    fn linear_limit(self, limit: LinearError) -> f64 {
-        match limit {
-            LinearError::Default => self.mantissa.mul(&LinearError::DEFAULT_ARC, false),
-            LinearError::Absolute(cap) => scaled_limit(cap.get(), self.exponent),
-        }
+    // Express the absolute limit in the same scale as the length interval.
+    fn linear_limit(self, limit: LinearUnits) -> f64 {
+        scaled_limit(limit.get(), self.exponent)
     }
 
     // Screen out requests unlikely to benefit from an uncompensated
     // centre. The complete scaled interval still has to pass the limit.
-    pub(crate) fn allows_binary64_centre(self, limit: LinearError) -> bool {
+    pub(crate) fn allows_binary64_centre(self, limit: LinearUnits) -> bool {
         self.linear_limit(limit) >= self.mantissa * 1e-11
     }
 
     // Dispatch only. Acceptance uses the rounded result in measure().
-    pub(crate) fn arc_budget(self, limit: LinearError) -> f64 {
+    pub(crate) fn arc_budget(self, limit: LinearUnits) -> f64 {
         self.linear_limit(limit) / self.mantissa
     }
 
@@ -182,7 +178,7 @@ impl Scale {
     pub(crate) fn length<T: Endpoint>(
         self,
         arc: &Interval<T>,
-        limit: Option<LinearError>,
+        limit: Option<LinearUnits>,
     ) -> Attempt<f64> {
         let scaled = arc.times(self.mantissa);
         if !arc.positive() {
@@ -211,7 +207,7 @@ impl Scale {
         self,
         arc: &Interval<T>,
         degrees: &Interval<T>,
-        limit: LinearError,
+        limit: LinearUnits,
     ) -> Attempt<f64> {
         let (value, angle) = heading(degrees)?;
         // A witness may stop short of the cut. Above 2.9, a factor
@@ -232,7 +228,7 @@ impl Scale {
         self,
         arc: &Interval<T>,
         degrees: &Interval<T>,
-        limit: LinearError,
+        limit: LinearUnits,
     ) -> Attempt<(f64, f64)> {
         let (bearing, angle) = heading(degrees)?;
         let length = self.endpoint_length(arc, angle, limit)?;
@@ -242,7 +238,7 @@ impl Scale {
     pub(crate) fn distance<T: Endpoint>(
         self,
         arc: &Interval<T>,
-        limit: LinearError,
+        limit: LinearUnits,
     ) -> Attempt<f64> {
         self.endpoint_length(arc, 0., limit)
     }
@@ -251,7 +247,7 @@ impl Scale {
         self,
         arc: &Interval<T>,
         angle: f64,
-        limit: LinearError,
+        limit: LinearUnits,
     ) -> Attempt<f64> {
         let mut distance = self.length(arc, Some(limit))?;
         let mut returned = libm::scalbn(distance, -self.exponent);
@@ -373,7 +369,7 @@ impl Scale {
         self,
         longitude: &Interval<T>,
         latitude: &Interval<T>,
-        limit: LinearError,
+        limit: LinearUnits,
     ) -> Attempt<Point> {
         let point = Point::new(longitude.midpoint(), latitude.midpoint().clamp(-90., 90.))
             .map_err(Failure::Error)?;

@@ -32,7 +32,6 @@ mod segment;
 mod sphere;
 
 pub use line_string::LineString;
-pub(crate) use measurements::LinearError;
 pub use measurements::{AreaUnits, LinearUnits, Measurements};
 pub use ring::{Orientation, Region, Ring, Surface};
 
@@ -178,8 +177,8 @@ impl Point {
 /// The equatorial radius sets the unit for distances, buffer radii and
 /// linear error limits. Areas and area limits use the square of that unit.
 /// For example, with a radius in miles, areas are in square miles.
-/// Angles are always in degrees. The default linear error scales with the
-/// equatorial radius and equals 1 mm on WGS84. See [`Spheroid::measurements`]
+/// Angles are always in degrees. The default linear error is 0.001
+/// in the radius unit. See [`Spheroid::measurements`]
 /// to set a linear or area limit.
 #[derive(Clone)]
 pub struct Spheroid(Arc<SpheroidData>);

@@ -34,30 +34,14 @@ tolerance!(
     "the square of the radius unit (square metres for WGS84)"
 );
 
-// The default is relative to the body, never to the measured length.
-// Preserve the ratio even when the limit in output units would underflow.
-#[derive(Clone, Copy, Debug)]
-pub(crate) enum LinearError {
-    Default,
-    Absolute(LinearUnits),
-}
-
-impl LinearError {
-    // 1 / 6_378_137_000 rounds up in binary64. Use its lower neighbour.
-    pub(crate) const DEFAULT_ARC: f64 = f64::from_bits((1_f64 / 6_378_137_000.).to_bits() - 1);
-
-    pub(crate) fn arc_budget(self, radius: f64) -> f64 {
-        match self {
-            Self::Default => Self::DEFAULT_ARC,
-            Self::Absolute(limit) => limit.get() / radius,
-        }
-    }
+impl LinearUnits {
+    pub(crate) const DEFAULT: Self = Self(0.001);
 }
 
 /// An immutable view of a spheroid with linear and area error limits.
 /// Each limit applies to the final rounded result for the supplied inputs.
-/// The default linear allowance scales with the radius, giving 1 mm on WGS84.
-/// Explicit linear limits use the unit of the equatorial radius.
+/// The linear limit defaults to 0.001 in the unit of the equatorial radius.
+/// This equals 1 mm for a radius in metres.
 /// Area limits use the square of that unit. No unit conversion takes place.
 /// An omitted limit keeps the corresponding [`Spheroid`] default.
 /// An unprovable limit can produce [`Error::InsufficientPrecision`].
@@ -79,7 +63,7 @@ impl LinearError {
 #[must_use]
 pub struct Measurements<'a> {
     pub(crate) spheroid: &'a Spheroid,
-    pub(crate) linear_error: LinearError,
+    pub(crate) linear_error: LinearUnits,
     pub(crate) area_error: Option<AreaUnits>,
 }
 
@@ -88,7 +72,7 @@ impl Spheroid {
     pub fn measurements(&self) -> Measurements<'_> {
         Measurements {
             spheroid: self,
-            linear_error: LinearError::Default,
+            linear_error: LinearUnits::DEFAULT,
             area_error: None,
         }
     }
@@ -101,7 +85,7 @@ impl Measurements<'_> {
     /// acceptable destination together.
     pub fn with_linear_error(self, limit: LinearUnits) -> Self {
         Self {
-            linear_error: LinearError::Absolute(limit),
+            linear_error: limit,
             ..self
         }
     }

@@ -2,7 +2,7 @@
 //! radius. Only the total needs to be representable in the output unit.
 use super::{Inverse, Model, Models, Problem, Shortest, chord};
 use crate::numeric::{Attempt, Endpoint, Failure, Interval, Scale, Series, Sum, longitude_delta};
-use crate::{Error, LinearError, Point, Spheroid};
+use crate::{Error, LinearUnits, Point, Spheroid};
 
 // A screening threshold for individual edges. This leaves room for
 // outward rounding of endpoints, summation and final scaling.
@@ -60,7 +60,7 @@ impl Problem for EdgeArc {
 
 fn total<T: Endpoint>(
     scale: Scale,
-    limit: LinearError,
+    limit: LinearUnits,
     arcs: impl Iterator<Item = Attempt<Interval<T>>>,
 ) -> Attempt<f64> {
     // Sum accumulates both endpoints with outward-rounded residuals
@@ -83,7 +83,7 @@ fn total<T: Endpoint>(
 struct Length<'a, E> {
     spheroid: &'a Spheroid,
     edges: E,
-    limit: LinearError,
+    limit: LinearUnits,
 }
 
 impl<E: ExactSizeIterator<Item = (Point, Point)> + Clone> Problem for Length<'_, E> {
@@ -166,7 +166,7 @@ impl Spheroid {
         &self,
         edges: impl ExactSizeIterator<Item = (Point, Point)>,
         scale: Scale,
-        limit: LinearError,
+        limit: LinearUnits,
         chord: impl FnMut(Point, Point) -> Option<Interval<f64>>,
     ) -> Attempt<f64> {
         let arcs = self
@@ -178,7 +178,7 @@ impl Spheroid {
     pub(crate) fn sum_edges(
         &self,
         edges: impl ExactSizeIterator<Item = (Point, Point)> + Clone,
-        limit: LinearError,
+        limit: LinearUnits,
     ) -> Result<f64, Error> {
         let solve = |edges| {
             self.solve(Length {

@@ -247,12 +247,15 @@ fn bounded_region_borrows_like_its_ring() {
 #[test]
 fn point_buffers_are_directed_and_follow_the_requested_radius() {
     let s = Spheroid::sphere(1.).unwrap();
+    let m = s
+        .measurements()
+        .with_linear_error(skarn::LinearUnits::new(4e-15).unwrap());
     for origin in [p(180., 10.), p(30., 90.), p(-40., -90.)] {
         for radius in [0.05, 2.] {
             let ring = s.buffer_point(origin, radius, 64).unwrap();
             assert_eq!(ring.len(), 64);
             for &vertex in &ring {
-                assert!((s.distance(origin, vertex).unwrap() - radius).abs() < 1e-13);
+                assert!((m.distance(origin, vertex).unwrap() - radius).abs() < 1e-13);
             }
             assert!(s.contains(&ring, origin).unwrap());
             assert!((s.area(&ring).unwrap() - 2. * PI * (1. - radius.cos())).abs() < 0.003);

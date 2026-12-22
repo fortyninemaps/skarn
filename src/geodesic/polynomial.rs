@@ -3,7 +3,7 @@
 //! “Polynomial point queries” for truncation, residual and roundoff bounds.
 use super::{Shortest, local::longitude_estimate};
 use crate::numeric::{Interval, Scale, direction, longitude_delta};
-use crate::{LinearError, Point};
+use crate::{LinearUnits, Point};
 use std::f64::consts::PI;
 
 // Absolute arithmetic allowances in units of the equatorial radius
@@ -309,7 +309,7 @@ impl Polynomial {
         &self,
         path: &Shortest,
         scale: Scale,
-        limit: LinearError,
+        limit: LinearUnits,
     ) -> Option<f64> {
         let budget = scale.arc_budget(limit);
         if budget < 5. * UNIT {
@@ -320,7 +320,7 @@ impl Polynomial {
         })
     }
 
-    pub(super) fn bearing(&self, path: &Shortest, scale: Scale, limit: LinearError) -> Option<f64> {
+    pub(super) fn bearing(&self, path: &Shortest, scale: Scale, limit: LinearUnits) -> Option<f64> {
         let budget = scale.arc_budget(limit);
         if budget < UNIT {
             return None;
@@ -335,7 +335,7 @@ impl Polynomial {
         &self,
         path: &Shortest,
         scale: Scale,
-        limit: LinearError,
+        limit: LinearUnits,
     ) -> Option<(f64, f64)> {
         let budget = scale.arc_budget(limit);
         if budget < 5. * UNIT {

@@ -356,10 +356,13 @@ fn main() -> Result<(), skarn::Error> {
 
 ## Accuracy goals
 
-The default linear limit is **1 mm on WGS84**. The limit scales with
-the equatorial radius on other spheroids. An explicit limit must be
-positive and finite. For example, `WGS84.length(route, max_error=0.10)`
-allows ten centimetres of error over the whole route.
+The default linear limit is **0.001 in the unit of the equatorial radius**
+on every spheroid. This gives 1 mm for a radius in metres and 1 m for a
+radius in kilometres. For a 1 mm limit in kilometres, use `0.000001`.
+
+An explicit limit must be positive and finite. For example,
+`WGS84.length(route, max_error=0.10)` allows ten centimetres of error
+over the whole route.
 
 In Python, pass `max_error` by keyword. Omit the keyword or pass `None`
 to keep the default. In Rust, `s.measurements()` returns a
@@ -371,8 +374,7 @@ and leaves the original unchanged.
 | `distance`, `bearing`, `inverse`, `walk`, `length`, `perimeter` | `max_error` | `with_linear_error(LinearUnits)` |
 | `area`, `signed_area` | `max_error` | `with_area_error(AreaUnits)` |
 
-The linear limit uses the unit of the equatorial radius. The area
-limit uses the square of that unit. For a radius in kilometres,
+The area limit uses the square of the radius unit. For a radius in kilometres,
 `LinearUnits::new(0.1)?` allows 0.1 km of error and
 `AreaUnits::new(0.1)?` allows 0.1 km². Both Rust constructors validate
 an `f64`. The `.get()` method returns the supplied value without conversion.

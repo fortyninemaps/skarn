@@ -3,7 +3,7 @@
 import math
 import unittest
 
-from cases import PROFILES, cases, edge_cases
+from cases import PROFILES, Case, cases, edge_cases
 from report import Measurement, diagnostics, record, status, tables
 
 
@@ -48,6 +48,12 @@ class BenchmarkTests(unittest.TestCase):
         self.assertEqual(status(case, f"{distance},{az}", True), "ok")
         self.assertEqual(status(self.cases["distance/floor"], "0", True), "different")
         self.assertEqual(status(self.cases["bearing/cm"], "360", True), "different")
+
+    def test_linear_checks_use_the_same_default_at_different_radii(self):
+        for radius in (1., 1e8):
+            case = Case("normal", "arc", "distance", shape=(radius, 0.), expected=1.)
+            self.assertEqual(status(case, "1.0008", True), "ok")
+            self.assertEqual(status(case, "1.0012", True), "different")
 
     def test_tiny_reference_cannot_be_replaced_with_zero(self):
         case = self.cases["area/resolved"]

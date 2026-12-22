@@ -44,6 +44,18 @@ class AccuracyTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             s.walk(a, 90, 0, max_error=0)
 
+    def test_default_linear_error_is_in_radius_units(self):
+        a, b = self.a, self.b
+        for radius in (1, 6378.137, 6378137, 2**43):
+            s = Spheroid.sphere(radius)
+            self.assertEqual(s.inverse(a, b), s.inverse(a, b, max_error=0.001))
+        # Rounding the quarter circumference now costs more than 0.001.
+        s = Spheroid.sphere(2**44)
+        for limit in (None, 0.001):
+            with self.assertRaises(InsufficientPrecisionError):
+                s.inverse(a, b, max_error=limit)
+        self.assertEqual(s.inverse(a, b, max_error=0.002), (math.pi * 2**43, 90))
+
     def test_absolute_error_applies_to_the_rounded_total(self):
         s, a, b, ring = self.s, self.a, self.b, self.octant
         self.assertEqual(s.distance(a, b, max_error=7e-17), math.pi / 2)

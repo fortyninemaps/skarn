@@ -159,6 +159,28 @@ fn area_checks_signed_results_and_full_coverage_even_with_a_warm_cache() {
 }
 
 #[test]
+fn the_default_linear_limit_includes_rounding_in_radius_units() {
+    let a = p(0., 0.);
+    let b = p(90., 0.);
+    // Rounding π/2 to binary64 misses by about 6.123e-17 radians.
+    // At these radii that gives errors of 0.000539 and 0.001077.
+    let radius = 2_f64.powi(43);
+    let d = FRAC_PI_2 * radius;
+    let small = Spheroid::sphere(radius).unwrap();
+    assert_eq!(small.inverse(a, b), Ok((d, 90.)));
+    assert_eq!(small.walk(a, 90., d), Ok(b));
+
+    let large = Spheroid::sphere(2. * radius).unwrap();
+    insufficient(large.inverse(a, b));
+    insufficient(large.walk(a, 90., 2. * d));
+    let relaxed = large
+        .measurements()
+        .with_linear_error(LinearUnits::new(0.002).unwrap());
+    assert_eq!(relaxed.inverse(a, b), Ok((2. * d, 90.)));
+    assert_eq!(relaxed.walk(a, 90., 2. * d), Ok(b));
+}
+
+#[test]
 fn subnormal_results_can_meet_absolute_goals_but_must_remain_representable() {
     let unit = f64::from_bits(1);
     let s = Spheroid::sphere(unit).unwrap();
@@ -167,7 +189,7 @@ fn subnormal_results_can_meet_absolute_goals_but_must_remain_representable() {
     let m = s
         .measurements()
         .with_linear_error(LinearUnits::new(unit).unwrap());
-    insufficient(s.distance(a, b));
+    assert_eq!(s.distance(a, b), Ok(2. * unit));
     assert_eq!(m.distance(a, b), Ok(2. * unit));
     assert_eq!(
         m.length(&LineString::new([a, b, a]).unwrap()),
