@@ -106,6 +106,25 @@ class AccuracyTests(unittest.TestCase):
                     other(geometry, max_relative_error=3.8e-17)
                 self.assertEqual(other(geometry), result)
 
+    def test_relative_area_defaults_and_overrides_agree_across_scales(self):
+        for limit in (1e-9, 1e-6, 1e-3):
+            s = Spheroid(
+                WGS84.equatorial_radius,
+                WGS84.flattening,
+                WGS84.default_linear_error,
+                default_relative_area_error=limit,
+            )
+            for span in (0.02, 6, 30):
+                ring = Ring([
+                    Point(180 - span, 40), Point(180 + span, 40),
+                    Point(180 + span, 40 + span), Point(180 - span, 40 + span),
+                ])
+                reference = WGS84.signed_area(ring)
+                for measure, configured in ((WGS84.signed_area, s.signed_area), (WGS84.area, s.area)):
+                    value = measure(ring, max_relative_error=limit)
+                    self.assertEqual(value, configured(ring))
+                    self.assertAlmostEqual(value, reference, delta=limit * reference)
+
     def test_area_limits_are_exclusive_positive_finite_keywords(self):
         s, ring = self.s, self.octant
         empty = s.difference(ring, ring)

@@ -1,10 +1,12 @@
-//! Short edges in a general boundary. Unlike the centred whole-ring
-//! formula, each term must use the equator as the origin of H.
+//! Whole-ring area estimates for relative limits and short edges in
+//! general boundaries. Each uncentred edge uses the equator as origin.
+mod projection;
 mod regional;
 
 use super::{Ball, Degrees, Model, ONE, Point, Rotation, exact, radians, rotation};
 use crate::Ring;
-use crate::numeric::{Endpoint, Interval, Series, longitude_delta};
+use crate::geodesic::area::turn;
+use crate::numeric::{Endpoint, Interval, Series, Sum, direction, longitude_delta};
 use regional::Regional;
 use std::sync::LazyLock;
 
@@ -18,6 +20,109 @@ pub(crate) struct ShortArea {
     e2: Ball,
     b2: Ball,
     regional: Regional,
+}
+
+// Dispatch estimates only. The chosen method encloses the integral
+// independently and the caller checks the complete scaled result.
+struct Chart {
+    latitude: f64,
+    longitude: f64,
+    area: f64,
+    variation: f64,
+    projection_error: f64,
+}
+
+impl Chart {
+    fn new(ring: &Ring) -> Option<Self> {
+        let origin = ring[0];
+        let cos = direction(origin.latitude).1;
+        let (mut south, mut north) = (origin.latitude, origin.latitude);
+        let (mut west, mut east) = (0_f64, 0_f64);
+        let (mut x, mut area, mut variation, mut cubes) = (0., 0., 0., 0.);
+        let mut turns = 0;
+        for (a, b) in ring.pairs() {
+            let delta = longitude_delta(a.longitude, b.longitude);
+            let dx = delta.high;
+            let dy = b.latitude - a.latitude;
+            if b.latitude.abs() == 90. || dx.abs() > 89. || dy.abs() > 54. {
+                return None;
+            }
+            turns += turn(a, b, delta);
+            x += dx;
+            west = west.min(x);
+            east = east.max(x);
+            south = south.min(b.latitude);
+            north = north.max(b.latitude);
+            area -= dx * ((a.latitude - origin.latitude) + (b.latitude - origin.latitude));
+            variation += dx.abs();
+            let square = dy * dy + (dx * cos).powi(2);
+            cubes += square * square.sqrt();
+        }
+        if turns != 0 || variation == 0. {
+            return None;
+        }
+        let latitude = (south + north) * 0.5;
+        let longitude = origin.longitude + (west + east) * 0.5;
+        let cos = direction(latitude).1;
+        let rad = 1_f64.to_radians();
+        let area = area * 0.5 * cos * rad * rad;
+        let radius = 0.5 * rad * ((north - south).powi(2) + ((east - west) * cos).powi(2)).sqrt();
+        let projection_error = if radius < 0.025 && east - west < 14. {
+            radius * (0.3 * radius * area.abs() + 0.11 * cubes * rad.powi(3))
+        } else {
+            f64::INFINITY
+        };
+        Some(Self {
+            latitude,
+            longitude,
+            area,
+            variation: variation * rad,
+            projection_error,
+        })
+    }
+}
+
+impl crate::geodesic::Model<f64> {
+    pub(crate) fn relaxed_area(
+        &self,
+        rings: &[Ring],
+        fraction: f64,
+        selected: bool,
+    ) -> Option<Interval<f64>> {
+        // Plan from the net area, including cancellation by holes. Keep
+        // the common single-ring case allocation-free.
+        let single;
+        let multiple;
+        let charts = if let [ring] = rings {
+            single = Chart::new(ring)?;
+            std::slice::from_ref(&single)
+        } else {
+            multiple = rings.iter().map(Chart::new).collect::<Option<Vec<_>>>()?;
+            &multiple[..]
+        };
+        let estimate = charts.iter().map(|c| c.area).sum::<f64>();
+        if selected && estimate <= 0. {
+            return None;
+        }
+        let mut budget = fraction * estimate.abs();
+        if selected {
+            // The excluded side must still meet its fixed relative limit.
+            budget = budget.min(1.5e-14);
+        }
+        let allowance = budget / charts.iter().map(|c| c.variation).sum::<f64>();
+        let mut sum = Sum::new();
+        for (ring, chart) in rings.iter().zip(charts) {
+            let value = if chart.projection_error < allowance * chart.variation {
+                projection::area(self.flattening, ring, chart)?
+            } else if self.flattening != 0. {
+                self.short_edges()?.regional.ring(ring, allowance)?
+            } else {
+                return None;
+            };
+            sum.push(&value);
+        }
+        Some(sum.finish())
+    }
 }
 
 impl ShortArea {

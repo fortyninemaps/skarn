@@ -568,6 +568,30 @@ Several alternatives save work or reduce cancellation.
   change. An uncertain denominator or a wide bound can trigger a return
   to the general formula.
 
+### Choosing a method for a relative area limit
+
+For a relative limit of $10^{-10}$ or larger, Skarn first estimates
+the net area in a latitude and longitude chart. The estimate includes
+holes. Dividing the allowance by the total longitude variation gives
+a [budget per radian](math.md#planning-a-relative-area-calculation).
+Narrow shapes and nearly cancelling boundaries get smaller budgets.
+
+- For compact rings, [project the vertices](math.md#tangent-plane-area)
+  onto a nearby tangent plane when the estimated distortion and edge
+  errors fit. The calculation bounds both the bending of the projected
+  geodesics away from their chords and the surface area lost in projection.
+- For other eligible rings on a nonspherical body, use
+  [adaptive moments](math.md#adaptive-moments-on-longer-arcs). The
+  longitude and area corrections share reduced latitudes and a single
+  sequence of powers. The budget determines the centre precision, the
+  number of terms and the work spent estimating the auxiliary longitude.
+  Each edge carries its actual remainder and longitude residual.
+
+Polar winding, pole vertices and wide steps bypass these methods.
+The estimates only select a method. The final interval must establish
+the side of the surface and the requested accuracy after rounding.
+An inconclusive result returns to the ordinary precision sequence.
+
 ### Choosing the first precision
 
 At the default relative limit, a ring with oblique edges on one side

@@ -70,6 +70,12 @@ For a region with holes, the fraction applies to the remaining area.
 A [thin band](#areas-and-nearly-equal-halves) can therefore require much
 more precision than either boundary alone.
 
+A looser relative limit can reduce calculation time. At $10^{-6}$,
+a compact 3 km ring can often use a tangent plane, while a continental
+ring can use fewer terms in the ellipsoidal integral. Shape and proximity
+to a pole also affect the [choice of method](algorithms.md#choosing-a-method-for-a-relative-area-limit).
+The same final error check applies to every method.
+
 An absolute limit suits a fixed allowance across a set of parcels.
 For example, `WGS84.area(parcel, max_absolute_error=0.01)` allows 0.01 m²
 in the entire result. Each [override](api.md#accuracy-goals) replaces the
@@ -570,7 +576,7 @@ print(WGS84.area(band))                       # 2.5627612791989334
 Each rectangle covers about 684 billion square metres. The band covers
 less than three square metres. Skarn adds the [directed contributions](algorithms.md#directed-area)
 from both boundaries before rounding the band's area. The second result
-agrees with the [independent integration](../tests/area.rs#L430-L485)
+agrees with the [independent integration](../tests/area.rs#L472-L525)
 for these vertices.
 
 An error in the sign of a tiny directed sum could select almost the

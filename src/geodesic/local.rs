@@ -22,8 +22,7 @@ use crate::{LinearUnits, Point, Spheroid};
 
 const ONE: Ball = exact(1.);
 
-// C selects the centre precision throughout a calculation. Only distance
-// and walk measurements can try an uncompensated centre.
+// C selects the centre precision throughout a calculation.
 type Scalar<const C: bool> = Ball<f64, C>;
 
 #[derive(Clone, Copy)]
@@ -170,12 +169,11 @@ impl Model {
 
     // Solve only for a proposal. The residual check below remains
     // independent of the series and this quadrature.
-    fn longitude_guess(
-        &self,
-        (sin1, cos1): (f64, f64),
-        (sin2, cos2): (f64, f64),
-        target: f64,
-    ) -> f64 {
+    fn longitude_guess(&self, a: (f64, f64), b: (f64, f64), target: f64) -> f64 {
+        self.longitude_proposal(a, b, target, f64::INFINITY)
+    }
+
+    fn longitude_proposal(&self, a: (f64, f64), b: (f64, f64), target: f64, tolerance: f64) -> f64 {
         if self.f.value == 0. || target == 0. {
             return 0.;
         }
@@ -187,7 +185,7 @@ impl Model {
             n,
             g0,
             drift: guess,
-        } = longitude_estimate(c, e2, (sin1, cos1), (sin2, cos2), target);
+        } = longitude_estimate(c, e2, a, b, target);
         let t = target + guess;
         if t.abs() < 0.0016 && g0 < 6.4e-7 {
             return guess;
@@ -196,33 +194,50 @@ impl Model {
         // One Newton step along the great-circle chord. At chord
         // fraction v, h is the reciprocal squared length of the
         // interpolated vector. No auxiliary arc or bearing is needed.
-        let (sin, cos) = if t.abs() <= 0.14 {
-            small_rotation(t)
-        } else {
-            t.sin_cos()
+        let refine = |guess: f64, panels: usize| {
+            let t = target + guess;
+            let (sin, cos) = if t.abs() <= 0.14 {
+                small_rotation(t)
+            } else {
+                t.sin_cos()
+            };
+            let g = g0 + b * 0.5 * (1. - cos);
+            let rule = if g < 1e-5 {
+                Rule::Three
+            } else if g < 0.0005 {
+                Rule::Four
+            } else {
+                Rule::Five
+            };
+            let mut mean = 0.;
+            let mut slope = 0.;
+            let width = 1. / panels as f64;
+            for i in 0..panels {
+                for &(node, w) in rule.nodes() {
+                    let v = (i as f64 + node) * width;
+                    let u = 4. * v * (1. - v);
+                    let z = m + n * (2. * v - 1.);
+                    let h = 1. / (1. - g * u);
+                    let y = e2 * z * z * h;
+                    let d = (c * c + y).sqrt();
+                    let weight = w * h / (1. + d);
+                    mean += weight;
+                    slope += weight * u * h * (1. - y / (2. * d * (1. + d)));
+                }
+            }
+            let v = e2 * b * width;
+            let step =
+                (v * sin * mean - guess) / (1. - v * (cos * mean + 0.5 * b * sin * sin * slope));
+            (guess + step, g)
         };
-        let g = g0 + b * 0.5 * (1. - cos);
-        let rule = if g < 1e-5 {
-            Rule::Three
-        } else if g < 0.0005 {
-            Rule::Four
+        let (guess, g) = refine(guess, 1);
+        // The five-node rule first misses terms in g⁵. For demanding
+        // area budgets on long arcs, refine before computing moments.
+        if 1e-4 * g.powi(5) > tolerance {
+            refine(guess, 4).0
         } else {
-            Rule::Five
-        };
-        let mut mean = 0.;
-        let mut slope = 0.;
-        for &(v, w) in rule.nodes() {
-            let u = 4. * v * (1. - v);
-            let z = m + n * (2. * v - 1.);
-            let h = 1. / (1. - g * u);
-            let y = e2 * z * z * h;
-            let d = (c * c + y).sqrt();
-            let weight = w * h / (1. + d);
-            mean += weight;
-            slope += weight * u * h * (1. - y / (2. * d * (1. + d)));
+            guess
         }
-        let v = e2 * b;
-        guess + (v * sin * mean - guess) / (1. - v * (cos * mean + 0.5 * b * sin * sin * slope))
     }
 }
 

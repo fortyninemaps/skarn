@@ -2456,6 +2456,89 @@ vanishes at zero flattening.
 The divided-difference form of the [area correction](#bounded-edge-integration)
 $K$ follows [Karney (2024a), equations (21)–(24)](https://doi.org/10.1007/s00190-023-01813-2).
 
+### Tangent plane area
+
+For a compact validated ring, [project](../src/geodesic/local/area/projection.rs)
+orthogonally onto the east and north axes at a nearby point. Work in
+units of $a$ and $a^2$. Write $s_0,c_0$ for the sine and cosine of the
+centre latitude, $h,L$ for the latitude and wrapped longitude offsets,
+and $V(x)=1-\cos x$. With $u=\sin\varphi$, $v=\cos\varphi$ and
+$d=\sqrt{1-e^2u^2}$, use
+
+```math
+\begin{gathered}
+\delta = c_0\sin h - s_0 V(h), \qquad u = s_0+\delta,\qquad
+v = c_0\cos h - s_0\sin h \\
+X = \frac{v\sin L}{d}, \qquad
+Y = \frac{\sin h+s_0 v V(L) - e^2 c_0 \delta
+  \left(1+\frac{e^2s_0(u+s_0)}{d_0(d+d_0)}\right)}{d}.
+\end{gathered}
+```
+
+These follow from the [Cartesian position](#cartesian-chords) by
+factoring $u-s_0 d/d_0$ before subtraction. The small differences remain
+accurate even on metre-scale rings. Require $|h|,|L|\le0.13$ and use the
+[bounded sine and versine](#small-steps-and-interval-series). The two centre
+components carry absolute errors of $10^{-15}$ each, covering $7\mu$.
+The chosen centre is an exact binary64 point, independent of the
+accuracy of the estimated bounding box.
+
+#### Bounding the normal variation
+
+With $n_0$ the centre normal, enclose the largest vertex distance
+$Q$ on the unit normal sphere using
+
+```math
+|n-n_0|^2 = 2\big(V(h)+c_0 v V(L)\big),\qquad Q^2\le 0.0004.
+```
+
+The inverse Gauss map has derivative norm at most the larger
+[principal radius](#metric-and-curvature), below $1.05$. Two endpoint
+normals are at most $2Q$ apart, so the geodesic length satisfies
+$D\le2(1.05)\arcsin Q\le2.11Q$. Along that edge the
+[normal acceleration bound](#validating-and-excluding-short-edges)
+$|n''|<8$ gives a linear interpolation error at most $D^2$.
+Hence $|n-n_0|\le Q+D^2\le R=1.1Q$ on the entire boundary.
+
+The complement of the normal cap is connected. A simple ring therefore
+bounds one side inside the cap, of area at most $1.05^2\pi R^2$, less
+than half the surface. The cap has $n\cdot n_0\ge1-R^2/2>0$.
+Convexity makes projection injective there, since each parallel line
+can have only one outward crossing with positive dot product.
+The oriented small side gives a representative modulo the surface area,
+also for holes.
+
+#### Bounding chord and surface errors
+
+Let $C$ and $\ell$ be the spatial and projected chord lengths.
+The endpoint support planes give opposite weak signs for the dot
+products of the chord with the endpoint normals. Its component along
+$n_0$ therefore has magnitude at most $RC$, so
+$C\le\ell/\sqrt{1-R^2}\le1.001\ell$.
+Since $C\le D<0.05$, the [chord bound](#distance-from-curvature)
+gives $D\le1.03C$.
+
+In arc length $w$, write the projected edge as $q=b+E$, with $b$ the
+linear interpolant. Geodesic acceleration is normal and has magnitude
+below $1.05$. Thus $|q''|\le1.05R$, giving
+$|E(w)|\le1.05R\,w(D-w)/2$. Integration by parts with zero endpoint
+errors gives the difference from the oriented chord contribution,
+
+```math
+\left|\frac12\int_0^D E\times(q'+b')\,dw\right|
+\le\int_0^D |E|\,dw\le\frac{1.05R D^3}{12}<0.10 R\ell^3.
+```
+
+Widen the signed shoelace sum by $0.10 R\sum_i\ell_i^3$. The reciprocal
+projection Jacobian lies between $1$ and
+$(1-R^2/2)^{-1}\le1+0.502 R^2$. Multiply the entire enclosure by this
+one-sided interval, centred at $1+0.251 R^2$. Both signs are covered.
+Coordinate evaluation, determinants and accumulation carry
+[rounding radii](#numerical-bounds). The chord coefficient before
+rounding is below $0.097$ and the Jacobian coefficient below $0.501$.
+The margins cover rounding of the scalar bounds, including square roots
+and cubing. The additive arithmetic allowance covers underflow.
+
 ### Small rings in geodetic coordinates
 
 A ring whose vertices satisfy $|\varphi| \le 60^\circ$ and whose spans in latitude
@@ -2592,8 +2675,8 @@ endpoint bearings.
 Evaluate both directions eastwards and restore the sign afterwards so
 reversal uses the same scalar longitude proposal.
 
-Above 60° absolute latitude, only compensated area measurements use
-this formula, even for very short spans. The curvature formula retains
+In a mixed boundary above 60° absolute latitude, only compensated area
+measurements use this formula. The curvature formula retains
 its 60° limit. Orientation and interval series retries retain the
 60° limit on both formulas. In particular, a new regional edge must
 not suppress a binary64 interval solve needed by another edge near
@@ -2759,6 +2842,110 @@ Finally $dg/dt = B \sin t/2$ and $.533/(2\times .978)<.28$, so
 
 Add this bound to arithmetic and series errors. If a denominator or
 other condition cannot be established, use the general integral.
+
+### Adaptive moments on longer arcs
+
+For a whole ring with zero longitude winding the same
+[moment recurrence](#shared-moment-recurrence) can cover longer edges.
+Compute the reduced latitude once per vertex. Orient each nonmeridional
+edge eastwards and require $0<t\le1.599$, $g\le0.199$ and $|F|\le r\le10^{-6}$.
+Meridians contribute zero. When the upper bound on $|x|$ exceeds
+$0.04$, use the
+[verified angle](#trigonometric-series) of $(1,x)$ in the spherical
+term. The monotone longitude argument still applies since $t<\pi$.
+
+#### Truncating the shared moments
+
+Keep the full precomputed suffix coefficients through degree $N$,
+including $H(1)$. After retaining $k<N$ moment pairs, each original
+coefficient of index $i>k$ occurs at most $i-k$ times in the unused
+suffixes. For $i\ge2$, the absolute coefficients after removing $p^i$
+decrease. The first four bounds for $w_i$ start at $1.02/8$ and have
+successive ratios $1/2,5/8,7/10$. For $g_i$ the initial bound is
+$1.02^2/15$ with ratios $4/7,6/9,8/11$. Combining these bounds with
+$|W_j|\le1$ and $\sum_{j\ge1} j |p|^{j-1}\le(1-.042)^{-2}$ gives a
+remainder for each sum of
+
+```math
+2\times10^{-24} + b_k |p|^{k+1},\qquad
+b_1=.14,\quad b_2=.071,\quad b_3=.044,\quad b_{k\ge4}=.033.
+```
+
+The first term is the [full table bound](#regional-series-bounds) and
+suffices alone at $k=N$. Four pairs at $|p|\le0.007$ therefore cost
+less than $5.55\times10^{-13}$ per sum. Bound $W_0$ separately. Its
+series before multiplication by $1-g$ has coefficients at most one.
+The remainder in $W_0$ after $n$ terms is at most $g^n$. Stop at the
+target or at 26 terms and charge the computed bound in either case.
+At most 25 rounded multiplications form the power. The $32\varepsilon$
+margin in the upper bound and radius increase covers this rounding.
+
+#### Longitude and area bounds
+
+Use the [rescaling identity](#rescaling-the-trial-area) on the enlarged
+domain $|t|\le1.6$, $g\le.2$. Here $D\ge.8$ and $.979<w<1.021$, so
+
+```math
+\begin{gathered}
+|C| \le \frac{1}{.8(1+.979)} < .632,\qquad
+|C'| \le \frac{1+.041/(2\times.979\times1.979)}{.8^2(1+.979)} < .798 \\
+F' \ge 1-.041(.632+.798/2)>.957.
+\end{gathered}
+```
+
+Since $|dg/dt|\le B/2$, a step of $1.05r$ stays in this domain.
+The derivative bound brackets the root within $r/.957$ of the trial.
+The length is at most $1.021\times2\arcsin\sqrt{.2}<.947$,
+well inside the [injectivity radius](#validating-and-excluding-short-edges).
+
+The first term in $B\,dR/dg$ is bounded by $1.021/(2\times.8)<.639$.
+The logarithmic derivative multiplied by $B$ is nonnegative and at most
+$\sec^2(.8)+.041/(2\times.8\times.979^2)<2.087$.
+Since $|dz/d\sigma|\le1$ and $H'=w$, the range of $H$ is below $.947$.
+The covariance bound gives $B|dR/dg|<.639+.947\times2.087/4<1.134$.
+With $|\sin t|\le\min(1,|t|)$ and $1.134/(2\times.957)<.60$,
+
+```math
+\left|-L\,R(g(t^*)) - \frac{A L}{L+F}\right|
+\le .60\, |L|\min(1,|t|+1.1r)\,r .
+```
+
+Require positive denominators, including $L+F$. The residual includes
+all series and arithmetic errors. The scalar longitude proposal can use
+an extra Newton step with up to five Gauss nodes on each of four equal chord
+intervals. The residual check is independent of this proposal.
+
+### Planning a relative area calculation
+
+For a relative limit $\rho\ge10^{-10}$, [estimate the cost](../src/geodesic/local/area.rs)
+before integrating any ring. Exclude poles, nonzero winding, longitude
+steps above 89° and latitude steps above 54°. Compute a signed planar
+area $A_i$ in radians with unwrapped longitude scaled by the cosine of
+the middle latitude. Use the estimated net allowance
+$\rho|\sum_i A_i|$ in units of $a^2$. For selected area, skip nonpositive
+estimates and cap the allowance at $1.5\times10^{-14}$ to leave room
+for the fixed check on the excluded side. Divide by the total absolute
+longitude variation to obtain an allowance $b$ per radian.
+
+For each ring compare its share $b\sum |L|$ with the estimated
+[projection error](#tangent-plane-area). Use the half-diagonal $q$ of
+the estimated box and planar edge lengths $l_j$ to predict
+$0.30q^2|A_i|+0.11q\sum_j l_j^3$. Scale longitude by the cosine of the
+first vertex latitude for the edge lengths and by the cosine of the
+middle latitude for the box. Try projection when this fits,
+$q<.025$ and the longitude span is below 14°. Otherwise use the adaptive
+moments on nonspherical bodies. Use binary64 centres for $b\ge10^{-13}$
+and compensated centres below that threshold. Use the first moment
+order meeting the target $.04b$ clipped to $[10^{-22},3\times10^{-7}]$,
+or the full order. The same target controls $W_0$ and the additional
+Newton step, triggered when $10^{-4}g^5$ exceeds the target.
+
+All estimates affect only the choice of calculation. Sum the actual
+enclosures before [selecting the result](#selecting-the-area). Require
+a definite sign, magnitude below half the surface and, for selected
+area, a positive representative and the excluded-side check. Include
+scale conversion and output rounding in the requested limit. Failure
+at any stage returns to the existing precision sequence.
 
 ### Area precision and retries
 

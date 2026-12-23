@@ -1,17 +1,19 @@
 //! Danielsen's area split (1989), as given by Karney (2013), §6.
 //! See docs/math.md for Skarn's shared moments and longitude rescaling.
+use super::super::{Scalar, atan2};
 use super::{Ball, Model, ONE, Point, Rotation, ShortArea, exact, radians, rotation};
-use crate::numeric::Double;
+use crate::Ring;
+use crate::numeric::{Double, Interval, direction, longitude_delta};
 use std::sync::LazyLock;
 
-const HALF: Ball = exact(0.5);
 const MAX_DEGREE: usize = 16;
+const MAX_TERMS: usize = 26;
 // Bounds each omitted suffix sum after weighting by moments of magnitude
 // at most one. The same bound covers the pole value H(1).
 const TAIL: f64 = 2e-24;
 
 fn reciprocals() -> impl Fn(usize) -> Ball {
-    static TABLE: LazyLock<[Ball; 2 * MAX_DEGREE + 1]> = LazyLock::new(|| {
+    static TABLE: LazyLock<[Ball; 2 * MAX_TERMS - 1]> = LazyLock::new(|| {
         std::array::from_fn(|i| {
             ONE.div(exact((i + 1) as f64))
                 .expect("positive denominator")
@@ -22,9 +24,17 @@ fn reciprocals() -> impl Fn(usize) -> Ball {
 }
 
 #[derive(Clone, Copy)]
-struct Corrections {
-    longitude: Ball,
-    area: Ball,
+struct Corrections<const C: bool = true> {
+    longitude: Scalar<C>,
+    area: Scalar<C>,
+}
+
+#[derive(Clone, Copy)]
+struct Order {
+    pairs: usize,
+    tail: f64,
+    // The fixed short-edge rule has its own degree and remainder for W₀.
+    target: Option<f64>,
 }
 
 pub(super) struct Regional {
@@ -77,37 +87,128 @@ impl Regional {
         })
     }
 
+    // The suffix coefficients already include the full table. Each
+    // omitted original coefficient i contributes at most i − k times
+    // after retaining k pairs. See docs/math.md for the tail bounds.
+    fn order(&self, allowance: f64) -> Order {
+        let p = self.model.ep2.upper();
+        // Leave room for the residual screen even at very loose limits.
+        let target = (allowance * 0.04).clamp(1e-22, 3e-7);
+        let mut power = p;
+        for pairs in 1..self.degree {
+            power *= p;
+            let coefficient = match pairs {
+                1 => 0.14,
+                2 => 0.071,
+                3 => 0.044,
+                _ => 0.033,
+            };
+            let tail = TAIL + coefficient * power;
+            if tail <= target {
+                return Order {
+                    pairs,
+                    tail,
+                    target: Some(target),
+                };
+            }
+        }
+        Order {
+            pairs: self.degree,
+            tail: TAIL,
+            target: Some(target),
+        }
+    }
+
+    pub(super) fn ring(&self, ring: &Ring, allowance: f64) -> Option<Interval<f64>> {
+        let order = self.order(allowance);
+        if allowance >= 1e-13 {
+            self.sum::<false>(ring, order)
+        } else {
+            self.sum::<true>(ring, order)
+        }
+    }
+
+    fn sum<const C: bool>(&self, ring: &Ring, order: Order) -> Option<Interval<f64>> {
+        let frame = |lat| {
+            if C {
+                let p = self.frame(lat)?;
+                Some(Rotation {
+                    sin: Scalar::<C>::splat(p.sin),
+                    cos: Scalar::<C>::splat(p.cos),
+                })
+            } else {
+                let (s, c) = direction(lat);
+                self.model
+                    .reduced_latitude(Rotation {
+                        sin: Scalar::<C>::exact(s).widen(1e-15),
+                        cos: Scalar::<C>::exact(c).widen(1e-15),
+                    })
+                    .map(|(beta, _)| beta)
+            }
+        };
+        let first = frame(ring[0].latitude)?;
+        let mut u = first;
+        let mut sum = Scalar::<C>::exact(0.);
+        for (a, b) in ring.pairs() {
+            let v = if b.latitude == a.latitude {
+                u
+            } else if b.latitude == ring[0].latitude {
+                first
+            } else {
+                frame(b.latitude)?
+            };
+            let delta = longitude_delta(a.longitude, b.longitude);
+            if delta.high != 0. {
+                let l = radians(Scalar::<C>::exact(delta.high) + Scalar::<C>::exact(delta.low))?;
+                sum = if delta.high < 0. {
+                    sum - self.trial(v, u, -l, order)?
+                } else {
+                    sum + self.trial(u, v, l, order)?
+                };
+            }
+            u = v;
+        }
+        sum.tight_interval()
+    }
+
     // Wⱼ = (1−g) ∫ zʲ dσ / sin θ. Even moments correct longitude and
     // odd moments correct area. Keep only the previous moment of each parity.
-    fn corrections(&self, m: Ball, n2: Ball, g: Ball) -> Option<Corrections> {
+    fn corrections<const C: bool>(
+        &self,
+        m: Scalar<C>,
+        n2: Scalar<C>,
+        g: Scalar<C>,
+        order: Order,
+    ) -> Option<Corrections<C>> {
+        let import = Scalar::<C>::splat;
         let slope2 = n2.div(g)?;
-        let amplitude2 = (m * m).div(ONE - g)? + slope2;
-        let mut moments = [zeroth_moment(g), m];
-        let mut longitude = self.coefficients[0].longitude * moments[0];
-        let mut area = self.coefficients[0].area * m;
+        let amplitude2 = (m * m).div(import(ONE) - g)? + slope2;
+        let mut moments = [zeroth_moment(g, order.target), m];
+        let mut longitude = import(self.coefficients[0].longitude) * moments[0];
+        let mut area = import(self.coefficients[0].area) * m;
         let inv = reciprocals();
         // Average and divided difference of the endpoint powers. This
         // recurrence also works when both endpoint latitudes are equal.
-        let (mut average, mut difference) = (m, ONE);
-        for j in 2..2 * self.degree {
+        let (mut average, mut difference) = (m, import(ONE));
+        for j in 2..2 * order.pairs {
             let next = m * average + n2 * difference;
             let previous = moments[j % 2];
-            let moment = (exact((j - 1) as f64) * amplitude2 * previous + next
+            let moment = (Scalar::<C>::exact((j - 1) as f64) * amplitude2 * previous + next
                 - slope2 * difference)
-                * inv(j);
+                * import(inv(j));
             moments[j % 2] = moment;
             let c = self.coefficients[j / 2];
             if j % 2 == 0 {
-                longitude = longitude + c.longitude * moment;
+                longitude = longitude + import(c.longitude) * moment;
             } else {
-                area = area + c.area * moment;
+                area = area + import(c.area) * moment;
             }
             difference = average + m * difference;
             average = next;
         }
         Some(Corrections {
-            longitude: longitude.widen(TAIL),
-            area: area.widen(TAIL),
+            longitude: longitude.widen(order.tail),
+            area: area.widen(order.tail),
         })
     }
 
@@ -143,32 +244,56 @@ impl Regional {
         } else {
             self.frame(b.latitude)?
         };
-        let guess = self.model.longitude_guess(
+        self.trial(
+            u,
+            v,
+            target,
+            Order {
+                pairs: self.degree,
+                tail: TAIL,
+                target: None,
+            },
+        )
+    }
+
+    fn trial<const C: bool>(
+        &self,
+        u: Rotation<f64, C>,
+        v: Rotation<f64, C>,
+        target: Scalar<C>,
+        order: Order,
+    ) -> Option<Scalar<C>> {
+        let one = Scalar::<C>::exact(1.);
+        let half = Scalar::<C>::exact(0.5);
+        let wide = order.target.is_some();
+        let (max_t, max_g) = if wide { (1.599, 0.199) } else { (0.075, 0.004) };
+        let guess = self.model.longitude_proposal(
             (u.sin.value, u.cos.value),
             (v.sin.value, v.cos.value),
             target.value,
+            order.target.unwrap_or(f64::INFINITY),
         );
-        let t = target + exact(guess);
-        if t.upper() > 0.075 {
+        let t = target + Scalar::<C>::exact(guess);
+        if t.upper() > max_t || (wide && t.value <= t.radius()) {
             return None;
         }
         let Rotation { sin, cos } = rotation(t)?;
         let horizontal = u.cos * v.cos;
-        let m = (v.sin + u.sin) * HALF;
-        let n = (v.sin - u.sin) * HALF;
-        let dx = (v.cos - u.cos) * HALF;
+        let m = (v.sin + u.sin) * half;
+        let n = (v.sin - u.sin) * half;
+        let dx = (v.cos - u.cos) * half;
         let n2 = n * n;
         let g0 = n2 + dx * dx;
         // g = sin²(θ/2). Keep the uncertainty in 1−cos(t) proportional
         // to t² since the moment recurrence divides by g.
-        let versine = (sin * sin).div(ONE + cos)?;
-        let g = g0 + horizontal * versine * HALF;
-        if g.upper() > 0.004 {
+        let versine = (sin * sin).div(one + cos)?;
+        let g = g0 + horizontal * versine * half;
+        if g.upper() > max_g {
             return None;
         }
-        let factor = (horizontal * sin).div(ONE - g)?;
-        let correction = self.corrections(m, n2, g)?;
-        let residual = exact(guess) - factor * correction.longitude;
+        let factor = (horizontal * sin).div(one - g)?;
+        let correction = self.corrections(m, n2, g, order)?;
+        let residual = Scalar::<C>::exact(guess) - factor * correction.longitude;
         let r = residual.upper();
         if r > 1e-6 {
             return None;
@@ -176,8 +301,14 @@ impl Regional {
         // Bessel (1825), §11, in the form of Karney (2013), eq. (64).
         // m/(1−g₀) = sin((β₁+β₂)/2)/cos((β₂−β₁)/2). The nonpolar
         // chord has monotone longitude and |Δα| ≤ |t| even near a pole.
-        let x = (m * sin).div((ONE - g0) * (ONE + cos))?;
-        let trial = factor * correction.area - exact(2.) * self.h1 * small_atan(x)?;
+        let x = (m * sin).div((one - g0) * (one + cos))?;
+        let angle = if wide && x.upper() > 0.04 {
+            atan2(x, one, rotation)?
+        } else {
+            small_atan(x)?
+        };
+        let trial =
+            factor * correction.area - Scalar::<C>::exact(2.) * Scalar::<C>::splat(self.h1) * angle;
 
         // The trial area divided by its longitude is a weighted mean of
         // −H. Rescale by the known longitude, then bound the mean's change
@@ -186,32 +317,74 @@ impl Regional {
         let q = t.upper() + 1.1 * r;
         // The bound on B |dR/dg| already includes the product B of the
         // horizontal radii in dg/dt. See "Rescaling the trial area".
-        Some((trial * ratio).widen(0.28 * target.upper() * q * r))
+        let error = if wide {
+            0.60 * target.upper() * q.min(1.) * r
+        } else {
+            0.28 * target.upper() * q * r
+        };
+        Some((trial * ratio).widen(error))
     }
 }
 
-fn zeroth_moment(g: Ball) -> Ball {
-    // W₀/(1−g) = θ/sin θ. The tail after degree 10 is bounded by
-    // .004¹¹/(1−.004) on the screened arc.
-    static COEFFICIENTS: LazyLock<[Ball; 11]> = LazyLock::new(|| {
+fn zeroth_moment<const C: bool>(g: Scalar<C>, target: Option<f64>) -> Scalar<C> {
+    // Multiplying the geometric series tail by 1−g leaves at most gⁿ.
+    static COEFFICIENTS: LazyLock<[Ball; MAX_TERMS]> = LazyLock::new(|| {
         let inv = reciprocals();
-        let mut c = [ONE; 11];
-        for j in 1..=10 {
+        let mut c = [ONE; MAX_TERMS];
+        for j in 1..c.len() {
             c[j] = c[j - 1] * exact((2 * j) as f64) * inv(2 * j + 1);
         }
         c
     });
-    let polynomial = COEFFICIENTS.iter().rev().fold(exact(0.), |s, a| s * g + *a);
-    (ONE - g) * polynomial.widen(5e-27)
+    let (terms, tail) = if let Some(target) = target {
+        let limit = g.upper();
+        let (mut n, mut bound) = (1, limit);
+        while bound > target && n < COEFFICIENTS.len() {
+            n += 1;
+            bound *= limit;
+        }
+        (n, bound)
+    } else {
+        (11, 5e-27)
+    };
+    let polynomial = COEFFICIENTS[..terms]
+        .iter()
+        .rev()
+        .fold(Scalar::<C>::exact(0.), |s, a| {
+            s * g + Scalar::<C>::splat(*a)
+        });
+    let l = Scalar::<C>::exact(1.) - g;
+    if target.is_some() {
+        (l * polynomial).widen(tail)
+    } else {
+        l * polynomial.widen(tail)
+    }
 }
 
-fn small_atan(x: Ball) -> Option<Ball> {
+fn small_atan<const C: bool>(x: Scalar<C>) -> Option<Scalar<C>> {
     if x.upper() > 0.04 {
         return None;
     }
     let q = x * x;
     let inv = reciprocals();
-    let polynomial = (0..=7).rev().fold(exact(0.), |s, j| inv(2 * j + 1) - s * q);
+    let polynomial = (0..=7).rev().fold(Scalar::<C>::exact(0.), |s, j| {
+        Scalar::<C>::splat(inv(2 * j + 1)) - s * q
+    });
     // Alternating tail for atan(x)/x is at most .04¹⁶/17.
     Some(x * polynomial.widen(3e-24))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn moment_order_depends_on_flattening_and_allowance_per_radian() {
+        let wgs84 = ShortArea::new(1. / 298.257_223_563).unwrap().regional;
+        let flat = ShortArea::new(0.02).unwrap().regional;
+        assert_eq!(wgs84.order(1e-5).pairs, 2);
+        assert_eq!(wgs84.order(1e-9).pairs, 4);
+        assert!(wgs84.order(1e-13).pairs > 4);
+        assert!(flat.order(1e-9).pairs > 4);
+    }
 }

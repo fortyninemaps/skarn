@@ -62,6 +62,29 @@ impl Problem for Area<'_> {
         self.measure(model, scale, Series::Compensated)
     }
 
+    fn continental(&self, model: &Model<f64>, scale: Scale) -> Option<f64> {
+        let (rings, limit) = self.inputs();
+        let AreaError::Relative(fraction) = limit else {
+            return None;
+        };
+        if fraction < 1e-10 {
+            return None;
+        }
+        let selected = matches!(self, Self::Selected(..));
+        let raw = model.relaxed_area(rings, fraction, selected)?;
+        let area = Directed::new(raw, model.surface()).ok()?;
+        // The general solver handles ambiguous halves and large sides.
+        if (selected && area.raw.negative()) || !area.raw.abs().below(&area.total.over(2)) {
+            return None;
+        }
+        let value = if selected {
+            area.selected().ok()?
+        } else {
+            area.raw
+        };
+        scale.area(&value, &area.total, limit).ok()
+    }
+
     fn recover(
         &self,
         binary: &Model<f64>,

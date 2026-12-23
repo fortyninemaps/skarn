@@ -94,7 +94,7 @@ pub(crate) enum Anchor {
 }
 
 // The exact longitude difference crosses the date line in this direction.
-fn turn(a: Point, b: Point, delta: Degrees) -> i64 {
+pub(super) fn turn(a: Point, b: Point, delta: Degrees) -> i64 {
     if delta.high > 0. && b.longitude < a.longitude {
         1
     } else if delta.high < 0. && b.longitude > a.longitude {
@@ -384,6 +384,42 @@ mod tests {
     use super::*;
     use crate::geodesic::local::area::Rule;
     use crate::numeric::{Double, Fixed};
+
+    #[test]
+    fn relaxed_ring_enclosures_contain_the_general_integral() {
+        for f in [-0.02, 0., 1. / 298.257_223_563, 0.02] {
+            let binary = Model::<f64>::new(f);
+            let wide = Model::<Fixed<256>>::new(f);
+            // Compact, narrow and continental rings, including the date
+            // line and a large longitude change near the pole.
+            for (x, y, dx, dy) in [
+                (179.99999, 85., 0.0001, 0.00002),
+                (-33., 63., 0.05, 0.02),
+                (179.99, 71., 0.04, 0.00001),
+                (0., -15., 8., 6.),
+                (-30., 20., 40., 30.),
+                (120., 70., 88., 12.),
+            ] {
+                let ring = Ring::new(
+                    [(x, y), (x + dx, y), (x + dx, y + dy), (x, y + dy)]
+                        .map(|(lon, lat)| Point::new(lon, lat).unwrap()),
+                )
+                .unwrap();
+                let rings = std::slice::from_ref(&ring);
+                let (reference, _) = wide
+                    .anchored_area(rings, Anchor::North, Series::Interval, None)
+                    .unwrap();
+                for fraction in [1e-9, 1e-6, 1e-3] {
+                    let Some(value) = binary.relaxed_area(rings, fraction, false) else {
+                        // A spherical fan handles rings outside the projection budget.
+                        assert!(f == 0. && dx > 0.001, "{f} {dx} {fraction}");
+                        continue;
+                    };
+                    assert!(value.extend().encloses(&reference), "{f} {dx} {fraction}");
+                }
+            }
+        }
+    }
 
     #[test]
     fn compensated_edges_enclose_the_fixed_point_integral() {

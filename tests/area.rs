@@ -129,15 +129,38 @@ fn signed_areas_meet_each_limit_after_rotation_and_reversal() {
     // Independent 256-bit quadrature on WGS84. The 2 m ring crosses
     // the date line at 85° N. The final ring approaches an antipode.
     let s = Spheroid::wgs84();
-    let relative = s
-        .measurements()
-        .with_area_error(AreaError::Relative(1e-6))
-        .unwrap();
     let absolute = s
         .measurements()
         .with_area_error(AreaError::Absolute(AreaUnits::new(0.1).unwrap()))
         .unwrap();
     for (mut vertices, expected) in [
+        (
+            [
+                (-32.99434918232906, 63.01321016421456),
+                (-33.0290603503831, 63.00256483468122),
+                (-33.00564571301976, 62.98678958536226),
+                (-32.970944754265815, 62.99742919494298),
+            ],
+            4_500_000.041_318_888,
+        ),
+        (
+            [
+                (-31.28539563868798, 66.51266658651252),
+                (-40.89486343326764, 63.467844267723166),
+                (-34.345545416158096, 59.46925312977403),
+                (-25.4627168044019, 62.10898435987784),
+            ],
+            320_208_955_094.358_1,
+        ),
+        (
+            [
+                (-176.22113442022098, 18.844721452266437),
+                (161.2366025755654, 3.601330664587607),
+                (176.22111442022097, -18.844721452266437),
+                (-161.2366225755654, -3.601330664587607),
+            ],
+            9_199_631_902_977.037,
+        ),
         (
             [
                 (152.0770676152224, -29.126029994110233),
@@ -171,8 +194,20 @@ fn signed_areas_meet_each_limit_after_rotation_and_reversal() {
             close(s.area(&r).unwrap(), expected);
             for (boundary, area) in [(&r, expected), (&r.reversed(), -expected)] {
                 close(s.signed_area(boundary).unwrap(), area);
-                assert!((relative.signed_area(boundary).unwrap() - area).abs() <= 1e-6 * expected);
                 assert!((absolute.signed_area(boundary).unwrap() - area).abs() <= 0.1);
+                for limit in [1e-9, 1e-6, 1e-3] {
+                    let m = s
+                        .measurements()
+                        .with_area_error(AreaError::Relative(limit))
+                        .unwrap();
+                    assert!((m.signed_area(boundary).unwrap() - area).abs() <= limit * expected);
+                    if area > 0. {
+                        assert!((m.area(boundary).unwrap() - area).abs() <= limit * expected);
+                    } else {
+                        // The large side still requires a unique rounded value.
+                        assert_eq!(m.area(boundary).unwrap(), s.area(boundary).unwrap());
+                    }
+                }
             }
             vertices.rotate_left(1);
         }
@@ -423,6 +458,13 @@ fn short_edges_are_recomputed_when_a_hole_exhausts_the_area_budget() {
         let band = s.difference(&outer, &inner).unwrap();
         assert_eq!(band.rings().len(), 2);
         close(s.area(&band).unwrap(), expected);
+        for limit in [1e-9, 1e-6, 1e-3] {
+            let m = s
+                .measurements()
+                .with_area_error(AreaError::Relative(limit))
+                .unwrap();
+            assert!((m.area(&band).unwrap() - expected).abs() <= limit * expected);
+        }
     }
 }
 
