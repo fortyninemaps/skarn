@@ -11,7 +11,7 @@ impl Problem for SurfaceArea {
     type Output = f64;
 
     fn evaluate<T: Endpoint>(&self, model: &Model<T>, scale: Scale) -> Attempt<f64> {
-        let total = model.surface()?;
+        let total = model.surface();
         scale.area(&total, &total, self.0)
     }
 }
@@ -177,7 +177,7 @@ impl<T: Endpoint> Directed<T> {
         if T::BITS <= 100 {
             if let Some(raw) = short_area(model, rings) {
                 if ShortArea::accepts(&raw) {
-                    return Self::new(raw, model.surface()?);
+                    return Self::new(raw, model.surface());
                 }
                 if T::BITS == 53 {
                     return Err(Failure::Retry("short boundary accuracy"));
@@ -315,7 +315,7 @@ mod tests {
     #[test]
     fn a_sum_straddling_zero_cannot_select_a_complement() {
         let raw = Interval::<f64>::from(0.0).widen(&Interval::from(1e-19));
-        let total = Model::<f64>::new(0.).surface().unwrap();
+        let total = Model::<f64>::new(0.).surface();
         assert!(matches!(Directed::new(raw, total), Err(Failure::Retry(_))));
     }
 
@@ -407,7 +407,7 @@ mod tests {
 
     #[test]
     fn cancellation_at_a_whole_surface_cannot_escape_as_an_area() {
-        let total = Model::<Wide>::new(-0.02).surface().unwrap();
+        let total = Model::<Wide>::new(-0.02).surface();
         for turns in [-2., -1., 0., 1., 2.] {
             let raw = total.times(turns).widen(&Interval::from(1e-32));
             assert!(matches!(

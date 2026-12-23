@@ -14,8 +14,7 @@ use std::sync::OnceLock;
 /// G(z²) = w H(z)/z. Its divided difference at 1 is regular at both
 /// poles, unlike the two individual longitude integrals.
 pub(super) struct Authalic<T> {
-    e2: I<T>,
-    g: Vec<I<T>>,
+    h1: I<T>,
     correction: Vec<I<T>>,
     tail: I<T>,
     // Only the 100-bit pass uses these coefficients. Leave the table
@@ -23,35 +22,27 @@ pub(super) struct Authalic<T> {
     short: OnceLock<Option<Box<ShortArea>>>,
 }
 
-impl<T: Endpoint> Authalic<T> {
+struct Primitive<T> {
+    e2: I<T>,
+    g: Vec<I<T>>,
+}
+
+impl<T: Endpoint> Primitive<T> {
     fn new(model: &Model<T>) -> Self {
         let e2 = model.f.mul(&I::from(2.).sub(&model.f));
         let p = &model.ep2;
         // G + 2x(1+p x) G' = b²(1+p x)², where x = z² and p = e²/b².
         let n = T::BITS / 4 + 1;
-        let mut g = vec![
+        let mut g = Vec::with_capacity(n + 1);
+        g.extend([
             model.b.square(),
             e2.times(2.).over(3),
             e2.mul(p).neg().over(15),
-        ];
+        ]);
         for j in 3..=n {
             g.push(g[j - 1].mul(p).times(-2. * (j - 1) as f64).over(2 * j + 1));
         }
-        // (G(1) - G(x))/(1 - x) = sum_j x^j sum_{k>j} g_k.
-        let mut correction = g[1..].to_vec();
-        for j in (0..n - 1).rev() {
-            correction[j] = correction[j].add(&correction[j + 1]);
-        }
-        // |g_{j+1}/g_j| < 0.042 for j >= 2. For the divided
-        // difference each omitted coefficient occurs at most j times.
-        let tail = g[n].abs().times((n + 1) as f64);
-        Self {
-            e2,
-            g,
-            correction,
-            tail,
-            short: OnceLock::new(),
-        }
+        Self { e2, g }
     }
 
     /// Authalic primitive on [-1, 1], including the endpoints. H(z)/H(1)
@@ -67,6 +58,33 @@ impl<T: Endpoint> Authalic<T> {
         // The geometric tail is smaller than the last retained term
         // for |z| <= 1, including the limiting values at the poles.
         g.widen(self.g.last().unwrap()).mul(z).div(&w)
+    }
+}
+
+impl<T: Endpoint> Authalic<T> {
+    fn new(model: &Model<T>) -> Self {
+        let primitive = Primitive::new(model);
+        let h1 = primitive.h(&I::from(1.)).expect("w(1) = 1");
+        // (G(1) - G(x))/(1 - x) = sum_j x^j sum_{k>j} g_k.
+        let mut correction = primitive.g;
+        correction.remove(0);
+        let n = correction.len();
+        for j in (0..n - 1).rev() {
+            correction[j] = correction[j].add(&correction[j + 1]);
+        }
+        // |g_{j+1}/g_j| < 0.042 for j >= 2. For the divided
+        // difference each omitted coefficient occurs at most j times.
+        let tail = correction[n - 1].abs().times((n + 1) as f64);
+        Self {
+            h1,
+            correction,
+            tail,
+            short: OnceLock::new(),
+        }
+    }
+
+    fn surface(&self) -> I<T> {
+        self.h1.mul(&I::pi()).times(4.)
     }
 }
 
@@ -124,7 +142,6 @@ fn canonical_arc(mut a: Point, mut b: Point, delta: Degrees) -> (Point, Point, D
 struct Integral<'a, T> {
     model: &'a Model<T>,
     series: &'a Authalic<T>,
-    h1: I<T>,
 }
 
 impl<T: Endpoint> Model<T> {
@@ -132,19 +149,16 @@ impl<T: Endpoint> Model<T> {
         self.authalic.get_or_init(|| Authalic::new(self))
     }
 
-    pub(crate) fn surface(&self) -> Attempt<I<T>> {
-        let h1 = self.authalic().h(&I::from(1.))?;
-        Ok(h1.mul(&I::pi()).times(4.))
+    pub(crate) fn surface(&self) -> I<T> {
+        self.authalic().surface()
     }
 
     /// Recompute the selected area minus half a surface. Remove the
     /// common winding term before adding the small edge contributions.
     pub(crate) fn half_difference(&self, ring: &Ring, total: &I<T>) -> Attempt<I<T>> {
-        let series = self.authalic();
         let integral = Integral {
             model: self,
-            series,
-            h1: series.h(&I::from(1.))?,
+            series: self.authalic(),
         };
         let mut turns = 0_i64;
         let mut jumps = Sum::<T>::new();
@@ -220,12 +234,10 @@ impl<T: Endpoint> Model<T> {
         } else {
             None
         };
-        let h1 = series.h(&I::from(1.))?;
-        let total = h1.mul(&I::pi()).times(4.);
+        let total = series.surface();
         let integral = Integral {
             model: self,
             series,
-            h1,
         };
         let mut raw = integral.sum(rings, anchor, &total, short)?;
         if short.is_some() && !ShortArea::accepts(&raw) {
@@ -303,7 +315,7 @@ impl<T: Endpoint> Integral<'_, T> {
             } => (initial, terminal),
         };
         if let Some(pole) = pole(start, end, delta) {
-            return Ok(self.h1.mul(&delta.radians()).times(-pole));
+            return Ok(self.series.h1.mul(&delta.radians()).times(-pole));
         }
         if start.latitude == 0. && end.latitude == 0. {
             return Ok(I::from(0.));
@@ -333,7 +345,7 @@ impl<T: Endpoint> Integral<'_, T> {
         } else {
             atan2(&end_north.sub(&north), &east_sum)?
         };
-        let angle = half.times(2. * sign).mul(&self.h1);
+        let angle = half.times(2. * sign).mul(&self.series.h1);
         if self.model.flattening == 0. {
             return Ok(angle);
         }
@@ -444,11 +456,9 @@ mod tests {
         // the low parts in the calculation would exceed the error bounds.
         for f in [-0.02, 1. / 298.257_223_563, 0.02] {
             let model = Model::<Fixed<256>>::new(f);
-            let series = model.authalic();
             let general = Integral {
                 model: &model,
-                series,
-                h1: series.h(&I::from(1.)).unwrap(),
+                series: model.authalic(),
             };
             let short = ShortArea::new(f).unwrap();
             for (low, lon, lat) in [
@@ -474,16 +484,17 @@ mod tests {
     fn authalic_primitive_matches_the_closed_form_and_is_odd() {
         // 192-bit evaluation of the asinh (oblate) and asin (prolate)
         // primitives with the exact stored flattenings.
-        for (f, expected) in [
-            (-0.02, 0.762_205_877_095_930_8),
-            (0., 0.75),
-            (0.02, 0.737_831_395_360_623),
+        for (f, expected, pole) in [
+            (-0.02, 0.762_205_877_095_930_8, 1.013_359_698_751_683_7),
+            (0., 0.75, 1.),
+            (0.02, 0.737_831_395_360_623, 0.986_693_641_693_803_7),
         ] {
             let model = Model::<Fixed<128>>::new(f);
-            let series = model.authalic();
-            assert!(series.h(&I::from(0.)).unwrap().is_zero());
+            assert!(model.authalic().h1.accepts(pole, 1e-16, 0.));
+            let primitive = Primitive::new(&model);
+            assert!(primitive.h(&I::from(0.)).unwrap().is_zero());
             for sign in [-1., 1.] {
-                let h = series.h(&I::from(sign * 0.75)).unwrap();
+                let h = primitive.h(&I::from(sign * 0.75)).unwrap();
                 assert!(h.accepts(sign * expected, 1e-16, 0.));
             }
         }

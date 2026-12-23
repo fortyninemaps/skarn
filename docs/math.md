@@ -2405,8 +2405,10 @@ g_j = -\frac{2(j-1)p\,g_{j-1}}{2j+1}, \qquad j \ge 3
 
 Recover the primitive as $H(z) = z G(z^2)/w(z)$. For the correction,
 each retained $g_j$ with $j \ge 1$ contributes $g_j (1 + x + \cdots + x^{j-1})$ to
-$K$. Cache the suffix sums at each working precision. Since
-$z = \cos \alpha_0 \sin \sigma$, integration by parts gives the odd moments
+$K$. Truncating $G$ at degree $N$ gives the coefficient
+$k_j = \sum_{i=j+1}^N g_i$ of $x^j$ in $K$ for $0 \le j < N$.
+
+Since $z = \cos \alpha_0 \sin \sigma$, integration by parts gives the odd moments
 
 ```math
 \begin{gathered}
