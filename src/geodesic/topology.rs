@@ -608,7 +608,8 @@ mod tests {
 
     #[test]
     fn shallow_crossing_can_require_distance_parameterisation() {
-        let s = Spheroid::new(1., -0.02, crate::LinearUnits::new(0.001).unwrap()).unwrap();
+        let linear = crate::LinearUnits::new(0.001).unwrap();
+        let s = Spheroid::new(1., -0.02, linear, crate::AreaError::default()).unwrap();
         let p = |x, y| Point::new(x, y).unwrap();
         let a = s
             .segment(

@@ -556,8 +556,9 @@ mod tests {
     #[test]
     fn short_graph_orders_agree_with_interval_tangents() {
         let p = |x, y| Point::new(x, y).unwrap();
+        let linear = crate::LinearUnits::new(0.001).unwrap();
         for f in [-0.02, 0., 1. / 298.257223563, 0.02] {
-            let s = Spheroid::new(1., f, crate::LinearUnits::new(0.001).unwrap()).unwrap();
+            let s = Spheroid::new(1., f, linear, crate::AreaError::default()).unwrap();
             for (y, z, q) in [
                 (-11., 4., -1.),
                 (78., 89.9, 71.),
@@ -586,8 +587,9 @@ mod tests {
 
     #[test]
     fn stations_preserve_the_forward_tangent_in_both_directions() {
+        let linear = crate::LinearUnits::new(0.001).unwrap();
         for f in [-0.02, 0., 0.02] {
-            let s = Spheroid::new(6_378_137., f, crate::LinearUnits::new(0.001).unwrap()).unwrap();
+            let s = Spheroid::new(6_378_137., f, linear, crate::AreaError::default()).unwrap();
             let a = Point::new(174.81, -41.32).unwrap();
             let b = Point::new(-5.50, 40.96).unwrap();
             let forward = s.track(a, b).unwrap();

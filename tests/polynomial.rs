@@ -40,7 +40,7 @@ fn inverse_on_both_sides_of_the_degree_and_tangent_cutoffs() {
         (0., p(135., 0.), p(-135., 45.), 10018754.171394622, 45.),
     ];
     for (f, a, b, length, initial) in cases {
-        let s = Spheroid::new(A, f, support::linear_limit()).unwrap();
+        let s = support::spheroid(A, f);
         let line = LineString::new([a, b]).unwrap();
         for linear in [0.001, 0.0001, 1., 1e-7] {
             let m = goals(&s, linear);
@@ -80,7 +80,7 @@ fn walk_checks_include_wrap_polar_displacement_and_complete_turns() {
         (0., p(130., 89.9999999), 141., 11000000., p(169.0000000097589, -8.81468133086195)),
     ];
     for (f, start, az, length, end) in cases {
-        let s = Spheroid::new(A, f, support::linear_limit()).unwrap();
+        let s = support::spheroid(A, f);
         for cap in [0.001, 1e-7] {
             let actual = goals(&s, cap).walk(start, az, length).unwrap();
             let dx = gap(actual.longitude(), end.longitude());
@@ -96,7 +96,7 @@ fn walk_checks_include_wrap_polar_displacement_and_complete_turns() {
 fn goals_scale_with_radius_and_an_unrepresentable_length_still_has_a_bearing() {
     let (a, b) = (p(135., 0.), p(-135., 45.));
     for radius in [f64::MIN_POSITIVE, 1., A, 2.8e307] {
-        let s = Spheroid::sphere(radius, support::linear_limit()).unwrap();
+        let s = support::sphere(radius);
         let cap = radius * (0.001 / A);
         let m = goals(&s, cap);
         let (d, az) = m.inverse(a, b).unwrap();
@@ -108,7 +108,7 @@ fn goals_scale_with_radius_and_an_unrepresentable_length_still_has_a_bearing() {
         assert!(angle.to_radians() < cap / radius);
     }
     let unit = f64::from_bits(1);
-    let s = Spheroid::sphere(unit, support::linear_limit()).unwrap();
+    let s = support::sphere(unit);
     let m = goals(&s, unit);
     let (a, b) = (p(0., 0.), p(15., 0.));
     assert_eq!(m.distance(a, b), Err(Error::LengthOverflow));
@@ -124,7 +124,7 @@ fn a_relaxed_direction_still_requires_one_shortest_route() {
         (-0.02, p(180., -20.1)),
         (0., p(180., -20.)),
     ] {
-        let s = Spheroid::new(A, f, support::linear_limit()).unwrap();
+        let s = support::spheroid(A, f);
         let m = goals(&s, 1e6);
         assert!(m.distance(a, b).is_ok());
         assert_eq!(m.bearing(a, b), Err(Error::AmbiguousGeodesic));

@@ -10,7 +10,7 @@ mod interval;
 pub(crate) mod lanes;
 mod rotation;
 
-use crate::{AreaUnits, Error, LinearUnits, Point};
+use crate::{AreaError, Error, LinearUnits, Point};
 pub(crate) use angle::{Angle, Degrees, atan2, atan2_degrees, longitude_delta};
 pub(crate) use double::Double;
 pub(crate) use interval::{Endpoint, Fixed, Interval, Sum};
@@ -190,12 +190,18 @@ impl Scale {
             }
             return Err(Failure::Retry("positive length"));
         }
+        let (absolute, relative) = match limit {
+            Some(cap) => (self.linear_limit(cap), 0.),
+            // Internal tracks retain a fixed relative accuracy.
+            None => (0., 16. * f64::EPSILON),
+        };
         Self::measure(
             scaled,
             self.exponent,
             Error::LengthOverflow,
             false,
-            limit.map(|cap| self.linear_limit(cap)),
+            absolute,
+            relative,
         )
     }
 
@@ -316,9 +322,13 @@ impl Scale {
         self,
         angle: &Interval<T>,
         total: &Interval<T>,
-        limit: Option<AreaUnits>,
+        limit: AreaError,
     ) -> Attempt<f64> {
         let scaled = angle.times(self.mantissa).times(self.mantissa);
+        let (absolute, relative) = match limit {
+            AreaError::Relative(fraction) => (0., fraction),
+            AreaError::Absolute(cap) => (scaled_limit(cap.get(), 2 * self.exponent), 0.),
+        };
         // Require consistent rounding for the large side and the whole
         // surface. Compare magnitudes so reversing an equal half cannot
         // relax this requirement for a negative signed area.
@@ -327,7 +337,8 @@ impl Scale {
             2 * self.exponent,
             Error::AreaOverflow,
             !angle.abs().below(&total.over(2)),
-            limit.map(|cap| scaled_limit(cap.get(), 2 * self.exponent)),
+            absolute,
+            relative,
         )
     }
 
@@ -336,7 +347,8 @@ impl Scale {
         exp: i32,
         range: Error,
         single: bool,
-        limit: Option<f64>,
+        absolute: f64,
+        relative: f64,
     ) -> Attempt<f64> {
         let (lo, hi) = scaled.scaled_endpoints(exp);
         let value = if lo == hi {
@@ -352,10 +364,6 @@ impl Scale {
             return Err(Failure::Error(range));
         }
         // Scaling back includes the rounding of a subnormal output.
-        let (absolute, relative) = match limit {
-            Some(limit) => (limit, 0.),
-            None => (0., 16. * f64::EPSILON),
-        };
         if !scaled.accepts(libm::scalbn(value, -exp), absolute, relative) {
             return Err(Failure::Retry("accuracy of the scaled result"));
         }

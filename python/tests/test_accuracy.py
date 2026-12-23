@@ -3,6 +3,7 @@ import unittest
 
 from skarn import (
     AmbiguousGeodesicError,
+    DEFAULT_RELATIVE_AREA_ERROR,
     InsufficientPrecisionError,
     LineString,
     Point,
@@ -28,6 +29,102 @@ class AccuracyTests(unittest.TestCase):
             for error in (0, -0.0, -1, math.inf, -math.inf, math.nan):
                 with self.assertRaisesRegex(ValueError, "positive and finite"):
                     constructor(*args, default_linear_error=error)
+
+    def test_area_defaults_are_mutually_exclusive_and_read_only(self):
+        self.assertEqual(DEFAULT_RELATIVE_AREA_ERROR, 16 * math.ulp(1.0))
+        self.assertEqual(WGS84.default_relative_area_error, DEFAULT_RELATIVE_AREA_ERROR)
+        self.assertIsNone(WGS84.default_absolute_area_error)
+        for constructor, args in ((Spheroid, (1, -0.02, 0.001)), (Spheroid.sphere, (1, 0.001))):
+            default = constructor(*args)
+            self.assertEqual(default.default_relative_area_error, DEFAULT_RELATIVE_AREA_ERROR)
+            self.assertIsNone(default.default_absolute_area_error)
+            with self.assertRaises(TypeError):
+                constructor(*args, 1e-9)
+            with self.assertRaisesRegex(ValueError, "mutually exclusive"):
+                constructor(*args, default_relative_area_error=1e-9, default_absolute_area_error=1)
+            for error in (0, -0.0, -1, math.inf, -math.inf, math.nan):
+                for keyword in ("default_relative_area_error", "default_absolute_area_error"):
+                    with self.assertRaisesRegex(ValueError, "positive and finite"):
+                        constructor(*args, **{keyword: error})
+            s = constructor(*args, default_relative_area_error=1e-9)
+            self.assertEqual(s.default_relative_area_error, 1e-9)
+            self.assertIsNone(s.default_absolute_area_error)
+            self.assertIn("default_relative_area_error=1e-9", repr(s))
+            with self.assertRaises(AttributeError):
+                s.default_relative_area_error = 1e-8
+            s = constructor(*args, default_absolute_area_error=0.25)
+            self.assertIsNone(s.default_relative_area_error)
+            self.assertEqual(s.default_absolute_area_error, 0.25)
+            self.assertIn("default_absolute_area_error=0.25", repr(s))
+            with self.assertRaises(AttributeError):
+                s.default_absolute_area_error = 0.5
+
+    def test_absolute_default_can_be_replaced_by_either_area_keyword(self):
+        s = Spheroid.sphere(1, 0.001, default_absolute_area_error=4e-17)
+        ring = self.octant
+        full = s.union(ring, ring.reversed())
+        with self.assertRaises(InsufficientPrecisionError):
+            _ = s.surface_area
+        for measure, geometry, expected in (
+            (s.area, ring, math.pi / 2),
+            (s.signed_area, ring.reversed(), -math.pi / 2),
+            (s.area, full, 4 * math.pi),
+        ):
+            with self.assertRaises(InsufficientPrecisionError):
+                measure(geometry)
+            self.assertEqual(measure(geometry, max_relative_error=4e-17), expected)
+            self.assertEqual(measure(geometry, max_absolute_error=5e-16), expected)
+            with self.assertRaises(InsufficientPrecisionError):
+                measure(geometry, max_relative_error=None, max_absolute_error=None)
+        self.assertEqual(s.default_absolute_area_error, 4e-17)
+
+    def test_area_overrides_replace_the_default_even_with_a_cached_surface_area(self):
+        ring = self.octant
+        full = self.s.union(ring, ring.reversed())
+        for radius in (1, 2**22):
+            s = Spheroid.sphere(radius, 0.001, default_relative_area_error=3.8e-17)
+            relaxed = Spheroid(radius, 0, 0.001, default_relative_area_error=4e-17)
+            expected = math.pi / 2 * radius**2
+            self.assertEqual(s.distance(self.a, self.b), relaxed.distance(self.a, self.b))
+            with self.assertRaises(InsufficientPrecisionError):
+                _ = s.surface_area
+            self.assertEqual(relaxed.surface_area, 8 * expected)
+            for op, geometry, result in (
+                ("area", ring, expected),
+                ("signed_area", ring.reversed(), -expected),
+                ("area", full, 8 * expected),
+            ):
+                measure = getattr(s, op)
+                with self.assertRaises(InsufficientPrecisionError):
+                    measure(geometry)
+                self.assertAlmostEqual(measure(geometry, max_absolute_error=1), result, delta=1)
+                self.assertEqual(measure(geometry, max_relative_error=4e-17), result)
+                with self.assertRaises(InsufficientPrecisionError):
+                    measure(geometry, max_relative_error=None, max_absolute_error=None)
+                other = getattr(relaxed, op)
+                with self.assertRaises(InsufficientPrecisionError):
+                    other(geometry, max_relative_error=3.8e-17)
+                self.assertEqual(other(geometry), result)
+
+    def test_area_limits_are_exclusive_positive_finite_keywords(self):
+        s, ring = self.s, self.octant
+        empty = s.difference(ring, ring)
+        for measure, geometry in ((s.area, ring), (s.area, empty), (s.signed_area, ring)):
+            with self.subTest(method=measure, geometry=geometry):
+                with self.assertRaises(TypeError):
+                    measure(geometry, 1e-12)
+                with self.assertRaises(TypeError):
+                    measure(geometry, max_error=1)
+                with self.assertRaisesRegex(ValueError, "mutually exclusive"):
+                    measure(geometry, max_relative_error=1e-12, max_absolute_error=1)
+                self.assertEqual(
+                    measure(geometry, max_relative_error=None, max_absolute_error=None),
+                    measure(geometry),
+                )
+                for error in (0, -0.0, -1, math.inf, -math.inf, math.nan):
+                    for keyword in ("max_relative_error", "max_absolute_error"):
+                        with self.assertRaisesRegex(ValueError, "positive and finite"):
+                            measure(geometry, **{keyword: error})
 
     def test_measurement_overrides_leave_the_spheroid_default_unchanged(self):
         a, b = self.a, Point(10, 10)
@@ -55,8 +152,6 @@ class AccuracyTests(unittest.TestCase):
             (s.distance, (a, b)),
             (s.length, (self.route,)),
             (s.perimeter, (ring,)),
-            (s.area, (ring,)),
-            (s.signed_area, (ring,)),
             (s.walk, (a, 90, 1)),
             (s.bearing, (a, b)),
             (s.inverse, (a, b)),
@@ -91,8 +186,8 @@ class AccuracyTests(unittest.TestCase):
         self.assertEqual(s.distance(a, b, max_error=7e-17), math.pi / 2)
         self.assertEqual(s.length(self.route, max_error=1.3e-16), math.pi)
         self.assertEqual(s.perimeter(ring, max_error=2e-16), 3 * math.pi / 2)
-        self.assertEqual(s.area(ring, max_error=7e-17), math.pi / 2)
-        self.assertEqual(s.signed_area(ring.reversed(), max_error=7e-17), -math.pi / 2)
+        self.assertEqual(s.area(ring, max_absolute_error=7e-17), math.pi / 2)
+        self.assertEqual(s.signed_area(ring.reversed(), max_absolute_error=7e-17), -math.pi / 2)
         with self.assertRaises(InsufficientPrecisionError):
             s.distance(a, b, max_error=6e-17)
         with self.assertRaises(InsufficientPrecisionError):
@@ -100,9 +195,9 @@ class AccuracyTests(unittest.TestCase):
         with self.assertRaises(InsufficientPrecisionError):
             s.perimeter(ring, max_error=1.8e-16)
         with self.assertRaises(InsufficientPrecisionError):
-            s.area(ring, max_error=6e-17)
+            s.area(ring, max_absolute_error=6e-17)
         with self.assertRaises(InsufficientPrecisionError):
-            s.signed_area(ring, max_error=6e-17)
+            s.signed_area(ring, max_absolute_error=6e-17)
 
     def test_inverse_shares_one_endpoint_budget_and_preserves_ties(self):
         a, b = Point(0, -90), Point(-(2.0**-47), -80)
@@ -136,19 +231,22 @@ class AccuracyTests(unittest.TestCase):
         self.assertEqual(s.walk(a, 90, math.pi, max_error=1.3e-16), b)
         with self.assertRaises(InsufficientPrecisionError):
             s.walk(a, 90, math.pi, max_error=7e-17)
-        self.assertEqual(s.area(self.octant, max_error=2.6e-16), math.tau)
+        self.assertEqual(s.area(self.octant, max_absolute_error=2.6e-16), math.tau)
         with self.assertRaises(InsufficientPrecisionError):
-            s.area(self.octant, max_error=1.3e-16)
+            s.area(self.octant, max_absolute_error=1.3e-16)
 
     def test_region_goals_do_not_change_the_spheroid(self):
         outer = Ring([Point(0, 0), Point(4, 0), Point(2, 4)])
         inner = Ring([Point(1.5, 0.5), Point(2.5, 0.5), Point(2, 1)])
         region = WGS84.difference(outer, inner)
         area, perimeter = WGS84.area(region), WGS84.perimeter(region)
-        self.assertAlmostEqual(WGS84.area(region, max_error=1), area, delta=1)
+        self.assertAlmostEqual(WGS84.area(region, max_absolute_error=1), area, delta=1)
+        self.assertAlmostEqual(WGS84.area(region, max_relative_error=1e-12), area, delta=area * 1e-12)
         self.assertAlmostEqual(WGS84.perimeter(region, max_error=0.1), perimeter, delta=0.1)
         with self.assertRaises(InsufficientPrecisionError):
-            WGS84.area(region, max_error=1e-20)
+            WGS84.area(region, max_absolute_error=1e-20)
+        with self.assertRaises(InsufficientPrecisionError):
+            WGS84.area(region, max_relative_error=1e-20)
         with self.assertRaises(InsufficientPrecisionError):
             WGS84.perimeter(region, max_error=1e-20)
         self.assertEqual((WGS84.area(region), WGS84.perimeter(region)), (area, perimeter))

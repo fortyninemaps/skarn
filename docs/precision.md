@@ -6,7 +6,7 @@ rounding to a Python `float` or Rust `f64`. Every successful measurement
 meets the applicable limit. An unresolved accuracy check results in
 [insufficient precision](#when-a-calculation-fails).
 
-- [Default limits](#default-limits), [absolute limits](#choosing-an-absolute-limit) and [bearing accuracy](#bearing-and-inverse-accuracy)
+- [Default limits](#default-limits), [area limits](#choosing-an-area-limit), [absolute limits](#choosing-an-absolute-limit) and [bearing accuracy](#bearing-and-inverse-accuracy)
 - [How Skarn checks an answer](#how-skarn-checks-an-answer)
 - [Rounding](#tracking-rounding-errors), [corrections](#carrying-corrections-through-a-calculation) and [cancellation](#preserving-small-differences)
 - [Approximation errors](#bounding-an-approximation) and [equation solving](#checking-a-proposed-solution)
@@ -24,7 +24,7 @@ double-precision format. The symbol $\varepsilon$ stands for the gap between 1
 and the next larger binary64 number, $2^{-52} \approx 2.22 \times 10^{-16}$.
 
 The equatorial radius sets the length unit. A radius in miles gives
-linear limits in miles and area limits in square miles. WGS84 uses
+linear limits in miles and absolute area limits in square miles. WGS84 uses
 metres and square metres.
 
 The default linear allowance $d$ is an absolute limit stored on the
@@ -33,6 +33,11 @@ Airy 1830 use **10 m**. A [custom surface](api.md#spheroids-and-points)
 requires a positive, finite $d$ in the chosen length unit.
 An explicit linear limit replaces $d$ for the requested measurement.
 
+Each spheroid stores one positive, finite area limit, independent of $d$.
+The built-in models use a relative fraction $r = 16\varepsilon$.
+[Custom models](api.md#spheroids-and-points) accept either a relative
+fraction $r$ or an absolute allowance $A$ in square units.
+
 | Result | Default maximum numerical error |
 | --- | --- |
 | `distance` | $d$ in shortest distance |
@@ -40,11 +45,36 @@ An explicit linear limit replaces $d$ for the requested measurement.
 | `inverse` | $d$ in a single destination reached by the rounded distance and bearing together |
 | `walk` | $d$ in surface distance to the exact endpoint |
 | `length`, `perimeter` | $d$ for the whole sum |
-| `area`, `signed_area` | $16\varepsilon$ relative to the magnitude of the result |
-| `surface_area` | $16\varepsilon$ relative, with no override |
+| `area`, `signed_area` | $r$ times the magnitude of the exact result or a fixed $A$ |
+| `surface_area` | $r$ times the exact surface area or a fixed $A$, with no per-call override |
 
 Coincident points have zero distance and zero bearing. A full region
-has zero perimeter. Area limits remain independent and use square units.
+has zero perimeter. An empty region has exactly zero area.
+
+## Choosing an area limit
+
+A relative limit preserves the same fractional accuracy across scales
+and units. For a target of 10 m² over 10 million km², divide 10 m²
+by $10^{13}$ m² to obtain $r = 10^{-12}$.
+`WGS84.area(region, max_relative_error=1e-12)` applies this fraction
+to one measurement.
+
+| Exact area | Allowance at $r = 10^{-12}$ |
+| --- | ---: |
+| 1 hectare | $10^{-8}$ m² |
+| 1 km² | $10^{-6}$ m² |
+| 1 million km² | 1 m² |
+| 10 million km² | 10 m² |
+
+For a region with holes, the fraction applies to the remaining area.
+A [thin band](#areas-and-nearly-equal-halves) can therefore require much
+more precision than either boundary alone.
+
+An absolute limit suits a fixed allowance across a set of parcels.
+For example, `WGS84.area(parcel, max_absolute_error=0.01)` allows 0.01 m²
+in the entire result. Each [override](api.md#accuracy-goals) replaces the
+spheroid default. Relative and absolute allowances never add together.
+At continental scales, rounding alone can exceed a small absolute limit.
 
 ## Choosing an absolute limit
 
@@ -123,8 +153,8 @@ error over the enclosure is the distance to the farther endpoint.
 
 For an absolute goal, this error must be at most the requested limit.
 For a relative goal, Skarn uses the smallest possible magnitude in the
-interval. For example, if $0 < \mathrm{lo} \le \mathrm{hi}$, the default area check
-requires $\text{error} \le 16 \varepsilon \times \mathrm{lo}$. The [interval calculation](../src/numeric/interval.rs)
+interval. For example, if $0 < \mathrm{lo} \le \mathrm{hi}$, the relative area check
+requires $\text{error} \le r \times \mathrm{lo}$. The [interval calculation](../src/numeric/interval.rs)
 rounds the possible error upwards and the available allowance downwards.
 
 ### Measurements and geometric decisions
@@ -569,7 +599,7 @@ show the effect of moving the southern endpoint of the second segment.
 
 Skarn must still determine on which side of the threshold the gap lies.
 If the distance enclosure straddles the threshold, the test needs more
-precision. Setting `max_error` on a measurement leaves $\tau$ unchanged.
+precision. Changing a measurement limit leaves $\tau$ unchanged.
 
 Two places can be close enough to count as touching and still be distinct
 vertices. Path overlap, ring validation and Boolean operations preserve

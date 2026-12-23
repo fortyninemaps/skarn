@@ -292,7 +292,8 @@ mod tests {
 
     #[test]
     fn inverse_and_walk_preserve_the_forward_tangent() {
-        let sphere = Spheroid::sphere(1., crate::LinearUnits::new(0.001).unwrap()).unwrap();
+        let linear = crate::LinearUnits::new(0.001).unwrap();
+        let sphere = Spheroid::sphere(1., linear, crate::AreaError::default()).unwrap();
         let reference = Geodesic::new(1., 0.);
         for (lon1, lat1, lon2, lat2) in [
             (179., 11., -153., -45.),

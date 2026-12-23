@@ -32,7 +32,7 @@ mod segment;
 mod sphere;
 
 pub use line_string::LineString;
-pub use measurements::{AreaUnits, LinearUnits, Measurements};
+pub use measurements::{AreaError, AreaUnits, LinearUnits, Measurements};
 pub use ring::{Orientation, Region, Ring, Surface};
 
 /// An invalid input or a calculation that could not be completed.
@@ -106,6 +106,10 @@ impl fmt::Display for Error {
 
 impl std::error::Error for Error {}
 
+/// Fraction of the exact area magnitude used by [`AreaError::default`]
+/// and all built-in spheroids.
+pub const DEFAULT_RELATIVE_AREA_ERROR: f64 = 16. * f64::EPSILON;
+
 /// Geodetic coordinates in degrees. The same point can be used on any spheroid.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct Point {
@@ -175,17 +179,18 @@ impl Point {
 /// A reusable spheroid with precomputed geodesic coefficients.
 ///
 /// The equatorial radius sets the unit for distances, buffer radii and
-/// linear error limits. Areas and area limits use the square of that unit.
+/// linear error limits. Areas and absolute area limits use its square.
 /// For example, with a radius in miles, areas are in square miles.
-/// Angles are always in degrees. Each spheroid stores a default linear
-/// error in the radius unit. Use [`Spheroid::measurements`] to override
-/// the linear limit or set an area limit for individual measurements.
+/// Angles are always in degrees. Each spheroid stores an absolute linear
+/// limit and an independent area limit. Use [`Spheroid::measurements`]
+/// to override the defaults for individual measurements.
 #[derive(Clone)]
 pub struct Spheroid(Arc<SpheroidData>);
 
 struct SpheroidData {
     radius: f64,
     default_linear_error: LinearUnits,
+    default_area_error: AreaError,
     models: geodesic::Models,
     surface_area: OnceLock<Result<f64, Error>>,
 }
@@ -196,6 +201,7 @@ impl fmt::Debug for Spheroid {
             .field("equatorial_radius", &self.equatorial_radius())
             .field("flattening", &self.flattening())
             .field("default_linear_error", &self.default_linear_error())
+            .field("default_area_error", &self.default_area_error())
             .finish()
     }
 }
@@ -203,6 +209,8 @@ impl fmt::Debug for Spheroid {
 impl Spheroid {
     /// Construct a spheroid with flattening (a − b) / a and a default
     /// linear error in the same unit as the equatorial radius.
+    /// Pass [`AreaError::default()`] for the built-in relative area limit,
+    /// or supply a positive, finite fraction or absolute limit in square units.
     /// The radius must be positive with a finite equatorial circumference.
     /// Negative flattening gives a prolate spheroid. The series solution is
     /// restricted to |flattening| ≤ 0.02 to retain full accuracy.
@@ -210,6 +218,22 @@ impl Spheroid {
         equatorial_radius: f64,
         flattening: f64,
         default_linear_error: LinearUnits,
+        default_area_error: AreaError,
+    ) -> Result<Self, Error> {
+        Self::new_with_errors(
+            equatorial_radius,
+            flattening,
+            default_linear_error,
+            default_area_error,
+        )
+    }
+
+    /// Equivalent to [`Self::new`] with the same linear and area limits.
+    pub fn new_with_errors(
+        equatorial_radius: f64,
+        flattening: f64,
+        default_linear_error: LinearUnits,
+        default_area_error: AreaError,
     ) -> Result<Self, Error> {
         if equatorial_radius <= 0.0 || !(TAU * equatorial_radius).is_finite() {
             return Err(Error::InvalidRadius);
@@ -220,29 +244,43 @@ impl Spheroid {
         Ok(Self(Arc::new(SpheroidData {
             radius: equatorial_radius,
             default_linear_error,
+            default_area_error: default_area_error.validated()?,
             models: geodesic::Models::new(flattening),
             surface_area: OnceLock::new(),
         })))
     }
 
-    /// Construct a sphere with radius and default linear error in the same unit.
-    pub fn sphere(radius: f64, default_linear_error: LinearUnits) -> Result<Self, Error> {
-        Self::new(radius, 0.0, default_linear_error)
+    /// Construct a sphere with the same error limits as [`Self::new`]
+    /// and zero flattening.
+    pub fn sphere(
+        radius: f64,
+        default_linear_error: LinearUnits,
+        default_area_error: AreaError,
+    ) -> Result<Self, Error> {
+        Self::new(radius, 0.0, default_linear_error, default_area_error)
     }
 
-    fn reference(radius: f64, flattening: f64, error_metres: f64) -> Self {
-        let limit = LinearUnits::new(error_metres).expect("valid reference error limit");
-        Self::new(radius, flattening, limit).expect("valid reference ellipsoid")
+    fn reference(
+        radius: f64,
+        flattening: f64,
+        linear_error: LinearUnits,
+        area_error: AreaError,
+    ) -> Self {
+        Self::new(radius, flattening, linear_error, area_error).expect("valid reference ellipsoid")
     }
 
     /// WGS84 (EPSG:7030), in metres with a default linear error of 1 mm.
     pub fn wgs84() -> Self {
-        Self::reference(6_378_137.0, 1.0 / 298.257_223_563, 0.001)
+        let linear_error = LinearUnits::new(0.001).expect("valid reference error limit");
+        let area_error = AreaError::default();
+        Self::reference(6_378_137.0, 1.0 / 298.257_223_563, linear_error, area_error)
     }
 
     /// GRS80 (EPSG:7019), in metres with a default linear error of 1 mm.
     pub fn grs80() -> Self {
-        Self::reference(6_378_137.0, 1.0 / 298.257_222_101, 0.001)
+        let linear_error = LinearUnits::new(0.001).expect("valid reference error limit");
+        let area_error = AreaError::default();
+        Self::reference(6_378_137.0, 1.0 / 298.257_222_101, linear_error, area_error)
     }
 
     /// Clarke 1866 (EPSG:7008), in metres with a default linear error of 10 m.
@@ -250,17 +288,33 @@ impl Spheroid {
         // Both axes are exact in decimetres, preserving their difference.
         let a_dm = 63_782_064.0;
         let b_dm = 63_565_838.0;
-        Self::reference(a_dm / 10.0, (a_dm - b_dm) / a_dm, 10.0)
+        let linear_error = LinearUnits::new(10.0).expect("valid reference error limit");
+        let area_error = AreaError::default();
+        Self::reference(a_dm / 10.0, (a_dm - b_dm) / a_dm, linear_error, area_error)
     }
 
     /// Bessel 1841 (EPSG:7004), in metres with a default linear error of 10 m.
     pub fn bessel1841() -> Self {
-        Self::reference(6_377_397.155, 1.0 / 299.152_812_800, 10.0)
+        let linear_error = LinearUnits::new(10.0).expect("valid reference error limit");
+        let area_error = AreaError::default();
+        Self::reference(
+            6_377_397.155,
+            1.0 / 299.152_812_800,
+            linear_error,
+            area_error,
+        )
     }
 
     /// Airy 1830 (EPSG:7001), in metres with a default linear error of 10 m.
     pub fn airy1830() -> Self {
-        Self::reference(6_377_563.396, 1.0 / 299.324_964_600, 10.0)
+        let linear_error = LinearUnits::new(10.0).expect("valid reference error limit");
+        let area_error = AreaError::default();
+        Self::reference(
+            6_377_563.396,
+            1.0 / 299.324_964_600,
+            linear_error,
+            area_error,
+        )
     }
 
     pub fn equatorial_radius(&self) -> f64 {
@@ -274,5 +328,10 @@ impl Spheroid {
     /// The linear error limit in the radius unit used unless overridden.
     pub fn default_linear_error(&self) -> LinearUnits {
         self.0.default_linear_error
+    }
+
+    /// The default limit for area, signed area and surface area.
+    pub fn default_area_error(&self) -> AreaError {
+        self.0.default_area_error
     }
 }

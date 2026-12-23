@@ -53,13 +53,13 @@ fn southern_band_uses_the_metric_of_the_chosen_spheroid() {
         Ring::new(points).unwrap()
     };
     let (outer, inner) = (south(outer), south(inner));
-    for (f, expected) in [
-        (-0.02, 0.024711921720717532),
-        (0.0, 0.02571028206514841),
-        (Spheroid::wgs84().flattening(), 0.0258835562014306),
-        (0.02, 0.026770388059234373),
+    let radius = 6_378_137.;
+    for (s, expected) in [
+        (support::spheroid(radius, -0.02), 0.024711921720717532),
+        (support::sphere(radius), 0.02571028206514841),
+        (Spheroid::wgs84(), 0.0258835562014306),
+        (support::spheroid(radius, 0.02), 0.026770388059234373),
     ] {
-        let s = Spheroid::new(6_378_137.0, f, support::linear_limit()).unwrap();
         let band = s.difference(&outer, &inner).unwrap();
         let area = s.area(&band).unwrap();
         assert!((area - expected).abs() < 1e-16, "{area} vs {expected}");

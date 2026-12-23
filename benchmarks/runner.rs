@@ -112,7 +112,7 @@ fn benchmark(settings: &Settings, line: &str) {
     #[cfg(linear_limits)]
     let limit = skarn::LinearUnits::new(shape[2]).unwrap();
     #[cfg(linear_limits)]
-    let construct = || Spheroid::new(shape[0], shape[1], limit);
+    let construct = || Spheroid::new(shape[0], shape[1], limit, skarn::AreaError::default());
     #[cfg(not(linear_limits))]
     let construct = || Spheroid::new(shape[0], shape[1]);
     let s = construct().unwrap();

@@ -224,16 +224,36 @@ fn surface<'a>(obj: &'a Bound<'_, PyAny>) -> PyResult<skarn::Surface<'a>> {
     }
 }
 
+fn area_error(relative: Option<f64>, absolute: Option<f64>) -> PyResult<Option<skarn::AreaError>> {
+    match (relative, absolute) {
+        (None, None) => Ok(None),
+        (Some(fraction), None) => Ok(Some(skarn::AreaError::Relative(fraction))),
+        (None, Some(cap)) => {
+            let limit = skarn::AreaUnits::new(cap).map_err(value_error)?;
+            Ok(Some(skarn::AreaError::Absolute(limit)))
+        }
+        (Some(_), Some(_)) => Err(PyValueError::new_err(
+            "relative and absolute area errors are mutually exclusive",
+        )),
+    }
+}
+
 /// A spheroid with a positive equatorial radius and flattening in [-0.02, 0.02].
 ///
 /// The radius sets the unit for distances and linear error limits. Areas and
-/// area limits use the square of that unit. The built-in Earth models use
+/// absolute area limits use the square of that unit. The built-in Earth models use
 /// metres. Angles always use degrees. Skarn does no unit conversion.
 ///
 /// A custom spheroid requires a positive, finite default_linear_error
 /// in the radius unit. WGS84 and GRS80 use 1 mm. CLARKE1866, BESSEL1841
-/// and AIRY1830 use 10 m. Omit max_error or pass None to use the default
-/// for a measurement. Limits include final rounding for the supplied inputs.
+/// and AIRY1830 use 10 m. Set either default_relative_area_error as a
+/// fraction of the exact area magnitude or default_absolute_area_error
+/// in square units. Both require positive, finite values. Omitting both
+/// selects DEFAULT_RELATIVE_AREA_ERROR.
+///
+/// Linear measurements accept max_error. Area measurements
+/// accept either max_relative_error or max_absolute_error. Limits include
+/// final rounding for the supplied inputs.
 /// An unprovable bound can raise InsufficientPrecisionError.
 #[pyclass(frozen, module = "skarn")]
 struct Spheroid(skarn::Spheroid);
@@ -247,29 +267,56 @@ impl Spheroid {
         Ok(m)
     }
 
-    fn area_measurements(&self, limit: Option<f64>) -> PyResult<skarn::Measurements<'_>> {
-        let mut m = self.0.measurements();
-        if let Some(limit) = limit {
-            m = m.with_area_error(skarn::AreaUnits::new(limit).map_err(value_error)?);
+    fn area_measurements(
+        &self,
+        max_relative_error: Option<f64>,
+        max_absolute_error: Option<f64>,
+    ) -> PyResult<skarn::Measurements<'_>> {
+        let m = self.0.measurements();
+        match area_error(max_relative_error, max_absolute_error)? {
+            Some(limit) => m.with_area_error(limit).map_err(value_error),
+            None => Ok(m),
         }
-        Ok(m)
     }
 }
 
 #[pymethods]
 impl Spheroid {
     #[new]
-    fn new(equatorial_radius: f64, flattening: f64, default_linear_error: f64) -> PyResult<Self> {
-        let limit = skarn::LinearUnits::new(default_linear_error).map_err(value_error)?;
-        skarn::Spheroid::new(equatorial_radius, flattening, limit)
+    #[pyo3(signature = (equatorial_radius, flattening, default_linear_error, *,
+        default_relative_area_error=None, default_absolute_area_error=None))]
+    fn new(
+        equatorial_radius: f64,
+        flattening: f64,
+        default_linear_error: f64,
+        default_relative_area_error: Option<f64>,
+        default_absolute_area_error: Option<f64>,
+    ) -> PyResult<Self> {
+        let linear = skarn::LinearUnits::new(default_linear_error).map_err(value_error)?;
+        let area = area_error(default_relative_area_error, default_absolute_area_error)?
+            .unwrap_or_default();
+        skarn::Spheroid::new(equatorial_radius, flattening, linear, area)
             .map(Self)
             .map_err(value_error)
     }
 
-    /// Construct a sphere with radius and default_linear_error in the same unit.
+    /// Construct a sphere with the same error options as Spheroid and zero flattening.
     #[staticmethod]
-    fn sphere(radius: f64, default_linear_error: f64) -> PyResult<Self> {
-        Self::new(radius, 0.0, default_linear_error)
+    #[pyo3(signature = (radius, default_linear_error, *,
+        default_relative_area_error=None, default_absolute_area_error=None))]
+    fn sphere(
+        radius: f64,
+        default_linear_error: f64,
+        default_relative_area_error: Option<f64>,
+        default_absolute_area_error: Option<f64>,
+    ) -> PyResult<Self> {
+        Self::new(
+            radius,
+            0.0,
+            default_linear_error,
+            default_relative_area_error,
+            default_absolute_area_error,
+        )
     }
 
     #[getter]
@@ -286,6 +333,24 @@ impl Spheroid {
     #[getter]
     fn default_linear_error(&self) -> f64 {
         self.0.default_linear_error().get()
+    }
+
+    /// The area limit as a fraction of the exact magnitude, or None for an absolute limit.
+    #[getter]
+    fn default_relative_area_error(&self) -> Option<f64> {
+        match self.0.default_area_error() {
+            skarn::AreaError::Relative(fraction) => Some(fraction),
+            skarn::AreaError::Absolute(_) => None,
+        }
+    }
+
+    /// The area limit in square units, or None for a relative limit.
+    #[getter]
+    fn default_absolute_area_error(&self) -> Option<f64> {
+        match self.0.default_area_error() {
+            skarn::AreaError::Absolute(limit) => Some(limit.get()),
+            skarn::AreaError::Relative(_) => None,
+        }
     }
 
     /// Return the shortest surface distance. The result and max_error
@@ -310,7 +375,7 @@ impl Spheroid {
         py.detach(|| self.0.validate(&ring.0)).map_err(value_error)
     }
 
-    /// Total spheroid area in the square of the radius unit.
+    /// Total spheroid area in square units, subject to the default area limit.
     #[getter]
     fn surface_area(&self) -> PyResult<f64> {
         self.0.surface_area().map_err(value_error)
@@ -332,24 +397,33 @@ impl Spheroid {
         )
     }
 
-    /// Return the signed area of the smaller side. The result and max_error
-    /// use the square of the radius unit.
-    #[pyo3(signature = (ring, *, max_error=None))]
-    fn signed_area(&self, py: Python<'_>, ring: &Ring, max_error: Option<f64>) -> PyResult<f64> {
-        let m = self.area_measurements(max_error)?;
+    /// Return the signed area of the smaller side in square units. Set either
+    /// max_relative_error as a fraction of the magnitude or max_absolute_error
+    /// in square units. Omit both to use the spheroid's area limit.
+    #[pyo3(signature = (ring, *, max_relative_error=None, max_absolute_error=None))]
+    fn signed_area(
+        &self,
+        py: Python<'_>,
+        ring: &Ring,
+        max_relative_error: Option<f64>,
+        max_absolute_error: Option<f64>,
+    ) -> PyResult<f64> {
+        let m = self.area_measurements(max_relative_error, max_absolute_error)?;
         py.detach(|| m.signed_area(&ring.0)).map_err(value_error)
     }
 
-    /// Return the selected area, accumulating all boundaries including holes
-    /// before rounding. The result and max_error use the square of the radius unit.
-    #[pyo3(signature = (geometry, *, max_error=None))]
+    /// Return the selected area in square units after subtracting holes.
+    /// Set either max_relative_error as a fraction of the result or
+    /// max_absolute_error in square units. Omit both to use the spheroid's area limit.
+    #[pyo3(signature = (geometry, *, max_relative_error=None, max_absolute_error=None))]
     fn area(
         &self,
         py: Python<'_>,
         geometry: &Bound<'_, PyAny>,
-        max_error: Option<f64>,
+        max_relative_error: Option<f64>,
+        max_absolute_error: Option<f64>,
     ) -> PyResult<f64> {
-        let m = self.area_measurements(max_error)?;
+        let m = self.area_measurements(max_relative_error, max_absolute_error)?;
         let geometry = surface(geometry)?;
         py.detach(|| m.area(geometry)).map_err(value_error)
     }
@@ -540,8 +614,17 @@ impl Spheroid {
     }
 
     fn __repr__(&self) -> String {
+        let arg = match self.0.default_area_error() {
+            skarn::AreaError::Relative(skarn::DEFAULT_RELATIVE_AREA_ERROR) => String::new(),
+            skarn::AreaError::Relative(fraction) => {
+                format!(", default_relative_area_error={fraction:?}")
+            }
+            skarn::AreaError::Absolute(limit) => {
+                format!(", default_absolute_area_error={:?}", limit.get())
+            }
+        };
         format!(
-            "Spheroid({:?}, {:?}, {:?})",
+            "Spheroid({:?}, {:?}, {:?}{arg})",
             self.equatorial_radius(),
             self.flattening(),
             self.default_linear_error()
@@ -564,6 +647,10 @@ fn _skarn(module: &Bound<'_, PyModule>) -> PyResult<()> {
     module.add_class::<Ring>()?;
     module.add_class::<Region>()?;
     module.add_class::<Spheroid>()?;
+    module.add(
+        "DEFAULT_RELATIVE_AREA_ERROR",
+        skarn::DEFAULT_RELATIVE_AREA_ERROR,
+    )?;
     module.add("WGS84", Spheroid(skarn::Spheroid::wgs84()))?;
     module.add("GRS80", Spheroid(skarn::Spheroid::grs80()))?;
     module.add("CLARKE1866", Spheroid(skarn::Spheroid::clarke1866()))?;

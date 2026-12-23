@@ -15,9 +15,9 @@ fn line(v: impl Into<Box<[Point]>>) -> LineString {
 fn shapes() -> [Spheroid; 4] {
     [
         Spheroid::wgs84(),
-        Spheroid::sphere(1., support::linear_limit()).unwrap(),
-        Spheroid::new(1., -0.02, support::linear_limit()).unwrap(),
-        Spheroid::new(1., 0.02, support::linear_limit()).unwrap(),
+        support::sphere(1.),
+        support::spheroid(1., -0.02),
+        support::spheroid(1., 0.02),
     ]
 }
 
@@ -50,10 +50,10 @@ fn changing_flattening_revalidates_the_whole_region() {
     let a = rect(-60., 0., 60., 60.);
     let b = rect(-1., 73.9, 1., 75.);
     let q = p(0., 73.905);
-    let sphere = Spheroid::sphere(1., support::linear_limit()).unwrap();
+    let sphere = support::sphere(1.);
     let pair = sphere.union(&a, &b).unwrap();
     assert_eq!(pair.rings().len(), 2);
-    let large = Spheroid::sphere(6_378_137., support::linear_limit()).unwrap();
+    let large = support::sphere(6_378_137.);
     assert_eq!(large.contains(&pair, q), sphere.contains(&pair, q));
     assert!(
         (large.area(&pair).unwrap() / large.equatorial_radius().powi(2)
@@ -142,10 +142,7 @@ fn pole_membership_is_independent_of_traversal() {
     let n = p(0., 90.);
     let a = p(1e-20, 10.);
     let b = p(180., -10.);
-    for s in [
-        Spheroid::sphere(1., support::linear_limit()).unwrap(),
-        Spheroid::new(1., -0.02, support::linear_limit()).unwrap(),
-    ] {
+    for s in [support::sphere(1.), support::spheroid(1., -0.02)] {
         for (a, b) in [(a, b), (b, a)] {
             assert_eq!(s.point_on_segment(n, a, b), Ok(false));
         }
@@ -201,7 +198,7 @@ fn arbitrarily_short_positive_overlaps_and_gaps_survive() {
 
 #[test]
 fn a_split_great_circle_can_be_proved_exactly() {
-    let sphere = Spheroid::sphere(1., support::linear_limit()).unwrap();
+    let sphere = support::sphere(1.);
     // tan φ = 2 sin λ / √3. The middle vertex is exactly on the
     // great circle despite unequal lengths of the two subarcs.
     let (a, b, c) = (p(0., 0.), p(30., 30.), p(60., 45.));
@@ -262,7 +259,7 @@ fn equatorial_crossing_rounds_up_in_both_operand_orders() {
 
 #[test]
 fn symmetric_crossing_rounds_above_the_latitude_midpoint() {
-    let s = Spheroid::sphere(1., support::linear_limit()).unwrap();
+    let s = support::sphere(1.);
     let h = 1.000_000_000_000_042_6;
     let d = 8.538_603_456_164_059e-7;
     let a = rect(-d, 0., d, h);
@@ -294,7 +291,7 @@ fn corridors_handle_self_crossings_retracing_and_pole_frames() {
 
 #[test]
 fn disc_samples_converge_and_cannot_round_past_the_cut() {
-    let s = Spheroid::sphere(1., support::linear_limit()).unwrap();
+    let s = support::sphere(1.);
     let origin = p(0., 0.);
     assert_eq!(
         s.buffer_point(origin, PI + 3e-15, 8),
@@ -313,7 +310,7 @@ fn disc_samples_converge_and_cannot_round_past_the_cut() {
 fn rounding_cannot_flip_a_sliver_into_the_whole_sphere() {
     // The true crossing is (9.9999999999999621329, 45.0000000000000029976).
     // Its rounded latitude inverts the orientation of this tiny triangle.
-    let s = Spheroid::sphere(1., support::linear_limit()).unwrap();
+    let s = support::sphere(1.);
     let mut x = [p(0., 45.), p(10., 45.), p(2., 45.35027520853276)];
     let mut y = [p(0., 45.), p(6., 40.), p(22., 43.829598944789744)];
     for _ in 0..3 {
@@ -336,7 +333,7 @@ fn topology_is_unchanged_across_extreme_sphere_radii() {
     let a = rect(0., 0., 2., 2.);
     let b = rect(1., 1., 3., 3.);
     for radius in [1e-320, 1., 1e307] {
-        let s = Spheroid::sphere(radius, support::linear_limit()).unwrap();
+        let s = support::sphere(radius);
         s.validate(&a).unwrap();
         let shared = s.intersection(&a, &b).unwrap();
         assert_eq!(s.contains(&shared, p(1.5, 1.5)), Ok(true));

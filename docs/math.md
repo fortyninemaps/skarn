@@ -116,9 +116,12 @@ Each spheroid stores a positive, finite binary64 linear allowance in
 the unit of the equatorial radius. The allowance is an absolute limit
 independent of distance. The [reference spheroids](precision.md#default-limits)
 specify the allowance in metres.
-The default relative allowance for areas is $16\varepsilon$,
-where $\varepsilon=2^{-52}$ is the spacing above 1 in binary64.
-An explicit limit replaces the corresponding default. No error
+
+Each spheroid stores an independent positive, finite area limit.
+A relative limit supplies the fraction $R$ and sets $A=0$. An absolute
+limit supplies $A$ in square units and sets $R=0$. A per-call override
+replaces both parameters. The built-in models use $R=16\varepsilon$,
+where $\varepsilon=2^{-52}$ is the spacing above 1 in binary64. No error
 allowance resolves an uncertain sign, branch or ordering.
 Internal tracks used in geometric constructions retain the relative
 length check of $16\varepsilon$ and angular check of $10^{-13}$ degrees.
@@ -2718,8 +2721,9 @@ Sum all directed contributions first, including the boundaries of
 holes. For a region with boundary, the selected area $A$ is the
 representative of the sum modulo $S$ in $(0,S)$. Empty and full
 coverage are separate cases. Reduce only when the whole enclosure
-lies strictly between adjacent multiples of $S$. Check the error on
-the excluded side as well. When the magnitude can reach $S/2$, require
+lies strictly between adjacent multiples of $S$. Check the excluded
+side separately at a fixed relative limit of $16\varepsilon$,
+independent of the requested result accuracy. When the magnitude can reach $S/2$, require
 both endpoints to round to the same number at the output scale.
 
 Requiring unique rounding for large areas prevents a hole from

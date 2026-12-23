@@ -39,7 +39,7 @@ fn point_goals_match_elliptic_integrals() {
         (0., p(91., -60.), p(92., -60.8), 104660.04162392697, 148.74158663937854),
     ];
     for (f, a, b, length, initial) in cases {
-        let s = Spheroid::new(A, f, support::linear_limit()).unwrap();
+        let s = support::spheroid(A, f);
         for linear in [1., 0.001, 1e-8] {
             let m = s
                 .measurements()
@@ -69,7 +69,7 @@ fn the_default_matches_an_absolute_limit_for_every_linear_result() {
     let line = LineString::new([a, b]).unwrap();
     let ring = Ring::new([a, b, p(-179.4, 45.)]).unwrap();
     for radius in [f64::MIN_POSITIVE, 1., A / 1000., A, 2.8e307] {
-        let s = Spheroid::new(radius, F, support::linear_limit()).unwrap();
+        let s = support::spheroid(radius, F);
         let m = explicit_limit(&s);
         let length = radius * (105006.59373426932 / A);
         let initial = 41.875258880522296;
@@ -94,7 +94,7 @@ fn many_equal_errors_cannot_spend_the_total_on_each_edge() {
     let points: Vec<_> = (0..=64).map(|i| p(i as f64, 0.)).collect();
     let path = LineString::new(points).unwrap();
     for radius in [f64::MIN_POSITIVE, 1., A, 2.8e307] {
-        let s = Spheroid::sphere(radius, support::linear_limit()).unwrap();
+        let s = support::sphere(radius);
         let cap = LinearUnits::new(radius * (0.001 / A)).unwrap();
         let m = s.measurements().with_linear_error(cap);
         let total = m.length(&path).unwrap();
@@ -130,7 +130,7 @@ fn length_preserves_errors_and_resets_the_cached_vertex_between_rings() {
 fn a_chord_near_overflow_cannot_hide_or_create_an_earlier_error() {
     // A full turn rounds to MAX. Its last half-degree chord leaves
     // overflow undecided until the tighter pass recomputes the prefix.
-    let s = Spheroid::sphere(f64::MAX / std::f64::consts::TAU, support::linear_limit()).unwrap();
+    let s = support::sphere(f64::MAX / std::f64::consts::TAU);
     let m = s
         .measurements()
         .with_linear_error(LinearUnits::new(f64::MAX).unwrap());

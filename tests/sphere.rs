@@ -1,5 +1,5 @@
 mod support;
-use skarn::{Error, LineString, Orientation, Point, Ring, Spheroid};
+use skarn::{Error, LineString, Orientation, Point, Ring};
 use std::f64::consts::{FRAC_PI_2, PI, TAU};
 
 fn p(longitude: f64, latitude: f64) -> Point {
@@ -12,7 +12,7 @@ fn close(actual: f64, expected: f64) {
 
 #[test]
 fn walks_preserve_spin_direction_and_polar_bearing_frames() {
-    let s = Spheroid::sphere(1.0, support::linear_limit()).unwrap();
+    let s = support::sphere(1.0);
     for (start, bearing, distance, expected) in [
         (p(179., 0.), 90., 5. * TAU + PI / 60., p(-178., 0.)),
         (p(-179., 0.), -90., PI / 60., p(178., 0.)),
@@ -30,7 +30,7 @@ fn walks_preserve_spin_direction_and_polar_bearing_frames() {
 
 #[test]
 fn long_equatorial_walks_straddle_large_quadrant_boundaries() {
-    let s = Spheroid::sphere(1., support::linear_limit()).unwrap();
+    let s = support::sphere(1.);
     let start = p(0., 0.);
     let limit = 2_f64.powi(51);
     // Inclusive binary64 limits for ±1e-13° around d * 180/π, wrapped
@@ -73,7 +73,7 @@ fn long_equatorial_walks_straddle_large_quadrant_boundaries() {
 fn tiny_spherical_arcs_resolve_in_both_directions() {
     let a = p(0., 0.);
     let east = p(1e-198, 0.);
-    let s = Spheroid::sphere(1e200, support::linear_limit()).unwrap();
+    let s = support::sphere(1e200);
     let m = s
         .measurements()
         .with_linear_error(skarn::LinearUnits::new(5e-15).unwrap());
@@ -99,7 +99,7 @@ fn tiny_spherical_arcs_resolve_in_both_directions() {
         (1e162, p(1e-160, 0.), 1.745_329_251_994_329_5, 90., 270.),
         (1e162, p(8e-161, 0.), 1.396_263_401_595_463_6, 90., 270.),
     ] {
-        let sphere = Spheroid::sphere(radius, support::linear_limit()).unwrap();
+        let sphere = support::sphere(radius);
         for (u, v, expected) in [(a, b, forward), (b, a, reverse)] {
             let (distance, bearing) = sphere.inverse(u, v).unwrap();
             for d in [distance, sphere.distance(u, v).unwrap()] {
@@ -116,7 +116,7 @@ fn tiny_spherical_arcs_resolve_in_both_directions() {
     }
 
     // On a sufficiently small sphere the distance underflows, but the bearing remains defined.
-    let tiny = Spheroid::sphere(1e-200, support::linear_limit()).unwrap();
+    let tiny = support::sphere(1e-200);
     assert_eq!(tiny.bearing(a, east), Ok(90.));
     assert_eq!(tiny.distance(a, east), Err(Error::LengthOverflow));
     assert_eq!(tiny.inverse(a, east), Err(Error::LengthOverflow));
@@ -124,7 +124,7 @@ fn tiny_spherical_arcs_resolve_in_both_directions() {
 
 #[test]
 fn tiny_segments_keep_their_direction_when_testing_proximity() {
-    let s = Spheroid::sphere(1e200, support::linear_limit()).unwrap();
+    let s = support::sphere(1e200);
     let (a, b) = (p(0., 0.), p(3e-198, 4e-198));
     // The entire arc fits inside the angular tolerance of either endpoint.
     assert_eq!(s.point_on_segment(p(1e-198, 1e-198), a, b), Ok(true));
@@ -133,7 +133,7 @@ fn tiny_segments_keep_their_direction_when_testing_proximity() {
 
 #[test]
 fn tiny_edges_and_near_antipodes_are_distinct_from_exact_ties() {
-    let s = Spheroid::sphere(1., support::linear_limit()).unwrap();
+    let s = support::sphere(1.);
     for b in [p(1e-19, 0.), p(0., 1e-19)] {
         let a = p(0., 0.);
         for pair in [[a, b], [b, a]] {
@@ -160,7 +160,7 @@ fn tiny_edges_and_near_antipodes_are_distinct_from_exact_ties() {
 #[test]
 fn sphere_scaling_and_distance_limits() {
     for radius in [1e-300, 1e-150, 1.0, 1e150, 1e300] {
-        let s = Spheroid::sphere(radius, support::linear_limit()).unwrap();
+        let s = support::sphere(radius);
         let m = s
             .measurements()
             .with_linear_error(skarn::LinearUnits::new(radius * 5e-15).unwrap());
@@ -179,7 +179,7 @@ fn sphere_scaling_and_distance_limits() {
             assert_eq!(s.area(&r), Err(Error::AreaOverflow));
         }
     }
-    let s = Spheroid::sphere(0.5, support::linear_limit()).unwrap();
+    let s = support::sphere(0.5);
     assert!(matches!(
         s.walk(p(0., 0.), 90., 1e308),
         Err(Error::InsufficientPrecision {
@@ -191,7 +191,7 @@ fn sphere_scaling_and_distance_limits() {
 
 #[test]
 fn equal_halves_are_stable_under_rotation_and_reversal() {
-    let s = Spheroid::sphere(3., support::linear_limit()).unwrap();
+    let s = support::sphere(3.);
     let mut v = [p(0., 0.), p(0., 90.), p(180., 0.), p(180., -90.)];
     for _ in 0..v.len() {
         let r = Ring::new(v).unwrap();
@@ -206,7 +206,7 @@ fn equal_halves_are_stable_under_rotation_and_reversal() {
 
 #[test]
 fn solid_angle_accounts_for_all_directed_boundaries() {
-    let s = Spheroid::sphere(1., support::linear_limit()).unwrap();
+    let s = support::sphere(1.);
     let octant = Ring::new([p(0., 0.), p(90., 0.), p(0., 90.)]).unwrap();
     let opposite = Ring::new([p(-180., 0.), p(0., -90.), p(-90., 0.)]).unwrap();
     let both = s.union(&octant, &opposite).unwrap();

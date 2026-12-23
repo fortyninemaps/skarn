@@ -1,5 +1,13 @@
-//! Absolute numerical error goals for measurements of the stored inputs.
-use crate::{Error, Spheroid};
+//! Numerical error goals for measurements of the stored inputs.
+use crate::{DEFAULT_RELATIVE_AREA_ERROR, Error, Spheroid};
+
+fn validate_tolerance(value: f64) -> Result<(), Error> {
+    if value > 0. && value.is_finite() {
+        Ok(())
+    } else {
+        Err(Error::InvalidTolerance)
+    }
+}
 
 macro_rules! tolerance {
     ($name:ident, $unit:literal) => {
@@ -10,14 +18,11 @@ macro_rules! tolerance {
         impl $name {
             /// Reject zero, negative and non-finite allowances.
             pub fn new(value: f64) -> Result<Self, Error> {
-                if value > 0. && value.is_finite() {
-                    Ok(Self(value))
-                } else {
-                    Err(Error::InvalidTolerance)
-                }
+                validate_tolerance(value)?;
+                Ok(Self(value))
             }
 
-            /// The maximum absolute error in the indicated unit.
+            /// The supplied limit without conversion.
             pub fn get(self) -> f64 {
                 self.0
             }
@@ -34,11 +39,38 @@ tolerance!(
     "the square of the radius unit (square metres for WGS84)"
 );
 
+/// One error limit for the final rounded area, including all boundaries.
+/// Spheroid constructors and [`Measurements::with_area_error`] validate
+/// the relative fraction.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum AreaError {
+    /// A positive, finite fraction of the magnitude of the exact area.
+    Relative(f64),
+    /// A maximum difference in the square of the radius unit.
+    Absolute(AreaUnits),
+}
+
+impl Default for AreaError {
+    /// A relative limit of [`DEFAULT_RELATIVE_AREA_ERROR`].
+    fn default() -> Self {
+        Self::Relative(DEFAULT_RELATIVE_AREA_ERROR)
+    }
+}
+
+impl AreaError {
+    pub(crate) fn validated(self) -> Result<Self, Error> {
+        if let Self::Relative(fraction) = self {
+            validate_tolerance(fraction)?;
+        }
+        Ok(self)
+    }
+}
+
 /// An immutable view of a spheroid with linear and area error limits.
 /// Each limit applies to the final rounded result for the supplied inputs.
 /// The linear limit starts at [`Spheroid::default_linear_error`].
-/// Area limits use the square of that unit. No unit conversion takes place.
-/// An omitted limit keeps the corresponding [`Spheroid`] default.
+/// The area limit starts at [`Spheroid::default_area_error`].
+/// An explicit area limit replaces the previous limit.
 /// An unprovable limit can produce [`Error::InsufficientPrecision`].
 ///
 /// ```
@@ -59,7 +91,7 @@ tolerance!(
 pub struct Measurements<'a> {
     pub(crate) spheroid: &'a Spheroid,
     pub(crate) linear_error: LinearUnits,
-    pub(crate) area_error: Option<AreaUnits>,
+    pub(crate) area_error: AreaError,
 }
 
 impl Spheroid {
@@ -68,7 +100,7 @@ impl Spheroid {
         Measurements {
             spheroid: self,
             linear_error: self.default_linear_error(),
-            area_error: None,
+            area_error: self.default_area_error(),
         }
     }
 }
@@ -85,11 +117,21 @@ impl Measurements<'_> {
         }
     }
 
-    /// Limit the error of `area` and `signed_area` across all boundaries.
-    pub fn with_area_error(self, limit: AreaUnits) -> Self {
-        Self {
-            area_error: Some(limit),
+    /// Replace the limit for `area` and `signed_area` across all boundaries.
+    /// A non-positive or non-finite fraction gives [`Error::InvalidTolerance`].
+    ///
+    /// ```
+    /// use skarn::{AreaError, AreaUnits, Spheroid};
+    ///
+    /// let earth = Spheroid::wgs84();
+    /// let relative = earth.measurements().with_area_error(AreaError::Relative(1e-12))?;
+    /// let absolute = relative.with_area_error(AreaError::Absolute(AreaUnits::new(0.01)?))?;
+    /// # Ok::<(), skarn::Error>(())
+    /// ```
+    pub fn with_area_error(self, limit: AreaError) -> Result<Self, Error> {
+        Ok(Self {
+            area_error: limit.validated()?,
             ..self
-        }
+        })
     }
 }

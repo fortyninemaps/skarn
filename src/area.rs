@@ -2,9 +2,9 @@
 //! requires a replay of all boundaries, including holes.
 use crate::geodesic::{Anchor, Model, Problem, ShortArea};
 use crate::numeric::{Angle, Attempt, Endpoint, Failure, Interval, Scale, Sum, longitude_delta};
-use crate::{AreaUnits, Orientation, Ring};
+use crate::{AreaError, Orientation, Ring};
 
-pub(crate) struct SurfaceArea(pub(crate) Option<AreaUnits>);
+pub(crate) struct SurfaceArea(pub(crate) AreaError);
 
 impl Problem for SurfaceArea {
     const NAME: &'static str = "surface area";
@@ -17,8 +17,8 @@ impl Problem for SurfaceArea {
 }
 
 pub(crate) enum Area<'a> {
-    Signed(&'a Ring, Option<AreaUnits>),
-    Selected(&'a [Ring], Option<AreaUnits>),
+    Signed(&'a Ring, AreaError),
+    Selected(&'a [Ring], AreaError),
 }
 
 impl Problem for Area<'_> {
@@ -297,7 +297,7 @@ mod tests {
         let run = |limit| {
             s.0.models.solve(
                 Scale::new(s.equatorial_radius()),
-                Area::Selected(&rings, None),
+                Area::Selected(&rings, s.default_area_error()),
                 limit,
             )
         };
@@ -423,7 +423,7 @@ mod tests {
         let rings = [ring.reversed(), ring];
         let s = Spheroid::wgs84();
         assert!(matches!(
-            s.solve(Area::Selected(&rings, None)),
+            s.solve(Area::Selected(&rings, s.default_area_error())),
             Err(Error::InsufficientPrecision { .. })
         ));
     }

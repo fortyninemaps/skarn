@@ -382,12 +382,13 @@ impl Spheroid {
         ))
     }
 
-    /// Total surface area in the square of the radius unit.
+    /// Total surface area in the square of the radius unit, subject to
+    /// [`Self::default_area_error`].
     pub fn surface_area(&self) -> Result<f64, Error> {
         *self
             .0
             .surface_area
-            .get_or_init(|| self.solve(SurfaceArea(None)))
+            .get_or_init(|| self.solve(SurfaceArea(self.default_area_error())))
     }
 
     /// Signed area of the smaller side in the square of the radius unit.
@@ -435,8 +436,8 @@ impl Measurements<'_> {
         let s = self.spheroid;
         let rings = match surface.0 {
             Coverage::Empty => return Ok(0.0),
-            // The cache contains only a scalar certified for the default goal.
-            Coverage::Full if self.area_error.is_none() => return s.surface_area(),
+            // Both cached results and cached failures apply only to the default.
+            Coverage::Full if self.area_error == s.default_area_error() => return s.surface_area(),
             Coverage::Full => return s.solve(SurfaceArea(self.area_error)),
             Coverage::Bounded(rings) => rings,
         };

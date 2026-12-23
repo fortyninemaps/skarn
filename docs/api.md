@@ -35,11 +35,12 @@ measurements and leaves the longitude and latitude values unchanged.
 | `CLARKE1866` | `Spheroid::clarke1866()` | Clarke 1866 ([EPSG:7008](https://epsg.io/7008-ellipsoid)) |
 | `BESSEL1841` | `Spheroid::bessel1841()` | Bessel 1841 ([EPSG:7004](https://epsg.io/7004-ellipsoid)) |
 | `AIRY1830` | `Spheroid::airy1830()` | Airy 1830 ([EPSG:7001](https://epsg.io/7001-ellipsoid)) |
-| `Spheroid.sphere(radius, default_linear_error)` | `Spheroid::sphere(radius, default_linear_error)?` | A perfectly round surface |
-| `Spheroid(equatorial_radius, flattening, default_linear_error)` | `Spheroid::new(equatorial_radius, flattening, default_linear_error)?` | A custom surface |
+| `Spheroid.sphere(radius, default_linear_error)` | `Spheroid::sphere(radius, default_linear_error, default_area_error)?` | A perfectly round surface |
+| `Spheroid(equatorial_radius, flattening, default_linear_error)` | `Spheroid::new(equatorial_radius, flattening, default_linear_error, default_area_error)?` | A custom surface |
 | `s.equatorial_radius` | `s.equatorial_radius()` | Distance from the centre to the equator |
 | `s.flattening` | `s.flattening()` | How much shorter the polar radius is, as a fraction of the equatorial radius |
 | `s.default_linear_error` | `s.default_linear_error()` | The [linear error limit](#accuracy-goals) as a Python `float` or Rust `LinearUnits` |
+| `s.default_relative_area_error` or `s.default_absolute_area_error` | `s.default_area_error()` | The [area limit](#area-limits) as a Python `float` or Rust `AreaError`. The unused Python property is `None`. |
 | `s.surface_area` | `s.surface_area()?` | Area of the entire surface in square units |
 
 A flattening of `0.01` makes the polar radius 1% shorter than the
@@ -48,22 +49,39 @@ the polar radius 1% longer (a prolate spheroid). Zero gives a sphere.
 Skarn accepts flattenings from −0.02 to 0.02 inclusive. The equatorial
 radius must be positive and the distance around the equator must be finite.
 
-Custom spheroids and spheres require a positive, finite default linear
-error in the same unit as the radius. For example, the following calls
-define a sphere with a radius of 6,371 km and a default error of 1 m.
+Custom spheroids and spheres require a default linear error in the
+radius unit. The area limit is independent. All limits must be positive
+and finite.
+
+- In Rust, pass `AreaError::Relative(fraction)` or
+  `AreaError::Absolute(AreaUnits::new(limit)?)` as the final argument.
+  `AreaError::default()` selects the built-in relative limit.
+  `Spheroid::new_with_errors` accepts the same arguments as `Spheroid::new`.
+- In Python, set either `default_relative_area_error` or
+  `default_absolute_area_error` by keyword. Omitting both selects the
+  built-in relative limit.
+
+The following calls define a sphere with a radius of 6,371 km, a linear
+limit of 1 m and an absolute area limit of 1 m² (0.000001 km²).
 
 ```python
 from skarn import Spheroid
 
-s = Spheroid.sphere(6371, default_linear_error=0.001)
+s = Spheroid.sphere(
+    6371, default_linear_error=0.001, default_absolute_area_error=1e-6
+)
+assert s.default_absolute_area_error == 1e-6
+assert s.default_relative_area_error is None
 ```
 
 ```rust
-use skarn::{LinearUnits, Spheroid};
+use skarn::{AreaError, AreaUnits, LinearUnits, Spheroid};
 
 fn main() -> Result<(), skarn::Error> {
-    let s = Spheroid::sphere(6371., LinearUnits::new(0.001)?)?;
+    let area = AreaError::Absolute(AreaUnits::new(1e-6)?);
+    let s = Spheroid::sphere(6371., LinearUnits::new(0.001)?, area)?;
     assert_eq!(s.default_linear_error().get(), 0.001);
+    assert_eq!(s.default_area_error(), area);
     Ok(())
 }
 ```
@@ -382,26 +400,69 @@ use **1 mm** (`0.001` metres). Clarke 1866, Bessel 1841 and Airy 1830
 use **10 m**. For a custom surface, the [constructor](#spheroids-and-points)
 sets the default. With a radius in kilometres, use `0.000001` for 1 mm.
 
+The read-only area limit applies to `area`, `signed_area` and
+`surface_area`. All built-in models use `DEFAULT_RELATIVE_AREA_ERROR`,
+a fraction of $16\varepsilon$ (about $3.55 \times 10^{-15}$).
+Custom models can use a different fraction or a fixed allowance in
+square units. See [choosing an area limit](precision.md#choosing-an-area-limit).
+
 An explicit limit must be positive and finite. For example,
 `WGS84.length(route, max_error=0.10)` allows ten centimetres of error
 over the whole route.
 
-In Python, pass `max_error` by keyword. Omit the keyword or pass `None`
-to keep the default. In Rust, `s.measurements()` returns a
+In Python, pass limits by keyword. Omit a keyword or pass `None`
+to leave a limit unspecified. In Rust, `s.measurements()` returns a
 `Measurements<'_>` view that borrows `s`. Each setter returns a new view
 and leaves the original unchanged.
 
 | Methods | Python keyword | Rust method on the view |
 | --- | --- | --- |
 | `distance`, `bearing`, `inverse`, `walk`, `length`, `perimeter` | `max_error` | `with_linear_error(LinearUnits)` |
-| `area`, `signed_area` | `max_error` | `with_area_error(AreaUnits)` |
+| `area`, `signed_area` | `max_relative_error` | `with_area_error(AreaError::Relative(fraction))?` |
+| `area`, `signed_area` | `max_absolute_error` | `with_area_error(AreaError::Absolute(limit))?` |
 
-The area limit uses the square of the radius unit. For a radius in kilometres,
-`LinearUnits::new(0.1)?` allows 0.1 km of error and
-`AreaUnits::new(0.1)?` allows 0.1 km². Both Rust constructors validate
-an `f64`. The `.get()` method returns the supplied value without conversion.
+### Area limits
 
-Bearings still use degrees. The error limit measures how closely the
+For `area` and `signed_area`, choose at most one limit. The limit applies
+to the entire rounded result after subtracting holes. A relative limit
+is a fraction of the magnitude of the exact result. For example, `0.001`
+allows 0.1% error. An absolute limit uses the square of the radius unit.
+With a radius in kilometres,
+`AreaUnits::new(0.1)?` allows 0.1 km² of error.
+
+Python raises `ValueError` if both area keywords have numeric values
+on the same constructor or measurement. Rust validates the relative
+fraction at construction and in `with_area_error`. Each override replaces
+the previous area limit, even when changing between relative and absolute
+limits. The spheroid default applies when no override is supplied.
+
+```python
+from skarn import Point, Ring, WGS84
+
+ring = Ring([Point(0, 0), Point(1, 0), Point(0, 1)])
+area = WGS84.area(ring, max_relative_error=1e-12)
+signed = WGS84.signed_area(ring, max_absolute_error=0.01)
+```
+
+```rust
+use skarn::{AreaError, AreaUnits, Point, Ring, Spheroid};
+
+fn main() -> Result<(), skarn::Error> {
+    let s = Spheroid::wgs84();
+    let ring = Ring::new([Point::new(0., 0.)?, Point::new(1., 0.)?, Point::new(0., 1.)?])?;
+    let relative = s.measurements().with_area_error(AreaError::Relative(1e-12))?;
+    let limit = AreaUnits::new(0.01)?;
+    let absolute = s.measurements().with_area_error(AreaError::Absolute(limit))?;
+    let area = relative.area(&ring)?;
+    let signed = absolute.signed_area(&ring)?;
+    println!("{area} {signed}");
+    Ok(())
+}
+```
+
+### Endpoint limits
+
+Bearings use degrees. The error limit measures how closely the
 route reaches the target from the supplied start.
 
 - `bearing` gives a direction for a shortest route to a point within
