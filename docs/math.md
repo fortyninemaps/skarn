@@ -311,12 +311,13 @@ Rotate back, require a positive dot product and divide the cross product
 by the dot product. For the resulting tangent $|t| \le 10^{-9}$, add $t$
 with error at most $|t|^3$. The result is an angle modulo a full turn.
 
-#### General point and length measurements
+#### Compensated angle evaluation
 
-After [range reduction](../src/numeric/angle.rs), the binary64 and
-double-double passes can evaluate a sine and cosine pair or a reduced
-arctangent with a compensated centre. Geometric constructions retain
-interval series throughout the general solve. A different rounding
+For point, length and area measurements, the binary64 and double-double
+passes can evaluate a sine and cosine pair or an arctangent with a
+compensated centre after [range reduction](../src/numeric/angle.rs).
+Geometric constructions and orientation retain interval series
+throughout the general solve. A different rounding
 within the angular tolerance can move a sampled vertex and change an
 intersection. Fixed-point retries always use interval series.
 
@@ -550,10 +551,11 @@ These identities hold for either sign of $k^2$ and either direction
 along the arc. Both forms of the [recurrence](../src/geodesic/series.rs)
 share the same interval calculation of the degree and tail.
 
-For point and length measurements, the general solver's binary64 and
-double-double passes can use [ball arithmetic](#arithmetic-and-angles). Convert the
+For point and length measurements and the inverse problem on area edges,
+the general solver's binary64 and double-double passes can use
+[ball arithmetic](#arithmetic-and-angles). Convert the
 complete input intervals and coefficient intervals by the
-[same centering rule as for angles](#general-point-and-length-measurements).
+[same centering rule as for angles](#compensated-angle-evaluation).
 Cache the converted coefficients and a ball enclosing $1/(2j)$ at each
 index. The integer factors are exactly representable. Each step encloses
 
@@ -2396,6 +2398,15 @@ second denominator has provably larger magnitude. Normalise the sign
 of the denominator before division.
 Restore the longitude sign after doubling the angle.
 
+For area measurements, the [inverse solver](../src/geodesic/inverse.rs)
+and the half-angle arctangent can use [compensated angle evaluation](#compensated-angle-evaluation).
+If both floating-point passes are inconclusive, repeat the full
+measurement with interval series in binary64 and then double-double.
+The interval series can produce a tighter enclosure. A longitude root
+can be certified at one precision and remain unresolved at another.
+Fixed-point retries can lose a tiny residual from $180^\circ$ longitude
+or a small difference between nearly equatorial latitudes.
+
 Differentiate $G$ to obtain $G + 2x(1 + p x) G' = c^2(1 + p x)^2$.
 For $G(x) = \sum g_j x^j$ this yields
 
@@ -2420,8 +2431,11 @@ P_j = \int z^{2j+1}\,d\sigma, \qquad z' = \cos\beta\cos\alpha \\
 \end{gathered}
 ```
 
-The term with $P_{j-1}$ vanishes for $j = 0$. This requires only the two
-endpoint latitudes and tangents. Use degree $N = \lfloor\mathrm{bits}/4\rfloor + 1$.
+The term with $P_{j-1}$ vanishes for $j = 0$. Reuse the inverse solver's
+enclosures of $\sin\beta_i$ and $\cos\beta_i$ in endpoint order.
+Reflection about the far meridian changes the latitude difference
+used in the solve but leaves these enclosures unchanged. Evaluate the
+odd moments with interval arithmetic. Use degree $N = \lfloor\mathrm{bits}/4\rfloor + 1$.
 After degree two the coefficient ratio in magnitude is bounded by
 $q = 0.042$ over the whole flattening range. On $0 \le x \le 1$, the tail
 of $G$ is at most $|g_N| q/(1-q) < |g_N|$ for nonzero flattening.

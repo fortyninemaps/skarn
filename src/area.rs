@@ -1,7 +1,9 @@
 //! Decide the side before rounding a directed sum. An inconclusive sign
 //! requires a replay of all boundaries, including holes.
 use crate::geodesic::{Anchor, Model, Problem, ShortArea};
-use crate::numeric::{Angle, Attempt, Endpoint, Failure, Interval, Scale, Sum, longitude_delta};
+use crate::numeric::{
+    Angle, Attempt, Double, Endpoint, Failure, Interval, Scale, Series, Sum, longitude_delta,
+};
 use crate::{AreaError, Orientation, Ring};
 
 pub(crate) struct SurfaceArea(pub(crate) AreaError);
@@ -26,13 +28,33 @@ impl Problem for Area<'_> {
     type Output = f64;
 
     fn evaluate<T: Endpoint>(&self, model: &Model<T>, scale: Scale) -> Attempt<f64> {
+        self.measure(model, scale, Series::Compensated)
+    }
+
+    fn double(&self, binary: &Model<f64>, model: &Model<Double>, scale: Scale) -> Attempt<f64> {
+        match self.evaluate(model, scale) {
+            Err(Failure::Retry(_)) => {}
+            result => return result,
+        }
+        // Interval series can enclose a longitude root or a cancelling
+        // sum more tightly. Try both floating-point precisions before
+        // the fixed-point grid loses a tiny longitude or latitude gap.
+        match self.measure(binary, scale, Series::Interval) {
+            Err(Failure::Retry(_)) => self.measure(model, scale, Series::Interval),
+            result => result,
+        }
+    }
+}
+
+impl Area<'_> {
+    fn measure<T: Endpoint>(&self, model: &Model<T>, scale: Scale, series: Series) -> Attempt<f64> {
         match self {
             Area::Signed(ring, limit) => {
-                let area = Directed::integrate(model, std::slice::from_ref(ring))?;
-                scale.area(&area.signed(model, ring)?, &area.total, *limit)
+                let area = Directed::integrate(model, std::slice::from_ref(ring), series)?;
+                scale.area(&area.signed(model, ring, series)?, &area.total, *limit)
             }
             Area::Selected(rings, limit) => {
-                let area = Directed::integrate(model, rings)?;
+                let area = Directed::integrate(model, rings, series)?;
                 scale.area(&area.selected()?, &area.total, *limit)
             }
         }
@@ -46,7 +68,8 @@ impl Problem for RingOrientation<'_> {
     type Output = Orientation;
 
     fn evaluate<T: Endpoint>(&self, model: &Model<T>, _: Scale) -> Attempt<Orientation> {
-        let area = Directed::integrate(model, std::slice::from_ref(self.0))?;
+        // Orientation is a geometric predicate, independent of measurement shortcuts.
+        let area = Directed::integrate(model, std::slice::from_ref(self.0), Series::Interval)?;
         let half = area.total.over(2);
         let difference = area.raw.abs().sub(&half);
         let gap = difference.abs();
@@ -172,7 +195,7 @@ struct Directed<T> {
 }
 
 impl<T: Endpoint> Directed<T> {
-    fn integrate(model: &Model<T>, rings: &[Ring]) -> Attempt<Self> {
+    fn integrate(model: &Model<T>, rings: &[Ring], series: Series) -> Attempt<Self> {
         debug_assert!(!rings.is_empty());
         if T::BITS <= 100 {
             if let Some(raw) = short_area(model, rings) {
@@ -203,7 +226,7 @@ impl<T: Endpoint> Directed<T> {
         } else {
             Anchor::North
         };
-        let (raw, total) = model.anchored_area(rings, anchor)?;
+        let (raw, total) = model.anchored_area(rings, anchor, series)?;
         Self::new(raw, total)
     }
 
@@ -237,7 +260,7 @@ impl<T: Endpoint> Directed<T> {
         Ok(selected)
     }
 
-    fn signed(&self, model: &Model<T>, ring: &Ring) -> Attempt<Interval<T>> {
+    fn signed(&self, model: &Model<T>, ring: &Ring, series: Series) -> Attempt<Interval<T>> {
         let magnitude = self.raw.abs();
         let half = self.total.over(2);
         if magnitude.below(&half) {
@@ -250,7 +273,7 @@ impl<T: Endpoint> Directed<T> {
                 self.raw.sub(&self.total)
             });
         }
-        let difference = model.half_difference(ring, &self.total)?;
+        let difference = model.half_difference(ring, &self.total, series)?;
         if difference.negative() {
             Ok(difference.add(&half))
         } else if difference.positive() {
@@ -332,7 +355,9 @@ mod tests {
     }
 
     fn selected(model: &Model<Wide>, rings: &[Ring], anchor: Anchor) -> Interval<Wide> {
-        let (raw, total) = model.anchored_area(rings, anchor).unwrap();
+        let (raw, total) = model
+            .anchored_area(rings, anchor, Series::Interval)
+            .unwrap();
         Directed::new(raw, total).unwrap().selected().unwrap()
     }
 

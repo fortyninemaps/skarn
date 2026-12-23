@@ -69,7 +69,13 @@ impl Models {
                 }
                 problem.evaluate(&self.binary, scale)
             },
-            || problem.evaluate(self.double.get_or_init(|| Model::new(f)), scale),
+            || {
+                problem.double(
+                    &self.binary,
+                    self.double.get_or_init(|| Model::new(f)),
+                    scale,
+                )
+            },
             || problem.evaluate(self.wide.get_or_init(|| Model::new(f)), scale),
             || problem.evaluate(self.extended.get_or_init(|| Model::new(f)), scale),
         )
@@ -87,6 +93,14 @@ pub(crate) trait Problem {
     }
     fn continental(&self, _model: &Model<f64>, _scale: Scale) -> Option<Self::Output> {
         None
+    }
+    fn double(
+        &self,
+        _binary: &Model<f64>,
+        model: &Model<Double>,
+        scale: Scale,
+    ) -> Attempt<Self::Output> {
+        self.evaluate(model, scale)
     }
     fn evaluate<T: Endpoint>(&self, model: &Model<T>, scale: Scale) -> Attempt<Self::Output>;
 }
@@ -200,14 +214,7 @@ impl Shortest {
     }
 
     fn solve_with<T: Endpoint>(&self, model: &Model<T>, series: Series) -> Attempt<Inverse<T>> {
-        let Self { start, end } = *self;
-        if start.same_position(end) {
-            Ok(Inverse::Coincident)
-        } else if model.flattening == 0. {
-            crate::sphere::inverse(start, end, series)
-        } else {
-            self.route(model, series)
-        }
+        Ok(self.route(model, series)?.inverse)
     }
 
     fn directed<T: Endpoint>(

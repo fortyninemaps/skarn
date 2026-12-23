@@ -11,6 +11,13 @@ pub(super) struct Shortest {
     pub end: Point,
 }
 
+pub(super) struct Route<T> {
+    pub inverse: Inverse<T>,
+    // Only the ellipsoidal solver needs reduced latitudes. Keep the
+    // original endpoint order even when solving from the far meridian.
+    pub reduced: Option<[Angle<T>; 2]>,
+}
+
 struct Latitude<T> {
     beta: Angle<T>,
     norm: I<T>,
@@ -304,14 +311,20 @@ impl Shortest {
         Ok(Inverse::Multiple { length })
     }
 
-    // Karney (2024a), Appendix A.1, lists the symmetries that can give
-    // multiple shortest paths. We test for a tie before rounding azimuths.
-    pub(super) fn route<T: Endpoint>(
-        &self,
-        model: &Model<T>,
-        series: Series,
-    ) -> Attempt<Inverse<T>> {
+    pub(super) fn route<T: Endpoint>(&self, model: &Model<T>, series: Series) -> Attempt<Route<T>> {
         let (a, b) = (self.start, self.end);
+        if a.same_position(b) {
+            return Ok(Route {
+                inverse: Inverse::Coincident,
+                reduced: None,
+            });
+        }
+        if model.flattening == 0. {
+            return Ok(Route {
+                inverse: crate::sphere::inverse(a, b, series)?,
+                reduced: None,
+            });
+        }
         let delta = longitude_delta(a.longitude, b.longitude);
         let sign = if delta.high < 0. { -1. } else { 1. };
         let pole = a.latitude.abs() == 90. || b.latitude.abs() == 90.;
@@ -348,7 +361,25 @@ impl Shortest {
             meridian,
             target: target.radians(),
         };
+        let inverse = self.ellipsoidal(&pair, delta, target)?;
+        Ok(Route {
+            inverse,
+            reduced: Some([pair.p.beta, pair.q.beta]),
+        })
+    }
 
+    // Karney (2024a), Appendix A.1, lists the symmetries that can give
+    // multiple shortest paths. Test for a tie before rounding azimuths.
+    fn ellipsoidal<T: Endpoint>(
+        &self,
+        pair: &Pair<T>,
+        delta: Degrees,
+        target: Degrees,
+    ) -> Attempt<Inverse<T>> {
+        let (a, b) = (self.start, self.end);
+        let (model, reflected) = (pair.model, pair.reflected);
+        let sign = if delta.high < 0. { -1. } else { 1. };
+        let pole = a.latitude.abs() == 90. || b.latitude.abs() == 90.;
         // A prolate equator stays shortest all the way to its antipode.
         // At an oblate antipode, use the pole-crossing meridian instead.
         let equatorial = a.latitude == 0. && b.latitude == 0.;
@@ -359,7 +390,7 @@ impl Shortest {
                 .add(&I::from(target.low))
                 .sub(&model.f.times(180.));
             if reflected && model.flattening > 0. && gap.negative() {
-                return self.oblate_tie(&pair);
+                return self.oblate_tie(pair);
             }
             if reflected && model.flattening > 0. && !gap.positive() && !gap.is_zero() {
                 return Err(Failure::Retry("equatorial cut point"));
@@ -374,7 +405,7 @@ impl Shortest {
             });
         }
         if pole || delta.high == 0. || delta.opposite() {
-            if let Some(answer) = self.meridian(&pair, delta)? {
+            if let Some(answer) = self.meridian(pair, delta)? {
                 return Ok(answer);
             }
         }
@@ -383,7 +414,7 @@ impl Shortest {
             let k2 = model.ep2.mul(&pair.p.beta.sin.square());
             let cut = model.f.mul(c).mul(&model.half_turn(&k2)?.i3);
             if pair.target.below(&cut) {
-                return self.oblate_tie(&pair);
+                return self.oblate_tie(pair);
             }
             if !cut.below(&pair.target) {
                 return Err(Failure::Retry("oblate cut point"));

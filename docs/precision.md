@@ -308,8 +308,9 @@ upper bound on $|k^2|$ lies below $1/128$. At higher precision,
 retaining more terms reduces the approximation error as rounding
 errors decrease.
 
-For point and length measurements, the first two precisions can
-evaluate the [power moments](math.md#compensated-power-moments) with a
+For point and length measurements and the inverse problem on area edges,
+the first two precisions can evaluate the
+[power moments](math.md#compensated-power-moments) with a
 compensated centre and an error radius. The radius includes uncertainty
 in the inputs, the cached coefficients and the arithmetic. The same
 bound on omitted terms applies to both methods. A failed range check
@@ -320,13 +321,14 @@ of a quarter turn. The remaining angle determines the number of terms
 needed for sine and cosine. A shorter series requires a bound on the
 whole interval of possible angles, even when the midpoint rounds to zero.
 
-For point and length measurements, the first two precisions can use
-a [compensated centre and error radius](math.md#general-point-and-length-measurements)
+For point, length and area measurements, the first two precisions can use
+a [compensated centre and error radius](math.md#compensated-angle-evaluation)
 for the reduced angle. A proposed arctangent is checked by rotating
 back and bounding the residual. If the check fails, the interval series
 evaluates the same input at the same precision. General calculations
-that construct geometry retain the interval series to keep the rounding
-of sampled coordinates stable.
+for geometric constructions and orientation retain the interval series.
+The [area correction](math.md#bounded-edge-integration) uses the full
+reduced-latitude intervals and retains the same truncation bound.
 
 For [short arcs](algorithms.md#short-arcs-and-path-lengths) on a
 nonspherical surface, the integral solver uses a weighted sum of
@@ -409,6 +411,12 @@ The grid spacing is constant. Binary64 spacing decreases towards zero
 until the smallest normal number. A tiny difference can therefore
 remain distinct from zero in binary64 but fall below a single step
 on the finest fixed-point grid.
+
+If both compensated passes leave a [directed area](../src/area.rs)
+unresolved, Skarn repeats the measurement with interval series in
+binary64 and then double-double before switching to fixed point.
+Each attempt checks the complete boundary sum, the selected side
+and the requested error limit.
 
 Iteration counts and working precision are bounded. An unresolved
 check after the last available retry gives an

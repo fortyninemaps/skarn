@@ -17,8 +17,8 @@ pub(crate) use interval::{Endpoint, Fixed, Interval, Sum};
 pub(crate) use rotation::direction;
 
 // A different valid coordinate rounding can change the shape of a buffer.
-// Keep interval series for geometric constructions. Point and length measurements
-// can first try a compensated centre with a bounded radius.
+// Keep interval series for geometric constructions and predicates.
+// Measurements can first try a compensated centre with a bounded radius.
 #[derive(Clone, Copy)]
 pub(crate) enum Series {
     Interval,

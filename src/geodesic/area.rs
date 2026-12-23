@@ -4,7 +4,7 @@
 //! Skarn's power moments and remainder bounds. Areas are in units of a².
 use super::{Azimuth, Inverse, Model, ShortArea, Shortest};
 use crate::numeric::{
-    Attempt, Degrees, Endpoint, Failure, Interval as I, Sum, atan2, longitude_delta,
+    Attempt, Degrees, Endpoint, Failure, Interval as I, Series, Sum, longitude_delta,
 };
 use crate::{Error, Point, Ring};
 use std::collections::BTreeMap;
@@ -141,7 +141,8 @@ fn canonical_arc(mut a: Point, mut b: Point, delta: Degrees) -> (Point, Point, D
 /// by whole surfaces, including at pole crossings.
 struct Integral<'a, T> {
     model: &'a Model<T>,
-    series: &'a Authalic<T>,
+    authalic: &'a Authalic<T>,
+    series: Series,
 }
 
 impl<T: Endpoint> Model<T> {
@@ -155,10 +156,16 @@ impl<T: Endpoint> Model<T> {
 
     /// Recompute the selected area minus half a surface. Remove the
     /// common winding term before adding the small edge contributions.
-    pub(crate) fn half_difference(&self, ring: &Ring, total: &I<T>) -> Attempt<I<T>> {
+    pub(crate) fn half_difference(
+        &self,
+        ring: &Ring,
+        total: &I<T>,
+        series: Series,
+    ) -> Attempt<I<T>> {
         let integral = Integral {
             model: self,
-            series: self.authalic(),
+            authalic: self.authalic(),
+            series,
         };
         let mut turns = 0_i64;
         let mut jumps = Sum::<T>::new();
@@ -213,7 +220,12 @@ impl<T: Endpoint> Model<T> {
         Ok(difference)
     }
 
-    pub(crate) fn anchored_area(&self, rings: &[Ring], anchor: Anchor) -> Attempt<(I<T>, I<T>)> {
+    pub(crate) fn anchored_area(
+        &self,
+        rings: &[Ring],
+        anchor: Anchor,
+        series: Series,
+    ) -> Attempt<(I<T>, I<T>)> {
         // Unshifted short edges can be much larger than their sum. Keep
         // the low parts of their centres through accumulation. Fixed-point
         // retries must remove the short rule's geometric remainder.
@@ -225,18 +237,19 @@ impl<T: Endpoint> Model<T> {
         if use_short && T::BITS == 53 {
             return Err(Failure::Retry("unshifted short edge accumulation"));
         }
-        let series = self.authalic();
+        let authalic = self.authalic();
         let short = if use_short {
-            series
+            authalic
                 .short
                 .get_or_init(|| ShortArea::new(self.flattening).map(Box::new))
                 .as_deref()
         } else {
             None
         };
-        let total = series.surface();
+        let total = authalic.surface();
         let integral = Integral {
             model: self,
+            authalic,
             series,
         };
         let mut raw = integral.sum(rings, anchor, &total, short)?;
@@ -306,8 +319,8 @@ impl<T: Endpoint> Integral<'_, T> {
         if delta.high == 0. {
             return Ok(I::from(0.));
         }
-        let route = Shortest { start, end }.solve(self.model)?;
-        let (initial, terminal) = match route {
+        let route = Shortest { start, end }.route(self.model, self.series)?;
+        let (initial, terminal) = match route.inverse {
             Inverse::Coincident => return Err(Failure::Error(Error::CoincidentEndpoints)),
             Inverse::Multiple { .. } => return Err(Failure::Error(Error::AmbiguousSegment)),
             Inverse::Unique {
@@ -315,7 +328,7 @@ impl<T: Endpoint> Integral<'_, T> {
             } => (initial, terminal),
         };
         if let Some(pole) = pole(start, end, delta) {
-            return Ok(self.series.h1.mul(&delta.radians()).times(-pole));
+            return Ok(self.authalic.h1.mul(&delta.radians()).times(-pole));
         }
         if start.latitude == 0. && end.latitude == 0. {
             return Ok(I::from(0.));
@@ -341,16 +354,15 @@ impl<T: Endpoint> Integral<'_, T> {
         let north_sum = north.add(&end_north);
         let half = if east_sum.below(&north_sum.abs()) {
             let s = if north_sum.negative() { -1. } else { 1. };
-            atan2(&east.abs().sub(&end_east.abs()).times(s), &north_sum.abs())?
+            self.series
+                .atan2(&east.abs().sub(&end_east.abs()).times(s), &north_sum.abs())?
         } else {
-            atan2(&end_north.sub(&north), &east_sum)?
+            self.series.atan2(&end_north.sub(&north), &east_sum)?
         };
-        let angle = half.times(2. * sign).mul(&self.series.h1);
-        if self.model.flattening == 0. {
+        let angle = half.times(2. * sign).mul(&self.authalic.h1);
+        let Some([p, q]) = route.reduced else {
             return Ok(angle);
-        }
-        let (p, _) = self.model.reduced_latitude(start.latitude)?;
-        let (q, _) = self.model.reduced_latitude(end.latitude)?;
+        };
         // The common scale of the tangent components is sin(sigma12).
         let norm = east.square().add(&north.square()).sqrt()?;
         let spin = p.cos.mul(&east).div(&norm)?;
@@ -368,7 +380,7 @@ impl<T: Endpoint> Integral<'_, T> {
         let (mut left, mut right) = (dz1, dz2);
         let mut moment = I::from(0.);
         let mut correction = Sum::new();
-        for (j, c) in self.series.correction.iter().enumerate() {
+        for (j, c) in self.authalic.correction.iter().enumerate() {
             moment = moment
                 .mul(&amplitude2)
                 .times((2 * j) as f64)
@@ -379,7 +391,7 @@ impl<T: Endpoint> Integral<'_, T> {
             right = right.mul(&x2);
         }
         // A shortest auxiliary arc has span at most pi.
-        let remainder = I::pi().mul(&self.series.tail).mul(&max_z);
+        let remainder = I::pi().mul(&self.authalic.tail).mul(&max_z);
         Ok(angle.add(&spin.mul(&correction.finish().widen(&remainder))))
     }
 }
@@ -389,6 +401,47 @@ mod tests {
     use super::*;
     use crate::geodesic::local::area::Rule;
     use crate::numeric::{Double, Fixed};
+
+    #[test]
+    fn compensated_edges_enclose_the_fixed_point_integral() {
+        fn edge<T: Endpoint>(f: f64, series: Series, a: Point, b: Point) -> I<T> {
+            let model = Model::new(f);
+            Integral {
+                model: &model,
+                authalic: model.authalic(),
+                series,
+            }
+            .edge(a, b, longitude_delta(a.longitude, b.longitude))
+            .unwrap()
+        }
+
+        // Exercise both half-angle denominators, the far meridian
+        // reflection, a short high-latitude edge and a pole crossing.
+        for f in [-0.02, 0., 1. / 298.257_223_563, 0.02] {
+            for (x, y, u, v) in [
+                (10., 21., 45., 23.),
+                (10., 21., 10.01, 53.),
+                (10., -30., 165., 47.),
+                (179.9999, 85., -179.9999, 85.00001),
+                (0., 65., -180., 73.),
+            ] {
+                let a = Point::new(x, y).unwrap();
+                let b = Point::new(u, v).unwrap();
+                let reference = edge::<Fixed<256>>(f, Series::Interval, a, b);
+                let binary = edge::<f64>(f, Series::Compensated, a, b);
+                assert!(binary.extend().encloses(&reference), "{f} {a:?} {b:?}");
+
+                // Convert the residual separately to retain the low limb.
+                let high = reference.midpoint();
+                let low = reference.sub(&I::from(high)).binary64();
+                let double = edge::<Double>(f, Series::Compensated, a, b);
+                assert!(
+                    double.encloses(&I::from(high).add(&low.extend())),
+                    "{f} {a:?} {b:?}"
+                );
+            }
+        }
+    }
 
     #[test]
     fn short_edge_limits_apply_to_both_endpoints_and_both_differences() {
@@ -458,7 +511,8 @@ mod tests {
             let model = Model::<Fixed<256>>::new(f);
             let general = Integral {
                 model: &model,
-                series: model.authalic(),
+                authalic: model.authalic(),
+                series: Series::Interval,
             };
             let short = ShortArea::new(f).unwrap();
             for (low, lon, lat) in [

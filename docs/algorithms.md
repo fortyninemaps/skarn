@@ -541,6 +541,12 @@ uses a series of odd powers of $z$ along the auxiliary arc. This avoids
 dividing by a quantity that vanishes at a pole. A meridian contributes
 only when longitude jumps at a pole.
 
+For area measurements, the inverse solver and the bearing change can
+use [compensated series](math.md#compensated-angle-evaluation) with
+explicit error bounds. The correction reuses the sine and cosine
+intervals of both reduced latitudes from the inverse solution.
+Orientation retains interval series for the general integral.
+
 Several alternatives save work or reduce cancellation.
 
 - On a sphere, Skarn can join the edges to a common point to make a fan

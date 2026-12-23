@@ -54,6 +54,117 @@ fn continental_quadrilateral_keeps_its_area_without_tangent_solves() {
 }
 
 #[test]
+fn general_edges_meet_each_area_limit_after_rotation_and_reversal() {
+    // Independent 256-bit quadrature on WGS84. The 2 m ring crosses
+    // the date line at 85° N. The final ring approaches an antipode.
+    let s = Spheroid::wgs84();
+    let relative = s
+        .measurements()
+        .with_area_error(AreaError::Relative(1e-6))
+        .unwrap();
+    let absolute = s
+        .measurements()
+        .with_area_error(AreaError::Absolute(AreaUnits::new(0.1).unwrap()))
+        .unwrap();
+    for (mut vertices, expected) in [
+        (
+            [
+                (152.0770676152224, -29.126029994110233),
+                (145.2255446642741, -32.917804129857245),
+                (149.79233184653293, -38.85954920863031),
+                (156.90334610616299, -34.80474372679955),
+            ],
+            605_751_780_875.395_1,
+        ),
+        (
+            [
+                (-179.99999039869667, 85.00000878921618),
+                (179.9998891601786, 85.00000170844291),
+                (179.99997039876538, 84.99999121078324),
+                (-179.99990916024734, 84.99999829154169),
+            ],
+            2.000_000_000_779_66,
+        ),
+        (
+            [
+                (59.999996666666675, -26.66666666666667),
+                (119.99999333333335, -26.66666666666667),
+                (179.99999, 1e-5),
+                (0., 0.),
+            ],
+            170_042_692_654_309.34,
+        ),
+    ] {
+        for _ in 0..vertices.len() {
+            let r = ring(&vertices);
+            close(s.area(&r).unwrap(), expected);
+            for (boundary, area) in [(&r, expected), (&r.reversed(), -expected)] {
+                close(s.signed_area(boundary).unwrap(), area);
+                assert!((relative.signed_area(boundary).unwrap() - area).abs() <= 1e-6 * expected);
+                assert!((absolute.signed_area(boundary).unwrap() - area).abs() <= 0.1);
+            }
+            vertices.rotate_left(1);
+        }
+    }
+}
+
+#[test]
+fn prolate_area_resolves_a_gap_smaller_than_the_fixed_point_grid() {
+    let s = support::spheroid(6_378_137., -0.02);
+    // Only the low part of the longitude difference distinguishes
+    // the first edge from a pole crossing. The areas round identically.
+    let triangle = |x| ring(&[(x, 0.), (-180., 45.), (-90., 40.)]);
+    let expected = s.signed_area(&triangle(0.)).unwrap();
+    let r = triangle(1e-99);
+    close(s.signed_area(&r).unwrap(), expected);
+    close(s.signed_area(&r.reversed()).unwrap(), -expected);
+    close(s.area(&r).unwrap(), expected);
+}
+
+#[test]
+fn prolate_area_can_need_the_binary64_interval_root() {
+    // Double-double fails to enclose this root with either series.
+    let s = support::spheroid(6_378_137., -0.02);
+    let triangle = |x| ring(&[(x, 60.), (-180., 62.), (-90., 40.)]);
+    let r = triangle(1e-145);
+    let expected = s.signed_area(&triangle(0.)).unwrap();
+    let relative = s
+        .measurements()
+        .with_area_error(AreaError::Relative(1e-6))
+        .unwrap();
+    assert!((relative.signed_area(&r).unwrap() - expected).abs() <= 1e-6 * expected);
+    let absolute = s
+        .measurements()
+        .with_area_error(AreaError::Absolute(AreaUnits::new(1000.).unwrap()))
+        .unwrap();
+    assert!((absolute.signed_area(&r).unwrap() - expected).abs() <= 1000.);
+    // The selected area still requires a tight bound on the excluded side.
+    assert!(matches!(
+        absolute.area(&r),
+        Err(Error::InsufficientPrecision { .. })
+    ));
+    assert!(matches!(
+        s.signed_area(&r),
+        Err(Error::InsufficientPrecision { .. })
+    ));
+}
+
+#[test]
+fn a_thin_equatorial_strip_survives_cancellation_before_fixed_point() {
+    let s = Spheroid::wgs84();
+    let (south, north) = (1e-100, 1.0000000000000122e-100);
+    let r = ring(&[(0., south), (45., south), (45., north), (0., north)]);
+    // Linearising the geodesics at the equator gives
+    // 2 a² (1-f)³ tan(π / (8 (1-f))) Δφ, with Δφ in radians.
+    // The relative correction is quadratic in the endpoint latitudes.
+    let expected = 7.120_118_758_515_479e-103;
+    close(s.signed_area(&r).unwrap(), expected);
+    close(s.signed_area(&r.reversed()).unwrap(), -expected);
+    close(s.area(&r).unwrap(), expected);
+    close(s.area(&r.reversed()).unwrap(), s.surface_area().unwrap());
+}
+
+#[test]
 fn nearly_parallel_headings_preserve_small_signed_areas() {
     // Independent quadrature on four geodesic edges about (−123°, 49°).
     let s = Spheroid::wgs84();
