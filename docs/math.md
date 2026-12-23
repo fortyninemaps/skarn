@@ -2729,6 +2729,35 @@ giving $|dR/dg| < .532$. Finally $dg/dt = B \sin t/2$, so
 Add this bound to arithmetic and series errors. If a denominator or
 other condition cannot be established, use the general integral.
 
+### Area precision and retries
+
+The [initial precision](../src/area.rs) is a cost estimate. For a
+relative limit $r$, treat $r \le 16\varepsilon$ as strict. For an
+absolute limit $b$ and radius $a=m2^e$, compare the scaled allowance
+$b2^{-2e}$ with $16\varepsilon m^2$. This avoids overflow in $a^2$.
+
+Start in double-double precision for a strict request on a nonspherical
+body if any edge has unequal latitudes in the same open hemisphere,
+neither endpoint is a pole and the meridians are neither equal nor
+opposite. For an absolute limit, retain binary64 first if every ring
+admits the [centred formula](#small-rings-in-geodetic-coordinates).
+All other cases start in binary64. An inconclusive first pass tries
+the other floating-point precision before the interval series retries.
+
+For a short edge with centre $h+l$ and error radius $d$, form the
+binary64 enclosure as $[h,h]+([l,l]+[-d,d])$ with outward rounding.
+Accumulate all boundaries before [selecting the area](#selecting-the-area).
+Test the selected or signed interval after scaling and output rounding.
+A relative bound on the raw sum alone cannot account for cancellation
+with a whole surface or for an absolute limit.
+
+An inconclusive centred sum in double-double precision can use the
+per-edge formulas. If the mixed sum remains inconclusive, recompute
+the boundary with the general integral at the same precision. Fixed-point
+passes omit both short formulas to remove the geometric remainder.
+Orientation retains the separate $12\varepsilon$ relative screen for
+short sums and the double-double accumulation of uncentred short edges.
+
 ### Selecting the area
 
 Sum all directed contributions first, including the boundaries of

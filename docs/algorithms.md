@@ -566,6 +566,19 @@ Several alternatives save work or reduce cancellation.
   remaining change. Wide bounds can trigger a return to the general
   formula.
 
+### Choosing the first precision
+
+At the default relative limit, a ring with oblique edges on one side
+of the equator often needs double-double arithmetic. Large edge
+contributions can nearly cancel. Starting at double-double precision
+avoids repeating the same inverse solutions. Spherical fans and rings
+made of meridians and repeated parallel wedges start in binary64.
+
+The [precision order](math.md#area-precision-and-retries) depends on
+the requested limit and the edge geometry. Both floating-point
+precisions remain available. Every candidate must pass the same checks
+on the final rounded result.
+
 ### Choosing the result
 
 The [area calculation](../src/area.rs) adds all directed contributions,

@@ -49,7 +49,11 @@ impl Sphere {
         Budget::Extended.run(
             "spherical walk",
             || walk.evaluate::<f64>(),
-            || walk.evaluate::<Double>(),
+            || {
+                #[cfg(feature = "bench-counters")]
+                crate::bench_counters::retry::<Double>();
+                walk.evaluate::<Double>()
+            },
             || walk.evaluate::<Fixed<128>>(),
             || walk.evaluate::<Fixed<256>>(),
         )

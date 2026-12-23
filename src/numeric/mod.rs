@@ -88,27 +88,25 @@ impl Budget {
     pub(crate) fn run<R>(
         self,
         operation: &'static str,
-        binary: impl FnOnce() -> Attempt<R>,
-        double: impl FnOnce() -> Attempt<R>,
+        first: impl FnOnce() -> Attempt<R>,
+        second: impl FnOnce() -> Attempt<R>,
         wide: impl FnOnce() -> Attempt<R>,
         extended: impl FnOnce() -> Attempt<R>,
     ) -> Result<R, Error> {
         #[cfg(feature = "bench-counters")]
-        crate::bench_counters::attempt::<f64>();
-        let mut result = binary();
+        crate::bench_counters::start();
+        let mut result = first();
         if self > Self::Binary64 && matches!(result, Err(Failure::Retry(_))) {
-            #[cfg(feature = "bench-counters")]
-            crate::bench_counters::attempt::<Double>();
-            result = double();
+            result = second();
         }
         if self > Self::Binary64 && matches!(result, Err(Failure::Retry(_))) {
             #[cfg(feature = "bench-counters")]
-            crate::bench_counters::attempt::<Fixed<128>>();
+            crate::bench_counters::retry::<Fixed<128>>();
             result = wide();
         }
         if self > Self::Wide && matches!(result, Err(Failure::Retry(_))) {
             #[cfg(feature = "bench-counters")]
-            crate::bench_counters::attempt::<Fixed<256>>();
+            crate::bench_counters::retry::<Fixed<256>>();
             result = extended();
         }
         result.map_err(|failure| match failure {
@@ -159,6 +157,18 @@ impl Scale {
     // centre. The complete scaled interval still has to pass the limit.
     pub(crate) fn allows_binary64_centre(self, limit: LinearUnits) -> bool {
         self.linear_limit(limit) >= self.mantissa * 1e-11
+    }
+
+    // Dispatch only. Scaling by powers of two avoids forming a².
+    pub(crate) fn strict_area(self, limit: AreaError) -> bool {
+        let threshold = crate::DEFAULT_RELATIVE_AREA_ERROR;
+        match limit {
+            AreaError::Relative(fraction) => fraction <= threshold,
+            AreaError::Absolute(cap) => {
+                scaled_limit(cap.get(), 2 * self.exponent)
+                    <= threshold * self.mantissa * self.mantissa
+            }
+        }
     }
 
     // Dispatch only. Acceptance uses the rounded result in measure().
@@ -409,6 +419,29 @@ impl Scale {
 #[cfg(test)]
 mod tests {
     use super::scaled_limit;
+
+    #[test]
+    fn area_dispatch_scales_the_absolute_threshold_without_squaring_the_radius() {
+        use super::Scale;
+        use crate::{AreaError, AreaUnits, DEFAULT_RELATIVE_AREA_ERROR};
+
+        let absolute = |cap| AreaError::Absolute(AreaUnits::new(cap).unwrap());
+        for n in [-500, 0, 525] {
+            let scale = Scale::new(2_f64.powi(n));
+            let cap = libm::scalbn(DEFAULT_RELATIVE_AREA_ERROR, 2 * n);
+            let relative = DEFAULT_RELATIVE_AREA_ERROR;
+            for (offset, strict) in [(-1, true), (0, true), (1, false)] {
+                let adjacent = |x: f64| f64::from_bits(x.to_bits().wrapping_add_signed(offset));
+                assert_eq!(scale.strict_area(absolute(adjacent(cap))), strict);
+                assert_eq!(
+                    scale.strict_area(AreaError::Relative(adjacent(relative))),
+                    strict
+                );
+            }
+        }
+        assert!(Scale::new(f64::MAX).strict_area(absolute(f64::MAX)));
+        assert!(!Scale::new(f64::MIN_POSITIVE).strict_area(absolute(f64::from_bits(1))));
+    }
 
     #[test]
     fn absolute_allowance_rounds_down_even_across_the_normal_boundary() {

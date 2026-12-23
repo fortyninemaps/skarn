@@ -6,29 +6,36 @@ thread_local! {
     static CHORD: Cell<u64> = const { Cell::new(0) };
     static VECTOR: Cell<u64> = const { Cell::new(0) };
     static LOCAL: Cell<u64> = const { Cell::new(0) };
-    static COUNTS: Cell<[u64; 4]> = const { Cell::new([0; 4]) };
+    static COUNTS: Cell<[u64; 5]> = const { Cell::new([0; 5]) };
 }
 
-pub(crate) fn attempt<T: crate::numeric::Endpoint>() {
-    let i = match T::BITS {
-        53 => 0,
-        100 => 1,
-        128 => 2,
-        256 => 3,
-        _ => unreachable!(),
-    };
+pub(crate) fn start() {
     let mut counts = COUNTS.get();
-    counts[i] += 1;
+    counts[0] += 1;
+    COUNTS.set(counts);
+}
+
+pub(crate) fn retry<T: crate::numeric::Endpoint>() {
+    let mut counts = COUNTS.get();
+    // The first retry always uses the other floating-point precision.
+    match T::BITS {
+        53 => counts[4] += 1,
+        100 => {
+            counts[1] += 1;
+            counts[4] += 1;
+        }
+        128 => counts[2] += 1,
+        256 => counts[3] += 1,
+        _ => unreachable!(),
+    }
     COUNTS.set(counts);
 }
 
 /// Total solves, retries at double-double, 128 and 256 bits, then solves
-/// that needed at least one retry. The first pass includes local solves
-/// with a binary64 or compensated centre and binary64 radius.
+/// that needed at least one retry. A double-double first pass counts
+/// as one solve. Its binary64 fallback counts only in the final column.
 pub fn take() -> [u64; 5] {
-    // Every retry sequence starts with exactly one double-double attempt.
-    let [solves, double, wide, extended] = COUNTS.replace([0; 4]);
-    [solves, double, wide, extended, double]
+    COUNTS.replace([0; 5])
 }
 
 pub(crate) fn local() {

@@ -1,6 +1,6 @@
 //! Decide the side before rounding a directed sum. An inconclusive sign
 //! requires a replay of all boundaries, including holes.
-use crate::geodesic::{Anchor, Model, Problem, ShortArea};
+use crate::geodesic::{Anchor, FirstPrecision, Model, Problem, ShortArea};
 use crate::numeric::{
     Angle, Attempt, Double, Endpoint, Failure, Interval, Scale, Series, Sum, longitude_delta,
 };
@@ -27,15 +27,48 @@ impl Problem for Area<'_> {
     const NAME: &'static str = "directed area";
     type Output = f64;
 
+    fn first(&self, flattening: f64, scale: Scale) -> FirstPrecision {
+        let (rings, limit) = self.inputs();
+        if flattening == 0. || !scale.strict_area(limit) {
+            return FirstPrecision::Binary64;
+        }
+        // Centring can put the entire sum well inside an absolute cap,
+        // even when the cap is small compared with the squared radius.
+        if matches!(limit, AreaError::Absolute(_))
+            && rings.iter().all(|r| chart_origin(r).is_some())
+        {
+            return FirstPrecision::Binary64;
+        }
+        // Oblique edges within one open hemisphere often give large
+        // cancelling terms. Leave meridians, repeated parallel wedges
+        // and equator crossings eligible for the cheaper first pass.
+        if rings.iter().flat_map(Ring::pairs).any(|(a, b)| {
+            let same_side =
+                (a.latitude > 0. && b.latitude > 0.) || (a.latitude < 0. && b.latitude < 0.);
+            same_side
+                && a.latitude != b.latitude
+                && a.longitude != b.longitude
+                && a.latitude.abs() != 90.
+                && b.latitude.abs() != 90.
+                && !longitude_delta(a.longitude, b.longitude).opposite()
+        }) {
+            FirstPrecision::Double
+        } else {
+            FirstPrecision::Binary64
+        }
+    }
+
     fn evaluate<T: Endpoint>(&self, model: &Model<T>, scale: Scale) -> Attempt<f64> {
         self.measure(model, scale, Series::Compensated)
     }
 
-    fn double(&self, binary: &Model<f64>, model: &Model<Double>, scale: Scale) -> Attempt<f64> {
-        match self.evaluate(model, scale) {
-            Err(Failure::Retry(_)) => {}
-            result => return result,
-        }
+    fn recover(
+        &self,
+        binary: &Model<f64>,
+        model: &Model<Double>,
+        scale: Scale,
+        _: &'static str,
+    ) -> Attempt<f64> {
         // Interval series can enclose a longitude root or a cancelling
         // sum more tightly. Try both floating-point precisions before
         // the fixed-point grid loses a tiny longitude or latitude gap.
@@ -47,17 +80,22 @@ impl Problem for Area<'_> {
 }
 
 impl Area<'_> {
-    fn measure<T: Endpoint>(&self, model: &Model<T>, scale: Scale, series: Series) -> Attempt<f64> {
+    fn inputs(&self) -> (&[Ring], AreaError) {
         match self {
-            Area::Signed(ring, limit) => {
-                let area = Directed::integrate(model, std::slice::from_ref(ring), series)?;
-                scale.area(&area.signed(model, ring, series)?, &area.total, *limit)
-            }
-            Area::Selected(rings, limit) => {
-                let area = Directed::integrate(model, rings, series)?;
-                scale.area(&area.selected()?, &area.total, *limit)
-            }
+            Area::Signed(ring, limit) => (std::slice::from_ref(ring), *limit),
+            Area::Selected(rings, limit) => (rings, *limit),
         }
+    }
+
+    fn measure<T: Endpoint>(&self, model: &Model<T>, scale: Scale, series: Series) -> Attempt<f64> {
+        let (rings, limit) = self.inputs();
+        Directed::integrate(model, rings, Integration::Measure(series), |area| {
+            let value = match self {
+                Area::Signed(ring, _) => area.signed(model, ring, series)?,
+                Area::Selected(..) => area.selected()?,
+            };
+            scale.area(&value, &area.total, limit)
+        })
     }
 }
 
@@ -69,7 +107,12 @@ impl Problem for RingOrientation<'_> {
 
     fn evaluate<T: Endpoint>(&self, model: &Model<T>, _: Scale) -> Attempt<Orientation> {
         // Orientation is a geometric predicate, independent of measurement shortcuts.
-        let area = Directed::integrate(model, std::slice::from_ref(self.0), Series::Interval)?;
+        let area = Directed::integrate(
+            model,
+            std::slice::from_ref(self.0),
+            Integration::Orientation,
+            Ok,
+        )?;
         let half = area.total.over(2);
         let difference = area.raw.abs().sub(&half);
         let gap = difference.abs();
@@ -187,6 +230,12 @@ fn short_area<T: Endpoint>(model: &Model<T>, rings: &[Ring]) -> Option<Interval<
     Some(sum.finish())
 }
 
+#[derive(Clone, Copy)]
+enum Integration {
+    Measure(Series),
+    Orientation,
+}
+
 /// A complete boundary sum known to lie strictly inside (-S, 0) or (0, S).
 /// Only after establishing this invariant may we choose a complement.
 struct Directed<T> {
@@ -195,15 +244,37 @@ struct Directed<T> {
 }
 
 impl<T: Endpoint> Directed<T> {
-    fn integrate(model: &Model<T>, rings: &[Ring], series: Series) -> Attempt<Self> {
+    fn integrate<R>(
+        model: &Model<T>,
+        rings: &[Ring],
+        purpose: Integration,
+        finish: impl Fn(Self) -> Attempt<R>,
+    ) -> Attempt<R> {
         debug_assert!(!rings.is_empty());
+        let series = match purpose {
+            Integration::Measure(series) => series,
+            Integration::Orientation => Series::Interval,
+        };
+        // Test a complete short sum through the same side selection and
+        // output rounding as the general integral. In double-double,
+        // remove the short rule's geometric remainder before widening.
+        let short = |raw: Interval<T>, total| {
+            if matches!(purpose, Integration::Orientation) {
+                // Keep the predicate independent of measurement tolerances.
+                if raw.accepts(raw.midpoint(), 0., 12. * f64::EPSILON) {
+                    return Some(Self::new(raw, total).and_then(&finish));
+                }
+                return (T::BITS == 53).then_some(Err(Failure::Retry("short boundary accuracy")));
+            }
+            match Self::new(raw, total).and_then(&finish) {
+                Err(Failure::Retry(_)) if T::BITS == 100 => None,
+                result => Some(result),
+            }
+        };
         if T::BITS <= 100 {
             if let Some(raw) = short_area(model, rings) {
-                if ShortArea::accepts(&raw) {
-                    return Self::new(raw, model.surface());
-                }
-                if T::BITS == 53 {
-                    return Err(Failure::Retry("short boundary accuracy"));
+                if let Some(result) = short(raw, model.surface()) {
+                    return result;
                 }
             }
         }
@@ -217,7 +288,7 @@ impl<T: Endpoint> Directed<T> {
                 // the sign. Use the same pole convention as on spheroids
                 // so cycling or reversing the vertices cannot move it.
                 if raw.abs().below(&half) || half.below(&raw.abs()) {
-                    return Self::new(raw, total);
+                    return Self::new(raw, total).and_then(finish);
                 }
             }
         }
@@ -226,8 +297,19 @@ impl<T: Endpoint> Directed<T> {
         } else {
             Anchor::North
         };
-        let (raw, total) = model.anchored_area(rings, anchor, series)?;
-        Self::new(raw, total)
+        if T::BITS <= 100 && model.flattening != 0. && ShortArea::applies(rings) {
+            if T::BITS == 53 && matches!(purpose, Integration::Orientation) {
+                return Err(Failure::Retry("unshifted short edge accumulation"));
+            }
+            if let Some(rule) = model.short_edges() {
+                let (raw, total) = model.anchored_area(rings, anchor, series, Some(rule))?;
+                if let Some(result) = short(raw, total) {
+                    return result;
+                }
+            }
+        }
+        let (raw, total) = model.anchored_area(rings, anchor, series, None)?;
+        Self::new(raw, total).and_then(finish)
     }
 
     fn new(mut raw: Interval<T>, total: Interval<T>) -> Attempt<Self> {
@@ -313,6 +395,40 @@ mod tests {
     include!("../tests/support/polar.rs");
 
     #[test]
+    fn first_precision_depends_on_the_chart_and_edge_geometry() {
+        use FirstPrecision::{Binary64, Double};
+        let triangle =
+            |a, b, c| Ring::new([a, b, c].map(|(x, y)| crate::Point::new(x, y).unwrap())).unwrap();
+        let first = |ring: &Ring, limit| Area::Signed(ring, limit).first(0.02, Scale::new(1.));
+        let strict = AreaError::default();
+        let oblique = triangle((0., 10.), (45., 20.), (5., 60.));
+        assert_eq!(first(&oblique, strict), Double);
+        assert_eq!(first(&oblique.reversed(), strict), Double);
+        assert_eq!(
+            Area::Signed(&oblique, strict).first(0., Scale::new(1.)),
+            Binary64
+        );
+        for r in [
+            triangle((0., 10.), (90., 10.), (0., 90.)),
+            triangle((0., 80.), (120., 80.), (-120., 80.)),
+            triangle((0., 0.), (120., -1e-10), (-120., 0.)),
+            triangle((0., 20.), (180., 30.), (90., -10.)),
+        ] {
+            assert_eq!(first(&r, strict), Binary64);
+        }
+
+        let cap = AreaError::Absolute(crate::AreaUnits::new(f64::EPSILON).unwrap());
+        let span = ShortArea::DIRECT_SPAN;
+        let small = |dx| triangle((0., 10.), (dx, 10.0001), (0., 10.0002));
+        assert_eq!(first(&small(span), cap), Binary64);
+        assert_eq!(
+            first(&small(f64::from_bits(span.to_bits() + 1)), cap),
+            Double
+        );
+        assert_eq!(first(&small(span), strict), Double);
+    }
+
+    #[test]
     fn insufficient_precision_retries_the_whole_band() {
         let s = Spheroid::wgs84();
         let [_, _, outer, _, inner, _] = caps();
@@ -356,7 +472,7 @@ mod tests {
 
     fn selected(model: &Model<Wide>, rings: &[Ring], anchor: Anchor) -> Interval<Wide> {
         let (raw, total) = model
-            .anchored_area(rings, anchor, Series::Interval)
+            .anchored_area(rings, anchor, Series::Interval, None)
             .unwrap();
         Directed::new(raw, total).unwrap().selected().unwrap()
     }

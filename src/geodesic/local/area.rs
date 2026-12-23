@@ -3,7 +3,8 @@
 mod regional;
 
 use super::{Ball, Degrees, Model, ONE, Point, Rotation, exact, radians, rotation};
-use crate::numeric::{Endpoint, Interval};
+use crate::Ring;
+use crate::numeric::{Endpoint, Interval, longitude_delta};
 use regional::Regional;
 use std::sync::LazyLock;
 
@@ -25,10 +26,11 @@ impl ShortArea {
     const REGIONAL_SPAN: f64 = 4.;
     pub(crate) const MAX_LATITUDE: f64 = 60.;
 
-    // Both the centred and the mixed sum need room for scaling and
-    // rounding within the final 16-epsilon target.
-    pub(crate) fn accepts<T: Endpoint>(sum: &Interval<T>) -> bool {
-        sum.accepts(sum.midpoint(), 0., 12. * f64::EPSILON)
+    pub(crate) fn applies(rings: &[Ring]) -> bool {
+        rings
+            .iter()
+            .flat_map(Ring::pairs)
+            .any(|(a, b)| Self::rule(a, b, longitude_delta(a.longitude, b.longitude)).is_some())
     }
 
     pub(in crate::geodesic) fn new(flattening: f64) -> Option<Self> {
@@ -80,7 +82,7 @@ impl ShortArea {
             Rule::Direct => self.direct(a, b, l),
             Rule::Regional => self.regional.edge(a, b, l),
         }?
-        .interval()
+        .tight_interval()
     }
 
     fn direct(&self, a: Point, b: Point, l: Ball) -> Option<Ball> {

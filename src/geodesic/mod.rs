@@ -23,6 +23,12 @@ pub(crate) use local::area::ShortArea;
 pub(crate) use series::Model;
 use std::sync::OnceLock;
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum FirstPrecision {
+    Binary64,
+    Double,
+}
+
 pub(super) struct Models {
     binary: Model<f64>,
     polynomial: polynomial::Polynomial,
@@ -53,9 +59,18 @@ impl Models {
         limit: Budget,
     ) -> Result<P::Output, Error> {
         let f = self.flattening();
+        let first = if limit == Budget::Binary64 {
+            FirstPrecision::Binary64
+        } else {
+            problem.first(f, scale)
+        };
+        let double = || self.double.get_or_init(|| Model::new(f));
         limit.run(
             P::NAME,
             || {
+                if first == FirstPrecision::Double {
+                    return problem.evaluate(double(), scale);
+                }
                 if let Some(value) = problem.estimate(self, scale) {
                     return Ok(value);
                 }
@@ -70,11 +85,24 @@ impl Models {
                 problem.evaluate(&self.binary, scale)
             },
             || {
-                problem.double(
-                    &self.binary,
-                    self.double.get_or_init(|| Model::new(f)),
-                    scale,
-                )
+                let result = match first {
+                    FirstPrecision::Binary64 => {
+                        #[cfg(feature = "bench-counters")]
+                        crate::bench_counters::retry::<Double>();
+                        problem.evaluate(double(), scale)
+                    }
+                    FirstPrecision::Double => {
+                        #[cfg(feature = "bench-counters")]
+                        crate::bench_counters::retry::<f64>();
+                        problem.evaluate(&self.binary, scale)
+                    }
+                };
+                match result {
+                    Err(Failure::Retry(reason)) => {
+                        problem.recover(&self.binary, double(), scale, reason)
+                    }
+                    result => result,
+                }
             },
             || problem.evaluate(self.wide.get_or_init(|| Model::new(f)), scale),
             || problem.evaluate(self.extended.get_or_init(|| Model::new(f)), scale),
@@ -85,6 +113,9 @@ impl Models {
 pub(crate) trait Problem {
     const NAME: &'static str;
     type Output;
+    fn first(&self, _flattening: f64, _scale: Scale) -> FirstPrecision {
+        FirstPrecision::Binary64
+    }
     fn estimate(&self, _models: &Models, _scale: Scale) -> Option<Self::Output> {
         None
     }
@@ -94,13 +125,14 @@ pub(crate) trait Problem {
     fn continental(&self, _model: &Model<f64>, _scale: Scale) -> Option<Self::Output> {
         None
     }
-    fn double(
+    fn recover(
         &self,
         _binary: &Model<f64>,
-        model: &Model<Double>,
-        scale: Scale,
+        _model: &Model<Double>,
+        _scale: Scale,
+        reason: &'static str,
     ) -> Attempt<Self::Output> {
-        self.evaluate(model, scale)
+        Err(Failure::Retry(reason))
     }
     fn evaluate<T: Endpoint>(&self, model: &Model<T>, scale: Scale) -> Attempt<Self::Output>;
 }
@@ -539,7 +571,7 @@ impl Measurements<'_> {
         if let Some(point) = s.short_walk(start, bearing, distance, self.linear_error) {
             #[cfg(feature = "bench-counters")]
             {
-                crate::bench_counters::attempt::<f64>();
+                crate::bench_counters::start();
                 crate::bench_counters::local();
             }
             return Ok(point);
@@ -552,20 +584,20 @@ impl Measurements<'_> {
             self.linear_error.get() / radius,
         ) {
             #[cfg(feature = "bench-counters")]
-            crate::bench_counters::attempt::<f64>();
+            crate::bench_counters::start();
             return Ok(point);
         }
         if let Some(point) = s.local_walk(start, bearing, distance, Some(self.linear_error)) {
             #[cfg(feature = "bench-counters")]
             {
-                crate::bench_counters::attempt::<f64>();
+                crate::bench_counters::start();
                 crate::bench_counters::local();
             }
             return Ok(point);
         }
         if let Some(point) = s.continental_walk(start, bearing, distance, self.linear_error) {
             #[cfg(feature = "bench-counters")]
-            crate::bench_counters::attempt::<f64>();
+            crate::bench_counters::start();
             return Ok(point);
         }
         let output = PositionOnly(self.linear_error);

@@ -17,8 +17,7 @@ pub(super) struct Authalic<T> {
     h1: I<T>,
     correction: Vec<I<T>>,
     tail: I<T>,
-    // Only the 100-bit pass uses these coefficients. Leave the table
-    // unallocated on the other tiers and on bodies with no local edges.
+    // Allocate only on floating-point passes that use short edges.
     short: OnceLock<Option<Box<ShortArea>>>,
 }
 
@@ -220,44 +219,28 @@ impl<T: Endpoint> Model<T> {
         Ok(difference)
     }
 
+    pub(crate) fn short_edges(&self) -> Option<&ShortArea> {
+        self.authalic()
+            .short
+            .get_or_init(|| ShortArea::new(self.flattening).map(Box::new))
+            .as_deref()
+    }
+
     pub(crate) fn anchored_area(
         &self,
         rings: &[Ring],
         anchor: Anchor,
         series: Series,
+        short: Option<&ShortArea>,
     ) -> Attempt<(I<T>, I<T>)> {
-        // Unshifted short edges can be much larger than their sum. Keep
-        // the low parts of their centres through accumulation. Fixed-point
-        // retries must remove the short rule's geometric remainder.
-        let use_short = T::BITS <= 100
-            && self.flattening != 0.
-            && rings.iter().flat_map(Ring::pairs).any(|(a, b)| {
-                ShortArea::rule(a, b, longitude_delta(a.longitude, b.longitude)).is_some()
-            });
-        if use_short && T::BITS == 53 {
-            return Err(Failure::Retry("unshifted short edge accumulation"));
-        }
         let authalic = self.authalic();
-        let short = if use_short {
-            authalic
-                .short
-                .get_or_init(|| ShortArea::new(self.flattening).map(Box::new))
-                .as_deref()
-        } else {
-            None
-        };
         let total = authalic.surface();
         let integral = Integral {
             model: self,
             authalic,
             series,
         };
-        let mut raw = integral.sum(rings, anchor, &total, short)?;
-        if short.is_some() && !ShortArea::accepts(&raw) {
-            // Cancellation across rings can exhaust the error budget. Give
-            // the general integral a chance at this precision first.
-            raw = integral.sum(rings, anchor, &total, None)?;
-        }
+        let raw = integral.sum(rings, anchor, &total, short)?;
         Ok((raw, total))
     }
 }

@@ -26,6 +26,77 @@ fn earths() -> [Spheroid; 3] {
     ]
 }
 
+fn mixed_boundary() -> Ring {
+    // One direct edge, one long edge and three regional edges.
+    let d = 2_f64.powi(-13);
+    ring(&[
+        (174., 55.),
+        (174. + 2. * d, 55. - d),
+        (180., 54.),
+        (182., 58.),
+        (178., 60.),
+        (174., 59.),
+    ])
+}
+
+#[test]
+fn centred_and_mixed_sums_use_the_final_area_limit() {
+    let s = Spheroid::wgs84();
+    // WGS84 4-2m at 76ba165 and the mixed 384-bit quadrature case below.
+    let centred = ring(&[
+        (151.00000206537229, -33.99999115032392),
+        (150.99998937457988, -33.99999827979677),
+        (150.9999979346273, -34.000008849676036),
+        (151.00001062542054, -34.000001720202306),
+    ]);
+    // A cap sufficient for the small side can be below the rounding
+    // error of its complement at the scale of the entire surface.
+    let tight = s
+        .measurements()
+        .with_area_error(AreaError::Absolute(AreaUnits::new(1e-12).unwrap()))
+        .unwrap();
+    assert!((tight.area(&centred).unwrap() - 2.000_000_002_502_878).abs() <= 1e-12);
+    assert!(matches!(
+        tight.area(&centred.reversed()),
+        Err(Error::InsufficientPrecision { .. })
+    ));
+
+    for (r, expected) in [
+        (centred, 2.000_000_002_502_878),
+        (mixed_boundary(), 235_684_931_807.984_9),
+    ] {
+        close(s.signed_area(&r).unwrap(), expected);
+        let reverse = r.reversed();
+        let complement = s.area(&reverse).unwrap();
+        for (limit, allowance) in [
+            (AreaError::Relative(1e-6), expected * 1e-6),
+            (AreaError::Absolute(AreaUnits::new(1.).unwrap()), 1.),
+        ] {
+            let m = s.measurements().with_area_error(limit).unwrap();
+            #[cfg(feature = "bench-counters")]
+            skarn::bench_counters::take();
+            assert!((m.signed_area(&r).unwrap() - expected).abs() <= allowance);
+            #[cfg(feature = "bench-counters")]
+            assert_eq!(skarn::bench_counters::take(), [1, 0, 0, 0, 0]);
+            assert!((m.signed_area(&reverse).unwrap() + expected).abs() <= allowance);
+            assert!((m.area(&r).unwrap() - expected).abs() <= allowance);
+            assert_eq!(m.area(&reverse), Ok(complement));
+        }
+        let strict = s
+            .measurements()
+            .with_area_error(AreaError::Relative(1e-99))
+            .unwrap();
+        #[cfg(feature = "bench-counters")]
+        skarn::bench_counters::take();
+        assert!(matches!(
+            strict.signed_area(&r),
+            Err(Error::InsufficientPrecision { .. })
+        ));
+        #[cfg(feature = "bench-counters")]
+        assert_eq!(skarn::bench_counters::take(), [1, 0, 1, 1, 1]);
+    }
+}
+
 #[test]
 fn continental_quadrilateral_keeps_its_area_without_tangent_solves() {
     // WGS84, 4-4250000m from the 256-bit quadrature corpus at 76ba165.
@@ -235,17 +306,9 @@ fn geodesic_polygons_match_independent_quadrature() {
                 48_860_316_904.062_996,
             ],
         ),
-        // A direct edge, a long edge and three regional edges. Both
-        // longitude crossings must use the same equatorial origin.
+        // Both longitude crossings must use the same equatorial origin.
         (
-            ring(&[
-                (174., 55.),
-                (174. + 2. * d, 55. - d),
-                (180., 54.),
-                (182., 58.),
-                (178., 60.),
-                (174., 59.),
-            ]),
+            mixed_boundary(),
             [
                 235_684_931_807.984_9,
                 231_242_889_565.577_85,
@@ -467,6 +530,29 @@ fn both_poles_have_arbitrary_reference_meridians() {
                 assert_eq!(s.signed_area(&r), Ok(expected));
                 assert_eq!(s.signed_area(&r.reversed()), Ok(-expected));
             }
+        }
+    }
+}
+
+#[test]
+fn a_relaxed_mixed_sum_still_identifies_the_smaller_side() {
+    let s = Spheroid::wgs84();
+    let half = s.surface_area().unwrap() / 2.;
+    // A regional edge and three longer oblique or equatorial arcs
+    // complete the turn. The displacement changes the sign within the
+    // hemisphere band by much less than either requested error limit.
+    for latitude in [-1e-35_f64, 1e-35] {
+        let r = ring(&[(0., 0.), (1., latitude), (120., 0.), (-120., 0.)]);
+        assert_eq!(s.orientation(&r), Ok(Orientation::Hemisphere));
+        for limit in [
+            AreaError::Relative(1e-6),
+            AreaError::Absolute(AreaUnits::new(1.).unwrap()),
+        ] {
+            let m = s.measurements().with_area_error(limit).unwrap();
+            let expected = half.copysign(latitude);
+            close(m.signed_area(&r).unwrap(), expected);
+            close(m.signed_area(&r.reversed()).unwrap(), -expected);
+            assert_eq!(m.area(&r).unwrap(), half);
         }
     }
 }

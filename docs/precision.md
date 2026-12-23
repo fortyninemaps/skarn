@@ -388,11 +388,13 @@ calculation for just one edge.
 
 ### Increasing working precision
 
-The [general geodesic solver](../src/geodesic/mod.rs) starts with
-binary64 interval endpoints. An unresolved accuracy or geometric check
-can trigger a retry at the next precision. Each retry evaluates the
-affected expressions from the original inputs. Converting a previously
-rounded result to a wider representation would preserve the earlier error.
+The [general geodesic solver](../src/geodesic/mod.rs) normally starts
+with binary64 interval endpoints. [Area measurements](algorithms.md#choosing-the-first-precision)
+can start with double-double endpoints and try binary64 on a retry.
+An unresolved accuracy or geometric check can trigger another pass.
+Each retry evaluates the affected expressions from the original inputs.
+Converting a rounded result to a wider representation would preserve
+the earlier error.
 
 | Arithmetic | Representation of each endpoint | Maximum degree of the geodesic series |
 | --- | --- | ---: |
@@ -568,7 +570,7 @@ print(WGS84.area(band))                       # 2.5627612791989334
 Each rectangle covers about 684 billion square metres. The band covers
 less than three square metres. Skarn adds the [directed contributions](algorithms.md#directed-area)
 from both boundaries before rounding the band's area. The second result
-agrees with the [independent integration](../tests/area.rs#L226-L249)
+agrees with the [independent integration](../tests/area.rs#L430-L485)
 for these vertices.
 
 An error in the sign of a tiny directed sum could select almost the

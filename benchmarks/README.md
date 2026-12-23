@@ -150,7 +150,7 @@ bent lines with 3 and 5 vertices, and 4, 16 and 64 buffer segments per circle.
   and the sum of bytes requested during one warmed call. This excludes
   Python allocations and does not measure peak memory. Only the diagnostic
   build enables `bench-counters`. It counts initial adaptive solves and
-  how many reach each wider precision, including solves inside geometry
+  retries by precision, including solves inside geometry
   operations. A solve with several retries contributes once to `retried`.
   The original native spherical walk skipped double-double. The current
   implementation tries it before fixed point. An empty retry rate means no
@@ -227,5 +227,7 @@ incrementing `local`. Consequently, `solves − local` includes calls
 that finish before the general solver runs.
 
 `double`, `wide` and `extended` count retries with double-double, 128-bit
-and 256-bit interval endpoints. Trying another method at the same
-precision leaves these counters unchanged.
+and 256-bit interval endpoints. A directed area starting in double-double
+counts once in `solves`. A subsequent binary64 attempt counts in
+`retried` only. Repeating the floating-point passes with interval series
+leaves these counters unchanged.
