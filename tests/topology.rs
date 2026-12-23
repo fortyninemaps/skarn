@@ -1,5 +1,5 @@
 mod support;
-use skarn::{Error, LineString, Point, Ring, Spheroid};
+use skarn::{AreaError, AreaUnits, Error, LineString, Point, Ring, Spheroid};
 use std::f64::consts::{PI, TAU};
 
 fn p(x: f64, y: f64) -> Point {
@@ -43,6 +43,91 @@ fn spatial_exclusion_keeps_bowed_arcs_and_close_points() {
         assert_eq!(s.covers(&r, p(0.5, -7e-13)), Ok(true));
         assert_eq!(s.covers(&r, p(0.5, -9e-13)), Ok(false));
     }
+}
+
+#[test]
+fn polar_rings_distinguish_crossings_backtracking_and_near_misses() {
+    // On the sphere the first edge crosses the date line at exactly 30°.
+    // A lower vertex makes the meridian from the pole cross that edge.
+    // At equality the closing edge retraces part of the first edge.
+    let ring = |lat| Ring::new([p(150., 0.), p(-150., 45.), p(17., 90.), p(180., lat)]).unwrap();
+    let sphere = support::sphere(1.);
+    let check = |s: &Spheroid, r: Ring, valid| {
+        let loose = s
+            .measurements()
+            .with_area_error(AreaError::Relative(1e-6))
+            .unwrap();
+        for r in [&r, &r.reversed()] {
+            if valid {
+                s.validate(r).unwrap();
+                s.signed_area(r).unwrap();
+                loose.signed_area(r).unwrap();
+            } else {
+                assert_eq!(s.validate(r), Err(Error::SelfIntersection));
+                assert_eq!(s.signed_area(r), Err(Error::SelfIntersection));
+                assert_eq!(loose.signed_area(r), Err(Error::SelfIntersection));
+                assert_eq!(loose.area(r), Err(Error::SelfIntersection));
+            }
+        }
+    };
+    for s in shapes() {
+        check(&s, ring(10.), false);
+        check(&s, ring(50.), true);
+    }
+    check(&sphere, ring(f64::from_bits(30_f64.to_bits() - 1)), false);
+    check(&sphere, ring(30.), false);
+    check(&sphere, ring(f64::from_bits(30_f64.to_bits() + 1)), true);
+}
+
+#[test]
+fn tiny_angles_preserve_arc_incidence_errors() {
+    let s = Spheroid::wgs84();
+    let loose = s
+        .measurements()
+        .with_area_error(AreaError::Absolute(AreaUnits::new(f64::MAX).unwrap()))
+        .unwrap();
+    for (vertices, decision) in [
+        (
+            [p(0., 30.), p(60., 45.), p(f64::from_bits(1), 75.)],
+            "longitude root enclosure",
+        ),
+        (
+            [p(0., 0.), p(45., 1e-200), p(15., 45.)],
+            "positive denominator",
+        ),
+    ] {
+        let r = Ring::new(vertices).unwrap();
+        let error = Error::InsufficientPrecision {
+            operation: "arc incidence",
+            decision,
+        };
+        assert_eq!(s.validate(&r), Err(error));
+        assert_eq!(s.signed_area(&r), Err(error));
+        assert_eq!(loose.signed_area(&r), Err(error));
+        assert_eq!(loose.area(&r), Err(error));
+    }
+}
+
+#[test]
+fn rounding_at_box_faces_preserves_exclusion_and_precision_errors() {
+    let s = Spheroid::wgs84();
+    // The lower edge is too close to the equator for a tangent solve.
+    // The upper edges straddle the exclusion threshold in the z component.
+    let ring =
+        |x: f64, y| Ring::new([p(0., 0.), p(x, 1e-200), p(x, y), p(x / 2., y), p(0., y)]).unwrap();
+    assert_eq!(s.validate(&ring(22., 12.61536822976114)), Ok(()));
+    assert_eq!(
+        s.validate(&ring(21.5, 12.03975374343812)),
+        Err(Error::InsufficientPrecision {
+            operation: "arc incidence",
+            decision: "positive denominator",
+        })
+    );
+
+    let triangle = Ring::new([p(0., 0.), p(3., 1e-200), p(0., 89.)]).unwrap();
+    let q = p(1.5, 0.18615431514897265);
+    assert_eq!(s.contains(&triangle, q), Ok(true));
+    assert_eq!(s.covers(&triangle, q), Ok(true));
 }
 
 #[test]

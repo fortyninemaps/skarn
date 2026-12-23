@@ -27,6 +27,33 @@ fn earths() -> [Spheroid; 3] {
 }
 
 #[test]
+fn continental_quadrilateral_keeps_its_area_without_tangent_solves() {
+    // WGS84, 4-4250000m from the 256-bit quadrature corpus at 76ba165.
+    let s = Spheroid::wgs84();
+    let r = ring(&[
+        (-9.600998960081899, 80.98842465239579),
+        (-73.59202407040638, 60.51591300138742),
+        (-37.97914779736859, 44.12403162216742),
+        (0.4549521376444657, 54.472496469526966),
+    ]);
+    #[cfg(feature = "bench-counters")]
+    skarn::bench_counters::take();
+    s.validate(&r).unwrap();
+    #[cfg(feature = "bench-counters")]
+    assert_eq!(skarn::bench_counters::take()[0], 0);
+
+    let expected = 9_197_946_292_427.018;
+    let loose = s
+        .measurements()
+        .with_area_error(AreaError::Relative(1e-6))
+        .unwrap();
+    for (ring, area) in [(&r, expected), (&r.reversed(), -expected)] {
+        close(s.signed_area(ring).unwrap(), area);
+        assert!((loose.signed_area(ring).unwrap() - area).abs() <= 1e-6 * area.abs());
+    }
+}
+
+#[test]
 fn nearly_parallel_headings_preserve_small_signed_areas() {
     // Independent quadrature on four geodesic edges about (−123°, 49°).
     let s = Spheroid::wgs84();

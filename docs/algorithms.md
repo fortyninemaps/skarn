@@ -384,8 +384,10 @@ The [curvature argument](math.md#validating-and-excluding-short-edges)
 explains the cutoff.
 
 To skip comparisons between distant edges, Skarn bounds the
-three components of the surface normal along each edge, allowing for
-curvature between the endpoints. Two disjoint boxes exclude a meeting.
+three components of the surface normal along each edge. Short polynomials
+estimate the endpoint normals. The [box padding](math.md#validating-and-excluding-short-edges)
+covers rounding, and the box extends far enough to include the curve
+between the endpoints. Two disjoint boxes exclude a meeting.
 This test works at the poles and across 180°. Overlapping boxes leave the
 question open. Checking all pairs can still take time proportional to
 the square of the number of edges.
@@ -412,9 +414,13 @@ there matter. A meridian uses latitude intervals, split at the pole if
 necessary.
 
 One of the positions in each comparison is already an endpoint. Skarn
-can often determine the side of the endpoint from bounds on the curve.
-Closer cases use the order of the outgoing tangents from a common
-point, avoiding premature rounding of nearly equal bearings. On a sphere
+first tries bounds for short arcs. A second test uses
+[sine weights](math.md#bounding-the-sine-weights) on the auxiliary sphere.
+The spheroid's flattening bounds the change in longitude on that sphere.
+If the resulting latitude range lies strictly above or below the
+endpoint, the comparison is complete. Uncertain cases use the order
+of the outgoing tangents from a common point, avoiding premature
+rounding of nearly equal bearings. On a sphere
 an [exact plane test](../CITATIONS.md#finite-geodesic-segments) can also
 prove that three positions lie on one great circle.
 

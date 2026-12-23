@@ -2856,9 +2856,39 @@ the normalisation gives
 Linear interpolation of each component has error at most $8 L^2/8$ for
 length bound $L$. Around the midpoint of the endpoint normals take the
 smaller of half the component difference plus $L^2$ and $L/1.92$ from
-the principal radius bound. Add 192 epsilons for endpoint enclosures,
-rounding and contact tolerance. If an endpoint normal is too uncertain,
-disable pruning. Only disjoint boxes can exclude a pair.
+the principal radius bound. Only disjoint boxes can exclude a pair.
+
+Form $(\cos\varphi\cos\lambda,\cos\varphi\sin\lambda,\sin\varphi)$ with
+the [direction polynomials](#distance-and-drift). Each sine and cosine
+has absolute error at most $7\mu$. Including multiplication, the error
+in each product is at most $(1+7\mu)^2(1+\mu)-1 < 16\mu = 8\varepsilon$.
+The centre and half difference each cost less than $9\varepsilon$.
+
+The short length bound is below 2.9. For longer candidates a path via
+the nearer pole has length at most $1.05\pi$, so $L<3.3$ even after
+the track allowance and rounding. Squaring $L$ and adding the half
+difference each cost less than $6\varepsilon$. The alternative $L/1.92$
+costs less than $2\varepsilon$ including the stored divisor. Taking the
+minimum and adding the padding leaves less than $31\varepsilon$ of
+combined centre and radius error. A query point adds $8\varepsilon$,
+and [public proximity](#proximity) can shift a normal by at most
+$64\varepsilon/0.96 < 67\varepsilon$. Computing the gap between
+boxes costs less than $5\varepsilon$ in rounding. Padding each radius by
+$192\varepsilon$ covers both point and box comparisons.
+
+Near a box face, a change in rounding can expose or hide a precision
+failure in the subsequent inverse solve. For gaps within $128\varepsilon$
+of zero, repeat the comparison with the original interval midpoints.
+Require each interval to lie within $16\varepsilon$ of its midpoint
+or disable exclusion. The two estimates then differ by at most
+$24\varepsilon$ per endpoint and less than $26\varepsilon$ in the
+centre and half difference. The squared length and radius cap are
+unchanged. Rounding the chord sum before taking the minimum costs
+less than $\varepsilon$ since the cap is below 1.72 and rounding is
+monotone. Including both padding additions, the radii differ by less
+than $30\varepsilon$. The gap can therefore change by less than
+$2(26+30+5)\varepsilon < 128\varepsilon$. The same margin covers
+point queries and comparisons against the vertical limits.
 
 ### Incidence and coincidence
 
@@ -2931,8 +2961,61 @@ products, differences, ratio and final additions costs less than 32
 binary64 epsilons times the sum of the magnitudes for normal results.
 No nonpolar stored latitude is within $2^{-46}$ degrees of a pole, so even
 amplified subnormal errors are below the additional $10^{-200}$ guard.
-Only strict separation decides the sign. All other cases use the
-unrounded tangent test.
+Only strict separation decides the sign.
+
+#### Bounding the sine weights
+
+For an unresolved comparison, including longer spans, put $T=L+R$ and
+$\kappa=|f|/(1-|f|)$. The derivative $d\lambda/d\omega$ lies between
+$1$ and $1-f$ in either order. Integrating gives $|l-L|\le\kappa L$,
+with the same bound for $r,R$ and $l+r,T$. Require the computed total
+span to be at most 176°. Even allowing for rounding,
+$l+r < 176.001^\circ/0.9799 < 180^\circ$. The query lies strictly
+between the endpoint meridians. Thus $\sin(l+r)>0$.
+
+Multiply the tangent interpolation difference by the positive product
+$\cos p\cos a\cos b$ to avoid division near the poles. Define
+
+```math
+u = \sin p\cos a\cos b,\qquad
+v = \cos p\sin a\cos b,\qquad
+w = \cos p\cos a\sin b.
+```
+
+The sign sought is that of $u\sin(l+r)-v\sin r-w\sin l$.
+Evaluate instead $D=u\sin T-v\sin R-w\sin L$. Since sine is
+1-Lipschitz, the absolute change is at most
+
+```math
+B=\kappa\bigl(|u|T+|v|R+|w|L\bigr)
+```
+
+in radians. Use the leading parts of the exact longitude differences
+in degrees for the [direction polynomials](#distance-and-drift).
+Discarding the low parts costs at most $\pi\mu$ radians in total.
+Adding the leading parts costs less than $4\mu$ more, so each span
+sine has absolute error below $15\mu$ including polynomial evaluation.
+Each latitude product costs less than
+$(1+7\mu)^3(1+\mu)^2-1 < 24\mu$. Each term of $D$ therefore costs
+less than $41\mu$, and the two subtractions together less than $6\mu$.
+
+For $B$, the spans have relative error below $3\mu$. Each coefficient
+has magnitude at most one and absolute error below $24\mu$. The
+nonnegative sum, conversion factor $\pi/180$, computation of $\kappa$
+and final products incur fewer than 12 further roundings per term.
+Even charging $40\mu$ against the unweighted bound
+$2\pi\kappa < 0.129$ costs less than $6\mu$ absolute. Subnormal
+rounding contributes less than $10^{-300}$ since no small divisor
+occurs. The added $128\varepsilon=256\mu$ covers both calculations
+and the rounding of the addition.
+
+Accept only $D>B+128\varepsilon$ or $D<-B-128\varepsilon$.
+All other cases use the unrounded tangent test. To preserve precision
+errors in the longitude solve and nearly equatorial line frame, also
+retain that test for nonzero latitudes or subspans below $10^{-150}$
+degrees in magnitude, where conversion or squaring can underflow.
+
+#### Ordering headings
 
 At a nonpolar vertex order outgoing directions clockwise in four groups
 starting at north, then eastgoing, south and westgoing. Within one

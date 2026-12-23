@@ -37,7 +37,7 @@ impl Spheroid {
         let (a, b) = (self.line_edges(a)?, self.line_edges(b)?);
         for x in a {
             for y in &b {
-                if x.may_meet(*y)
+                if x.may_meet(y)
                     && matches!(x.segment.contact(self, y.segment)?, Contact::Shared(..))
                 {
                     return Ok(true);
@@ -56,7 +56,7 @@ impl Spheroid {
             let edge = x.segment;
             let mut spans = Vec::new();
             for y in &b {
-                if !x.may_meet(*y) {
+                if !x.may_meet(y) {
                     continue;
                 }
                 if let Contact::Shared(u, v) = edge.contact(self, y.segment)? {
@@ -157,7 +157,7 @@ impl Spheroid {
             .collect();
         for (i, x) in left.iter().enumerate() {
             for (j, y) in right.iter().enumerate() {
-                if !x.may_meet(*y) {
+                if !x.may_meet(y) {
                     continue;
                 }
                 let j = j + left.len();

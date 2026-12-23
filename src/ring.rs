@@ -1,4 +1,5 @@
 use crate::area::{Area, RingOrientation, SurfaceArea};
+use crate::numeric::{Angle, direction};
 use crate::segment::{Contact, Segment};
 use crate::{Error, Measurements, Point, Spheroid};
 use std::collections::HashSet;
@@ -191,14 +192,26 @@ impl<'a> From<&'a Region> for Surface<'a> {
 #[derive(Clone, Copy)]
 pub(crate) struct Edge {
     pub segment: Segment,
+    bounds: Bounds,
+}
+
+#[derive(Clone, Copy)]
+struct Bounds {
     center: [f64; 3],
     radius: [f64; 3],
 }
 
-// Bound each coordinate before using a normal for exclusion. A loose
-// enclosure can only disable pruning, never decide a contact.
-fn normal(p: Point) -> Option<[f64; 3]> {
-    use crate::numeric::Angle;
+// Each direction component costs at most 7 unit roundoffs. The rounded
+// products cost less than 16 in total (8 epsilons), covered by the box.
+fn normal(p: Point) -> [f64; 3] {
+    let (sin_lat, cos_lat) = direction(p.latitude);
+    let (sin_lon, cos_lon) = direction(p.longitude);
+    [cos_lat * cos_lon, cos_lat * sin_lon, sin_lat]
+}
+
+// A change in pruning can expose a precision failure in an otherwise
+// unnecessary inverse solve. Retain the interval midpoints at box faces.
+fn interval_normal(p: Point) -> Option<[f64; 3]> {
     let a = Angle::<f64>::degrees(p.latitude).ok()?;
     let b = Angle::<f64>::degrees(p.longitude).ok()?;
     let coords = [a.cos.mul(&b.cos), a.cos.mul(&b.sin), a.sin];
@@ -210,26 +223,23 @@ fn normal(p: Point) -> Option<[f64; 3]> {
         .then_some(estimate)
 }
 
-impl Edge {
-    pub fn new(segment: Segment) -> Self {
-        Self::bounded(segment, normal(segment.start), normal(segment.end))
+impl Bounds {
+    // Maximum change in the gap when both boxes use interval midpoints.
+    const MARGIN: f64 = 128. * f64::EPSILON;
+
+    fn point(center: [f64; 3]) -> Self {
+        Self {
+            center,
+            radius: [0.; 3],
+        }
     }
 
-    fn bounded(segment: Segment, a: Option<[f64; 3]>, b: Option<[f64; 3]>) -> Self {
-        let Some((a, b)) = a.zip(b) else {
-            return Self {
-                segment,
-                center: [0.; 3],
-                radius: [2.; 3],
-            };
-        };
+    fn edge(length: f64, a: [f64; 3], b: [f64; 3]) -> Self {
         // For unit speed, in units of a, |normal''| < 8 (docs/math.md).
         // Linear interpolation therefore misses each component by
         // at most L². Use whichever of the two proven bounds is tighter.
         // Include normal uncertainty, rounding and public proximity.
-        let length = segment.arc_bound;
         Self {
-            segment,
             center: std::array::from_fn(|i| (a[i] + b[i]) * 0.5),
             radius: std::array::from_fn(|i| {
                 let chord = (a[i] - b[i]).abs() * 0.5 + length * length;
@@ -238,12 +248,80 @@ impl Edge {
         }
     }
 
-    pub fn may_meet(self, other: Self) -> bool {
-        (0..3).all(|i| (self.center[i] - other.center[i]).abs() <= self.radius[i] + other.radius[i])
+    fn gap(&self, other: &Self, i: usize) -> f64 {
+        (self.center[i] - other.center[i]).abs() - (self.radius[i] + other.radius[i])
     }
 
-    fn near(self, p: [f64; 3]) -> bool {
-        (0..3).all(|i| (self.center[i] - p[i]).abs() <= self.radius[i])
+    #[inline]
+    fn overlaps(&self, other: &Self, refine: impl FnOnce() -> Option<(Self, Self)>) -> bool {
+        let mut borderline = false;
+        for i in 0..3 {
+            let gap = self.gap(other, i);
+            if gap > Self::MARGIN {
+                return false;
+            }
+            borderline |= gap >= -Self::MARGIN;
+        }
+        !borderline || refine().is_none_or(|(a, b)| (0..3).all(|i| a.gap(&b, i) <= 0.))
+    }
+}
+
+impl Edge {
+    pub fn new(segment: Segment) -> Self {
+        Self::bounded(segment, normal(segment.start), normal(segment.end))
+    }
+
+    fn bounded(segment: Segment, a: [f64; 3], b: [f64; 3]) -> Self {
+        Self {
+            segment,
+            bounds: Bounds::edge(segment.arc_bound, a, b),
+        }
+    }
+
+    #[cold]
+    fn interval_bounds(&self) -> Option<Bounds> {
+        let s = self.segment;
+        Some(Bounds::edge(
+            s.arc_bound,
+            interval_normal(s.start)?,
+            interval_normal(s.end)?,
+        ))
+    }
+
+    #[inline]
+    pub fn may_meet(&self, other: &Self) -> bool {
+        self.bounds.overlaps(&other.bounds, || {
+            Some((self.interval_bounds()?, other.interval_bounds()?))
+        })
+    }
+
+    fn near(&self, point: Point, bounds: &Bounds) -> bool {
+        self.bounds.overlaps(bounds, || {
+            Some((
+                self.interval_bounds()?,
+                Bounds::point(interval_normal(point)?),
+            ))
+        })
+    }
+
+    fn point_above(&self, lo: f64, hi: f64) -> Option<bool> {
+        let limits = |b: &Bounds| {
+            (
+                b.center[2] - b.radius[2] - 4. * f64::EPSILON,
+                b.center[2] + b.radius[2] + 4. * f64::EPSILON,
+            )
+        };
+        let (mut bottom, mut top) = limits(&self.bounds);
+        if (lo - top).abs() <= Bounds::MARGIN || (hi - bottom).abs() <= Bounds::MARGIN {
+            (bottom, top) = limits(&self.interval_bounds()?);
+        }
+        if lo > top {
+            Some(true)
+        } else if hi < bottom {
+            Some(false)
+        } else {
+            None
+        }
     }
 }
 
@@ -300,7 +378,7 @@ impl Spheroid {
             for (i, edge) in current.iter().enumerate() {
                 for (j, other) in current[..i].iter().enumerate() {
                     let adjacent = j + 1 == i || (j == 0 && i + 1 == current.len());
-                    if !adjacent && !edge.may_meet(*other) {
+                    if !adjacent && !edge.may_meet(other) {
                         continue;
                     }
                     match edge.segment.contact(self, other.segment)? {
@@ -338,7 +416,7 @@ impl Spheroid {
         let mut contact = None;
         for (i, x) in a.iter().enumerate() {
             for (j, y) in b.iter().enumerate() {
-                if !x.may_meet(*y) {
+                if !x.may_meet(y) {
                     continue;
                 }
                 let p = match x.segment.contact(self, y.segment)? {
@@ -475,9 +553,9 @@ impl Spheroid {
     }
 
     fn locate(&self, boundary: &Boundary, p: Point) -> Result<Location, Error> {
-        let n = normal(p);
+        let bounds = Bounds::point(normal(p));
         for edge in boundary.as_slice() {
-            if n.is_none_or(|n| edge.near(n)) && self.on_edge(p, edge.segment)? {
+            if edge.near(p, &bounds) && self.on_edge(p, edge.segment)? {
                 return Ok(Location::Boundary);
             }
         }
@@ -549,17 +627,10 @@ impl Spheroid {
         if p.latitude.abs() == 90. {
             return Some(south_inside);
         }
-        let z = crate::numeric::Angle::<f64>::degrees(p.latitude).ok()?.sin;
+        let z = Angle::<f64>::degrees(p.latitude).ok()?.sin;
         let (lo, hi) = z.scaled_endpoints(0);
         edges.iter().try_fold(south_inside, |inside, e| {
-            let above = if lo > e.center[2] + e.radius[2] + 4. * f64::EPSILON {
-                Some(true)
-            } else if hi < e.center[2] - e.radius[2] - 4. * f64::EPSILON {
-                Some(false)
-            } else {
-                None
-            };
-            Some(inside ^ e.segment.crosses_south(self, p, above)?)
+            Some(inside ^ e.segment.crosses_south(self, p, e.point_above(lo, hi))?)
         })
     }
 
@@ -587,7 +658,7 @@ impl Spheroid {
                     let s = other.segment;
                     if s.start.same_position(origin)
                         || s.end.same_position(origin)
-                        || !ray.may_meet(*other)
+                        || !ray.may_meet(other)
                     {
                         continue;
                     }
@@ -635,5 +706,27 @@ impl Spheroid {
             operation: "ring membership",
             decision: "transverse ray",
         })
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::numeric::{Angle, Fixed};
+
+    #[test]
+    fn normal_components_stay_within_eight_epsilons_at_quadrant_boundaries() {
+        let reference = Angle::<Fixed<128>>::degrees;
+        let below = |x: f64| f64::from_bits(x.to_bits() - 1);
+        for lat in [-90., -45., 0., below(45.), 45., below(90.), 90.] {
+            for lon in [-180., -135., -90., 45., below(135.), below(180.)] {
+                let n = normal(Point::new(lon, lat).unwrap());
+                let (a, b) = (reference(lat).unwrap(), reference(lon).unwrap());
+                let exact = [a.cos.mul(&b.cos), a.cos.mul(&b.sin), a.sin];
+                for (bound, value) in exact.iter().zip(n) {
+                    assert!(bound.accepts(value, 8. * f64::EPSILON, 0.));
+                }
+            }
+        }
     }
 }

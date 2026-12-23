@@ -1,5 +1,5 @@
 use crate::geodesic::topology::{Near, Side, Turn};
-use crate::numeric::longitude_delta;
+use crate::numeric::{direction, longitude_delta};
 use std::cmp::Ordering::{self, Equal, Greater, Less};
 
 use crate::{Error, Point, Spheroid};
@@ -126,7 +126,10 @@ impl Graph {
             // Half-turn symmetry about this equatorial point.
             return Ok(cmp(0.));
         }
-        if let Some(order) = self.compare_short(lat, left.high, right.high) {
+        if let Some(order) = self
+            .compare_short(lat, left.high, right.high)
+            .or_else(|| self.compare_sines(s.flattening(), lat, left.high, right.high))
+        {
             return Ok(order);
         }
         if left.high <= right.high {
@@ -164,6 +167,41 @@ impl Graph {
         if lo1 + lo2 > upper + 1e-200 {
             Some(Greater)
         } else if hi1 + hi2 < lower - 1e-200 {
+            Some(Less)
+        } else {
+            None
+        }
+    }
+
+    // Clear the positive cosines in the auxiliary-sphere interpolation
+    // formula. Use geodetic spans for the sines and bound their drift.
+    fn compare_sines(self, flattening: f64, lat: f64, left: f64, right: f64) -> Option<Ordering> {
+        let span = left + right;
+        // Keep the auxiliary span below a half-turn. Preserve Side's
+        // precision errors when radians or their squares risk underflow
+        // in the longitude solve or the nearly equatorial line frame.
+        let angles = [left, right, self.west.latitude, self.east.latitude, lat];
+        if span > 176. || angles.into_iter().any(|x| x != 0. && x.abs() < 1e-150) {
+            return None;
+        }
+        let (sa, ca) = direction(self.west.latitude);
+        let (sb, cb) = direction(self.east.latitude);
+        let (sp, cp) = direction(lat);
+        let u = sp * ca * cb;
+        let v = cp * sa * cb;
+        let w = cp * ca * sb;
+        let det = u * direction(span).0 - v * direction(right).0 - w * direction(left).0;
+
+        // |sin(l) - sin(L)| <= |l - L| <= |f| L / (1 - |f|) in radians.
+        // Include the discarded longitude tails and all arithmetic rounding
+        // in the absolute allowance (docs/math.md).
+        let f = flattening.abs();
+        let drift = f / (1. - f) * (std::f64::consts::PI / 180.);
+        let error =
+            drift * (u.abs() * span + v.abs() * right + w.abs() * left) + 128. * f64::EPSILON;
+        if det > error {
+            Some(Greater)
+        } else if det < -error {
             Some(Less)
         } else {
             None
@@ -583,6 +621,53 @@ mod tests {
         };
         assert_eq!(graph.compare_short(0., 1., 1.), None);
         assert_eq!(graph.compare_short(1e-240, 1e-240, 1e-240), None);
+    }
+
+    #[test]
+    fn sine_orders_agree_with_tangents_on_both_sides_of_the_date_line() {
+        let p = |x, y| Point::new(x, y).unwrap();
+        let linear = crate::LinearUnits::new(0.001).unwrap();
+        for f in [-0.02, 0., 1. / 298.257223563, 0.02] {
+            let s = Spheroid::new(1., f, linear, crate::AreaError::default()).unwrap();
+            for (a, b, q) in [
+                (p(150., -25.), p(-135., 40.), p(170., 35.)),
+                (p(150., -25.), p(-135., 40.), p(-140., -10.)),
+                (p(100., 30.), p(-84., 40.), p(180., 32.)),
+            ] {
+                let graph = s.segment(a, b).unwrap().graph().unwrap();
+                let left = longitude_delta(a.longitude, q.longitude).high;
+                let right = longitude_delta(q.longitude, b.longitude).high;
+                let order = graph.compare_sines(f, q.latitude, left, right).unwrap();
+                let tangent = if left <= right {
+                    s.solve(Side(a, b, q))
+                } else {
+                    s.solve(Side(b, a, q)).map(Ordering::reverse)
+                };
+                assert_eq!(tangent, Ok(order));
+            }
+        }
+        let span = f64::from_bits(176_f64.to_bits() + 1);
+        let graph = Graph {
+            west: p(100., 30.),
+            east: p(span - 260., 40.),
+        };
+        assert_eq!(graph.compare_sines(0.02, 32., 80., span - 80.), None);
+    }
+
+    #[test]
+    fn sine_comparison_defers_to_tangents_when_flattening_can_reverse_the_order() {
+        let s = Spheroid::wgs84();
+        let graph = Graph {
+            west: Point::new(-60., 60.).unwrap(),
+            east: Point::new(60., 60.).unwrap(),
+        };
+        let p = Point::new(0., 73.905).unwrap();
+        assert_eq!(graph.compare_sines(0., p.latitude, 60., 60.), Some(Greater));
+        assert_eq!(
+            graph.compare_sines(s.flattening(), p.latitude, 60., 60.),
+            None
+        );
+        assert_eq!(graph.compare(&s, p), Ok(Less));
     }
 
     #[test]
