@@ -558,13 +558,15 @@ Several alternatives save work or reduce cancellation.
   Skarn can measure the strips from each ring's southernmost latitude.
   A constant change of origin cancels over the closed ring. An endpoint
   formula with a curvature correction then works with much smaller values.
-- In a larger boundary, short edges can use the same curvature correction
-  with a common equatorial origin. [Regional edges](math.md#regional-edges-on-spheroids)
-  spanning up to 4° in each coordinate within the same latitude band
-  can share moments between the longitude and area corrections. Skarn
-  rescales the trial area to the known longitude span and bounds the
-  remaining change. Wide bounds can trigger a return to the general
-  formula.
+- In a larger boundary, short edges within the same limits can use the
+  curvature correction with a common equatorial origin.
+- For [regional edges](math.md#regional-edges-on-spheroids) spanning up
+  to 4° in latitude and wrapped longitude, area measurements can share
+  moments between the longitude and area corrections. This works at
+  high latitudes provided neither endpoint is a pole. Skarn rescales
+  the trial area to the known longitude span and bounds the remaining
+  change. An uncertain denominator or a wide bound can trigger a return
+  to the general formula.
 
 ### Choosing the first precision
 

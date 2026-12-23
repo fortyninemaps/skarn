@@ -125,7 +125,7 @@ fn continental_quadrilateral_keeps_its_area_without_tangent_solves() {
 }
 
 #[test]
-fn general_edges_meet_each_area_limit_after_rotation_and_reversal() {
+fn signed_areas_meet_each_limit_after_rotation_and_reversal() {
     // Independent 256-bit quadrature on WGS84. The 2 m ring crosses
     // the date line at 85° N. The final ring approaches an antipode.
     let s = Spheroid::wgs84();
@@ -480,6 +480,43 @@ fn a_thin_hole_away_from_the_poles_is_integrated_before_rounding() {
             );
         }
     }
+}
+
+#[test]
+fn high_latitude_regional_area_crosses_the_date_line_without_a_retry() {
+    // Independent 256-bit quadrature for a 3 km ring at 72° N.
+    let s = Spheroid::wgs84();
+    let r = ring(&[
+        (-179.99170909533996, 72.01319535466943),
+        (179.95730992836812, 72.00256027867412),
+        (179.99170084694, 71.98680427411644),
+        (-179.95734167995622, 71.99743037355806),
+    ]);
+    let expected = 4_500_000.041_257_325;
+    for (boundary, area) in [(&r, expected), (&r.reversed(), -expected)] {
+        #[cfg(feature = "bench-counters")]
+        skarn::bench_counters::take();
+        close(s.signed_area(boundary).unwrap(), area);
+        #[cfg(feature = "bench-counters")]
+        assert_eq!(skarn::bench_counters::take(), [1, 0, 0, 0, 0]);
+    }
+    close(s.area(&r).unwrap(), expected);
+    close(
+        s.area(&r.reversed()).unwrap(),
+        s.surface_area().unwrap() - expected,
+    );
+}
+
+#[test]
+fn a_high_latitude_edge_preserves_the_binary64_orientation_solve() {
+    // Only the binary64 interval pass resolves the longitude root
+    // of the first edge. Both endpoints of the next edge are at 62° N.
+    let s = support::spheroid(6_378_137., -0.02);
+    let r = ring(&[(1e-99, 60.), (-180., 62.), (-179., 62.), (-90., 40.)]);
+    assert_eq!(s.orientation(&r), Ok(Orientation::CounterClockwise));
+    let area = s.signed_area(&r).unwrap();
+    assert!(area > 0.);
+    close(s.signed_area(&r.reversed()).unwrap(), -area);
 }
 
 #[test]

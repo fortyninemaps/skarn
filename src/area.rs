@@ -143,7 +143,9 @@ fn chart_origin(ring: &Ring) -> Option<f64> {
     for p in ring {
         south = south.min(p.latitude);
         north = north.max(p.latitude);
-        if p.latitude.abs() > ShortArea::MAX_LATITUDE || north - south > ShortArea::DIRECT_SPAN {
+        if p.latitude.abs() > ShortArea::DIRECT_MAX_LATITUDE
+            || north - south > ShortArea::DIRECT_SPAN
+        {
             return None;
         }
         let dx = longitude_delta(west, p.longitude).high;
@@ -297,7 +299,7 @@ impl<T: Endpoint> Directed<T> {
         } else {
             Anchor::North
         };
-        if T::BITS <= 100 && model.flattening != 0. && ShortArea::applies(rings) {
+        if T::BITS <= 100 && model.flattening != 0. && ShortArea::applies(rings, series) {
             if T::BITS == 53 && matches!(purpose, Integration::Orientation) {
                 return Err(Failure::Retry("unshifted short edge accumulation"));
             }

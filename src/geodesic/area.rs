@@ -254,7 +254,7 @@ impl<T: Endpoint> Integral<'_, T> {
         short: Option<&ShortArea>,
     ) -> Attempt<I<T>> {
         let edge = |a, b, delta| {
-            if let Some(value) = short.and_then(|rule| rule.edge(a, b, delta)) {
+            if let Some(value) = short.and_then(|rule| rule.edge(a, b, delta, self.series)) {
                 return Ok(value);
             }
             self.edge(a, b, delta)
@@ -438,24 +438,38 @@ mod tests {
             (0., outside, d, Some(Rule::Regional)),
             (0., d, outside, Some(Rule::Regional)),
             (60., d, 60., Some(Rule::Direct)),
-            (60., d, beyond, None),
-            (-60., d, -beyond, None),
+            (60., d, beyond, Some(Rule::Regional)),
+            (-60., d, -beyond, Some(Rule::Regional)),
             (0., 0., d, None), // A meridian has an exact zero contribution.
             (0., 4., 4., Some(Rule::Regional)),
             (60., 4., 56., Some(Rule::Regional)),
             (-60., 4., -60., Some(Rule::Regional)),
             (0., longer, 4., None),
             (0., 4., longer, None),
-            (60., 4., beyond, None),
+            (60., 4., beyond, Some(Rule::Regional)),
+            (85., 4., 89., Some(Rule::Regional)),
+            (-85., longer, -89., None),
+            (85., 4., f64::from_bits(89_f64.to_bits() + 1), None),
+            (89., 1., 90., None),
+            (-90., 1., -89., None),
         ] {
             let a = Point::new(0., lat).unwrap();
             let b = Point::new(lon, end_lat).unwrap();
             for (start, end) in [(a, b), (b, a)] {
                 let delta = longitude_delta(start.longitude, end.longitude);
-                assert_eq!(ShortArea::rule(start, end, delta), rule);
                 assert_eq!(
-                    short.edge::<Double>(start, end, delta).is_some(),
+                    ShortArea::rule(start, end, delta, Series::Compensated),
+                    rule
+                );
+                assert_eq!(
+                    short
+                        .edge::<Double>(start, end, delta, Series::Compensated)
+                        .is_some(),
                     rule.is_some()
+                );
+                assert_eq!(
+                    ShortArea::rule(start, end, delta, Series::Interval),
+                    rule.filter(|_| lat.abs().max(end_lat.abs()) <= 60.)
                 );
             }
         }
@@ -466,7 +480,12 @@ mod tests {
         let short = ShortArea::new(-0.02).unwrap();
         let edge = |a: Point, b: Point| {
             short
-                .edge::<Double>(a, b, longitude_delta(a.longitude, b.longitude))
+                .edge::<Double>(
+                    a,
+                    b,
+                    longitude_delta(a.longitude, b.longitude),
+                    Series::Compensated,
+                )
                 .unwrap()
         };
         let a = Point::new(179.2, 55.3).unwrap();
@@ -477,13 +496,40 @@ mod tests {
     }
 
     #[test]
+    fn regional_terms_retain_the_area_of_a_metre_wide_polar_rectangle() {
+        // The meridians contribute zero. The two remaining terms nearly
+        // cancel, so the latitude rotations need tight error bounds.
+        let short = ShortArea::new(1. / 298.257_223_563).unwrap();
+        let edge = |latitude| {
+            let a = Point::new(0., latitude).unwrap();
+            let b = Point::new(0.0001, latitude).unwrap();
+            let delta = longitude_delta(a.longitude, b.longitude);
+            short
+                .edge::<Double>(a, b, delta, Series::Compensated)
+                .unwrap()
+        };
+        let area = edge(85.).sub(&edge(85.00001));
+        assert!(area.positive());
+        assert!(area.accepts(area.midpoint(), 0., crate::DEFAULT_RELATIVE_AREA_ERROR));
+    }
+
+    #[test]
     fn regional_edge_declines_an_unresolved_longitude_ratio() {
         let short = ShortArea::new(0.02).unwrap();
-        let a = Point::new(0., 30.).unwrap();
-        let b = Point::new(1e-70, 31.).unwrap();
-        let delta = longitude_delta(a.longitude, b.longitude);
-        assert_eq!(ShortArea::rule(a, b, delta), Some(Rule::Regional));
-        assert!(short.edge::<Double>(a, b, delta).is_none());
+        for latitude in [30., 88.] {
+            let a = Point::new(0., latitude).unwrap();
+            let b = Point::new(1e-70, latitude + 1.).unwrap();
+            let delta = longitude_delta(a.longitude, b.longitude);
+            assert_eq!(
+                ShortArea::rule(a, b, delta, Series::Compensated),
+                Some(Rule::Regional)
+            );
+            assert!(
+                short
+                    .edge::<Double>(a, b, delta, Series::Compensated)
+                    .is_none()
+            );
+        }
     }
 
     #[test]
@@ -510,8 +556,48 @@ mod tests {
                     let delta = longitude_delta(start.longitude, end.longitude);
                     assert_ne!(delta.low, 0.);
                     let reference = general.edge(start, end, delta).unwrap();
-                    let value = short.edge(start, end, delta).unwrap();
+                    let value = short.edge(start, end, delta, Series::Compensated).unwrap();
                     assert!(value.encloses(&reference), "{f} {start:?} {end:?}");
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn regional_edges_enclose_the_general_integral_up_to_the_poles() {
+        let beyond = f64::from_bits(60_f64.to_bits() + 1);
+        let polar = f64::from_bits(90_f64.to_bits() - 1);
+        for f in [-0.02, 1. / 298.257_223_563, 0.02] {
+            let model = Model::<Fixed<256>>::new(f);
+            let general = Integral {
+                model: &model,
+                authalic: model.authalic(),
+                series: Series::Interval,
+            };
+            let short = ShortArea::new(f).unwrap();
+            for (lat, end_lat, span) in [
+                (60., beyond, 0.0001),
+                (-beyond, -64., 4.),
+                (85., 89., 4.),
+                (86., polar, 4.),
+                (-polar, -86., 0.0001),
+                (polar, polar, 4.),
+                (-polar, -polar, 4.),
+            ] {
+                let a = Point::new(179., lat).unwrap();
+                let b = Point::new(179. + span, end_lat).unwrap();
+                for (start, end) in [(a, b), (b, a)] {
+                    let delta = longitude_delta(start.longitude, end.longitude);
+                    let reference = general.edge(start, end, delta).unwrap();
+                    let value = short.edge(start, end, delta, Series::Compensated).unwrap();
+                    assert!(value.encloses(&reference), "{f} {start:?} {end:?}");
+                    let binary = short
+                        .edge::<f64>(start, end, delta, Series::Compensated)
+                        .unwrap();
+                    assert!(
+                        binary.extend().encloses(&reference),
+                        "{f} {start:?} {end:?}"
+                    );
                 }
             }
         }

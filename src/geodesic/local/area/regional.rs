@@ -1,6 +1,7 @@
 //! Danielsen's area split (1989), as given by Karney (2013), §6.
 //! See docs/math.md for Skarn's shared moments and longitude rescaling.
-use super::{Ball, Model, ONE, Point, Rotation, exact, radians, rotation};
+use super::{Ball, Model, ONE, Point, Rotation, ShortArea, exact, radians, rotation};
+use crate::numeric::Double;
 use std::sync::LazyLock;
 
 const HALF: Ball = exact(0.5);
@@ -119,17 +120,28 @@ impl Regional {
         self.eastward(a, b, target)
     }
 
-    fn eastward(&self, a: Point, b: Point, target: Ball) -> Option<Ball> {
-        let frame = |lat| {
-            self.model
-                .reduced_latitude(rotation(radians(exact(lat))?)?)
-                .map(|(beta, _)| beta)
+    fn frame(&self, latitude: f64) -> Option<Rotation> {
+        let angle = if latitude.abs() > ShortArea::DIRECT_MAX_LATITUDE {
+            // The complement is exact. Use the tighter series to limit
+            // cancellation errors in differences of nearby latitude sines.
+            let polar = radians(exact(90. - latitude.abs()))?;
+            let (cos, sin) = polar.rotation::<Double>()?;
+            Rotation {
+                sin: if latitude < 0. { -sin } else { sin },
+                cos,
+            }
+        } else {
+            rotation(radians(exact(latitude))?)?
         };
-        let u = frame(a.latitude)?;
+        self.model.reduced_latitude(angle).map(|(beta, _)| beta)
+    }
+
+    fn eastward(&self, a: Point, b: Point, target: Ball) -> Option<Ball> {
+        let u = self.frame(a.latitude)?;
         let v = if a.latitude == b.latitude {
             u
         } else {
-            frame(b.latitude)?
+            self.frame(b.latitude)?
         };
         let guess = self.model.longitude_guess(
             (u.sin.value, u.cos.value),
@@ -162,8 +174,8 @@ impl Regional {
             return None;
         }
         // Bessel (1825), §11, in the form of Karney (2013), eq. (64).
-        // m/(1−g₀) = sin((β₁+β₂)/2)/cos((β₂−β₁)/2). The short arc
-        // stays away from the poles, so take the small branch.
+        // m/(1−g₀) = sin((β₁+β₂)/2)/cos((β₂−β₁)/2). The nonpolar
+        // chord has monotone longitude and |Δα| ≤ |t| even near a pole.
         let x = (m * sin).div((ONE - g0) * (ONE + cos))?;
         let trial = factor * correction.area - exact(2.) * self.h1 * small_atan(x)?;
 
@@ -172,7 +184,9 @@ impl Regional {
         // from the trial to the root. Reject an unresolved denominator.
         let ratio = target.div(target + residual)?;
         let q = t.upper() + 1.1 * r;
-        Some((trial * ratio).widen(0.28 * target.upper() * horizontal.upper() * q * r))
+        // The bound on B |dR/dg| already includes the product B of the
+        // horizontal radii in dg/dt. See "Rescaling the trial area".
+        Some((trial * ratio).widen(0.28 * target.upper() * q * r))
     }
 }
 

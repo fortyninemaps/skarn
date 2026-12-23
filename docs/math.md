@@ -2585,12 +2585,27 @@ sum. All edge methods share the integer longitude turns and polar anchor.
 
 ### Regional edges on spheroids
 
-For edges with endpoint latitudes within ±60° and spans up to 4° in
-latitude and wrapped longitude, the
-[regional formula](../src/geodesic/local/area/regional.rs) evaluates the
-spherical angle directly, avoiding a solve for the endpoint bearings.
+For nonpolar endpoints with spans up to 4° in latitude and wrapped
+longitude, the [regional formula](../src/geodesic/local/area/regional.rs)
+evaluates the spherical angle directly, avoiding a solve for the
+endpoint bearings.
 Evaluate both directions eastwards and restore the sign afterwards so
 reversal uses the same scalar longitude proposal.
+
+Above 60° absolute latitude, only compensated area measurements use
+this formula, even for very short spans. The curvature formula retains
+its 60° limit. Orientation and interval series retries retain the
+60° limit on both formulas. In particular, a new regional edge must
+not suppress a binary64 interval solve needed by another edge near
+the opposite meridian. Exact poles use the general polar convention.
+
+For $|\varphi| > 60^\circ$, compute the angular distance to the nearer
+pole as $\delta = 90^\circ-|\varphi|$. The subtraction is exact in
+binary64 since the operands differ by a factor below two. Evaluate
+$\cos\varphi=\sin\delta$ and $\sin\varphi=\operatorname{sign}(\varphi)\cos\delta$
+with the [double-double rotation orders](#trigonometric-series). Tighter
+endpoint enclosures limit the error in differences of nearly equal
+reduced latitude sines on metre-scale rings.
 
 Let $L$ be the target longitude difference in radians, $t$ the trial
 auxiliary longitude difference and $\theta$ the auxiliary arc length. Use the
@@ -2613,7 +2628,11 @@ A = -2 H(1) \arctan(x) + y\sum k_j W_{2j+1}.
 
 The spherical term follows from the [half-angle identity](https://arxiv.org/pdf/1109.4448)
 in Karney's equation (64). In fact $x = \tan(\Delta\alpha/2)$ because
-$m/(1-g_0) = \sin((\beta_1+\beta_2)/2)/\cos((\beta_2-\beta_1)/2)$. Also
+$m/(1-g_0) = \sin((\beta_1+\beta_2)/2)/\cos((\beta_2-\beta_1)/2)$.
+For nonpolar endpoints and $|t| < \pi$, the horizontal chord avoids the
+axis and auxiliary longitude $\omega$ is monotone. Hence
+$|\Delta\alpha| = |\int z\,d\omega| \le |t|$, fixing the small branch
+even arbitrarily close to a pole. Also
 $y W_j = \sin \alpha_0 \int z^j\,d\sigma$. The longitude correction therefore uses the
 even moments and the regular area correction the odd moments.
 
@@ -2684,10 +2703,17 @@ R(g) = \frac{\langle w H/P\rangle}{\langle w/P\rangle}.
 \end{gathered}
 ```
 
-On $|t| \le 0.08$ the latitude constraints give $|z_i| < .871$,
+Write $b_i = \cos\beta_i > 0$, so $B = b_1 b_2$. The horizontal
+component can be arbitrarily small near a pole. Its exact square gives
+
+```math
+P = ((1-v)b_1-vb_2)^2 + U B\cos^2(t/2) > 0, \qquad
+\frac{B U}{P} \le \sec^2(t/2).
+```
+
+On $|t| \le 0.08$ the 4° latitude span gives
 $|\beta_2-\beta_1| < 1.021 \times .070$ and $g < .003$. Thus $D > .997$,
-$P > .237$, $|z| < .874$ and $.979 < w < 1.021$. Differentiating
-the integrand in $C$ gives
+$|z| < 1$ and $.979 < w < 1.021$. Differentiating the integrand in $C$ gives
 
 ```math
 C'(g) = \left\langle\frac{U}{D^2(1+w)}
@@ -2712,17 +2738,22 @@ Differentiating the quotient for $R$ gives
 \end{gathered}
 ```
 
-The first integrand has magnitude below .449. The logarithmic
-derivative lies in $[0,4.25]$. Since $|z-Z| < .00176$ and
-$|n| < .03575$, the range of $H$ is below .077. A variable's standard
-deviation is at most half the range, by centring at the midpoint.
-Cauchy–Schwarz therefore bounds the covariance by $.077 \times 4.25/4$,
-giving $|dR/dg| < .532$. Finally $dg/dt = B \sin t/2$, so
+Bound $B\,dR/dg$ directly. The first integrand times $B$ has magnitude
+at most $1.021/(2\times .997) < .513$. The logarithmic derivative is
+nonnegative since $P\le D$ and $|e^2|/(2w^2)<1$. After multiplication
+by $B$ the derivative is below
+$\sec^2(.04) + .041/(2\times .997\times .979^2) < 1.024$.
+
+Since $|z-Z| = |z|(1-\sqrt D) < 1-\sqrt{.997}$ and $H'(z)=w$, the
+range of $H$ is below $1.021(1.021\times .070 + 2(1-\sqrt{.997})) < .077$.
+The standard deviation is at most half the range, by centring at the
+midpoint. Cauchy–Schwarz gives $B|dR/dg| < .513 + .077\times 1.024/4 < .533$.
+Finally $dg/dt = B \sin t/2$ and $.533/(2\times .978)<.28$, so
 
 ```math
 \begin{aligned}
 |g(t^*)-g(t)| &\le \frac{B\,(|t|+1.1r)\,r}{2\times 0.978} \\
-\left|-L\,R(g(t^*)) - \frac{A L}{L+F}\right| &\le 0.28\,|L| B\,(|t|+1.1r)\,r.
+\left|-L\,R(g(t^*)) - \frac{A L}{L+F}\right| &\le 0.28\,|L|\,(|t|+1.1r)\,r.
 \end{aligned}
 ```
 

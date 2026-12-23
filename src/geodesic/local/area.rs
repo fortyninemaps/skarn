@@ -4,7 +4,7 @@ mod regional;
 
 use super::{Ball, Degrees, Model, ONE, Point, Rotation, exact, radians, rotation};
 use crate::Ring;
-use crate::numeric::{Endpoint, Interval, longitude_delta};
+use crate::numeric::{Endpoint, Interval, Series, longitude_delta};
 use regional::Regional;
 use std::sync::LazyLock;
 
@@ -24,13 +24,12 @@ impl ShortArea {
     // Even the diagonal is shorter than 1e-5 radians in the input chart.
     pub(crate) const DIRECT_SPAN: f64 = 0.0004;
     const REGIONAL_SPAN: f64 = 4.;
-    pub(crate) const MAX_LATITUDE: f64 = 60.;
+    pub(crate) const DIRECT_MAX_LATITUDE: f64 = 60.;
 
-    pub(crate) fn applies(rings: &[Ring]) -> bool {
-        rings
-            .iter()
-            .flat_map(Ring::pairs)
-            .any(|(a, b)| Self::rule(a, b, longitude_delta(a.longitude, b.longitude)).is_some())
+    pub(crate) fn applies(rings: &[Ring], series: Series) -> bool {
+        rings.iter().flat_map(Ring::pairs).any(|(a, b)| {
+            Self::rule(a, b, longitude_delta(a.longitude, b.longitude), series).is_some()
+        })
     }
 
     pub(in crate::geodesic) fn new(flattening: f64) -> Option<Self> {
@@ -41,12 +40,24 @@ impl ShortArea {
         Some(Self { e2, b2, regional })
     }
 
-    pub(in crate::geodesic) fn rule(a: Point, b: Point, delta: Degrees) -> Option<Rule> {
-        if delta.high == 0. || a.latitude.abs().max(b.latitude.abs()) > Self::MAX_LATITUDE {
+    pub(in crate::geodesic) fn rule(
+        a: Point,
+        b: Point,
+        delta: Degrees,
+        series: Series,
+    ) -> Option<Rule> {
+        let latitude = a.latitude.abs().max(b.latitude.abs());
+        if delta.high == 0. || latitude == 90. {
+            return None;
+        }
+        // Keep the original chart for orientation and interval replays.
+        // A newly eligible edge could suppress the binary64 interval
+        // solve needed by a different, nearly opposite edge.
+        if latitude > Self::DIRECT_MAX_LATITUDE && matches!(series, Series::Interval) {
             return None;
         }
         let span = delta.high.abs().max((a.latitude - b.latitude).abs());
-        if span <= Self::DIRECT_SPAN {
+        if span <= Self::DIRECT_SPAN && latitude <= Self::DIRECT_MAX_LATITUDE {
             Some(Rule::Direct)
         } else if span <= Self::REGIONAL_SPAN {
             Some(Rule::Regional)
@@ -75,8 +86,9 @@ impl ShortArea {
         a: Point,
         b: Point,
         delta: Degrees,
+        series: Series,
     ) -> Option<Interval<T>> {
-        let rule = Self::rule(a, b, delta)?;
+        let rule = Self::rule(a, b, delta, series)?;
         let l = radians(exact(delta.high) + exact(delta.low))?;
         match rule {
             Rule::Direct => self.direct(a, b, l),

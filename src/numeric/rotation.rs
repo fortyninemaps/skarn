@@ -62,7 +62,7 @@ impl<T: Lanes, const C: bool> Ball<T, C> {
 
 impl Ball {
     // Keep the double-double pass close to its 100-bit working precision.
-    fn rotation<T: Endpoint>(self) -> Option<(Ball, Ball)> {
+    pub(crate) fn rotation<T: Endpoint>(self) -> Option<(Ball, Ball)> {
         if T::BITS == 53 {
             return self.sin_cos();
         }
